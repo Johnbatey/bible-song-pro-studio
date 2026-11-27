@@ -25,7 +25,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 
 const distEntry = path.resolve(__dirname, '../dist/stage-designer.html');
 const outDir = path.join(process.cwd(), 'artifacts', 'stage-designer');
@@ -50,12 +50,40 @@ const SNAPSHOT = {
   songSubtitle: 'Verse 2',
 };
 
-function averageLuma(buffer) {
-  let total = 0;
+/* A glyph, not a frame average. The captured region is the stage itself — the
+   real <StageSurface> at 1920x1080 scaled to fit — so bright pixels in it are
+   what the layout draws on its own ground. Measured on this fixture: 0.58% of
+   the canvas is verse glyphs. The white zone tags are the only other bright
+   paint with nothing selected, and with the zones drawing nothing they come to
+   0.082% on their own (selection handles add 0.114% when a zone is); the accent
+   timer (#fbbf24) and the muted next item stay under the threshold. A stage
+   whose stylesheet never loaded paints a white page and reads ~95%, which is
+   what the ceiling is for.
+
+   What pixels cannot say is that the verse is *this* verse: an empty snapshot
+   falls back to sample Scripture, which paints more ink, not less. Text
+   presence is step 2's job (liveText). This step says the region actually
+   composited a painted stage — visible, not covered, not a white page — which
+   is what the old 64x64 average of the whole window could never say. */
+const GLYPH_LUMA = 200;
+/* Between a blank stage's chrome (0.082%) and its drawn verse (0.58%): 2.4x
+   above the one, 2.9x below the other. The old 0.5% left a substituted or
+   thinner font only 15% of headroom before it failed a canvas that painted. */
+const MIN_STAGE_INK = 0.002;
+const MAX_STAGE_INK = 0.85;
+
+function lumaAt(buffer, index) {
+  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
+}
+
+function inkShare(buffer) {
+  let ink = 0;
+  let pixels = 0;
   for (let i = 0; i < buffer.length; i += 4) {
-    total += (buffer[i] * 0.2126) + (buffer[i + 1] * 0.7152) + (buffer[i + 2] * 0.0722);
+    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
+    pixels += 1;
   }
-  return total / Math.max(1, buffer.length / 4);
+  return ink / Math.max(1, pixels);
 }
 
 function assert(condition, message) {
@@ -287,13 +315,34 @@ async function main() {
     return 'restored';
   })()`);
 
+  /* 4c. Save is deliberately disabled while the draft matches what was loaded,
+     so there has to be an edit before step 5 can test a save at all. One
+     nudge of one zone is the smallest real edit, and it is deliberately
+     separate from the gestures above: if any of them left the draft dirty
+     this would not prove that an edit is what enables Save. */
+  const edited = await win.webContents.executeJavaScript(`(async () => {
+    const { at, ev, zone, settle } = window.__dz;
+    const target = zone('Timer');
+    target.dispatchEvent(ev('pointerdown', at(80, 83), 1));
+    window.dispatchEvent(ev('pointerup', at(80, 83), 0));
+    await settle();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await settle();
+    return {
+      badge: document.querySelector('.dz-dirty-badge').textContent.trim(),
+      saveDisabled: document.querySelector('.dz-primary').disabled,
+    };
+  })()`);
+  assert(edited.badge === 'Edited', `Badge reads "${edited.badge}" after an edit; expected "Edited"`);
+  assert(!edited.saveDisabled, 'Save stayed disabled after an edit');
+
   // 5. Save round-trips through the store and reaches the stage.
   const saved = await win.webContents.executeJavaScript(`(async () => {
     const { settle, status } = window.__dz;
     document.querySelector('.dz-primary').click();
     await new Promise((r) => setTimeout(r, 250));
     await settle();
-    return { status: status(), dirty: document.querySelector('.dz-dirty').textContent.trim() };
+    return { status: status(), dirty: document.querySelector('.dz-dirty-badge').textContent.trim() };
   })()`);
   assert(store.layouts.length === 1, `Expected 1 layout in the store after Save, found ${store.layouts.length}`);
   assert(store.layouts[0].name === LIVE_LAYOUT.name, `Saved layout is named "${store.layouts[0].name}"`);
@@ -360,17 +409,58 @@ async function main() {
   const violations = await win.webContents.executeJavaScript('window.__cspViolations || []');
   assert(violations.length === 0, `CSP blocked ${violations.length}: ${violations.join(', ')}`);
 
-  // 7. It is not a black rectangle.
+  /* 7. The canvas painted the layout. Measured on the stage's own box rather
+     than the window: the designer's toolbars, layers and inspector are painted
+     text too, so a window-wide count would pass on a canvas that drew nothing.
+     The box is read in CSS pixels, which is what capturePage takes as its rect,
+     so there is no mapping onto the device-pixel bitmap to get wrong. */
   const image = await win.webContents.capturePage();
   const pngPath = path.join(outDir, 'designer.png');
   fs.writeFileSync(pngPath, image.toPNG());
-  const luma = averageLuma(nativeImage.createFromBuffer(image.toPNG()).resize({ width: 64, height: 64 }).toBitmap());
-  assert(Number.isFinite(luma) && luma > 1, `Designer appears blank; average luma=${luma}`);
+  /* Selection handles are white too, and 4c leaves the timer selected. Clearing
+     the selection first keeps the number describing the stage rather than the
+     chrome of whichever step ran last: a blank canvas wearing handles measures
+     0.197%, which is the floor below to within a rounding error. */
+  await win.webContents.executeJavaScript(`(async () => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await window.__dz.settle();
+    return document.querySelectorAll('.dz-zone[data-selected]').length;
+  })()`);
+  const box = await win.webContents.executeJavaScript(`(() => {
+    const stage = document.querySelector('.dz-stage');
+    if (!stage) return null;
+    const r = stage.getBoundingClientRect();
+    return {
+      left: r.left, top: r.top, width: r.width, height: r.height,
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  })()`);
+  assert(box && box.width >= 1 && box.height >= 1, 'The designer painted no stage to measure');
+  assert(
+    box.left >= 0 && box.top >= 0
+    && box.left + box.width <= box.viewport.width && box.top + box.height <= box.viewport.height,
+    `The stage runs off screen (${Math.round(box.left)},${Math.round(box.top)} ${Math.round(box.width)}x`
+    + `${Math.round(box.height)} in ${box.viewport.width}x${box.viewport.height}), so its capture would be partial`,
+  );
+  const ink = inkShare((await win.webContents.capturePage({
+    x: Math.round(box.left),
+    y: Math.round(box.top),
+    width: Math.round(box.width),
+    height: Math.round(box.height),
+  })).toBitmap());
+  assert(
+    ink >= MIN_STAGE_INK,
+    `Only ${(ink * 100).toFixed(2)}% of the stage is bright text — the canvas mounted but drew no verse`,
+  );
+  assert(
+    ink <= MAX_STAGE_INK,
+    `${(ink * 100).toFixed(0)}% of the stage is bright — that is a filled rectangle, not a painted layout`,
+  );
 
   console.log(
     'Stage designer verified: opened on the live layout without changing it, real StageSurface on the canvas, '
     + 'drag snapped to centre and went live, undo restored, save reached the store, the real stage window drew the '
-    + `result, no CSP violations, luma ${luma.toFixed(2)}, screenshot ${pngPath}`,
+    + `result, no CSP violations, ${(ink * 100).toFixed(2)}% of the canvas is verse paint, screenshot ${pngPath}`,
   );
   win.destroy();
   app.quit();
@@ -378,7 +468,7 @@ async function main() {
 
 main().catch((error) => {
   console.error(error);
-  process.exitCode = 1;
-  app.quit();
-  setTimeout(() => process.exit(1), 500);
+  /* app.exit, not quit + a deferred process.exit: quit can tear the process
+     down first, which is how a failed check once reported success. */
+  app.exit(1);
 });

@@ -15,6 +15,10 @@ const fixtures = [
   'Solid Background',
   'Transparent Background',
   'Image Background',
+  // The regression this one guards — a scene's library image losing to the
+  // theme's flat fill — was invisible in the operator pane, so it has to be
+  // caught on the projector side, which is what this run is.
+  'Scene Image Over Theme',
   'Video Background',
   // A projected slide has to reach the audience window looking like the board
   // the operator saw. This is the case that fails if the projection stops
@@ -34,15 +38,70 @@ app.on('window-all-closed', (event) => {
   event.preventDefault();
 });
 
+/**
+ * Put both captures in the same state before the shutter.
+ *
+ * Colours settle only when the pages agree on their ground and on time: a
+ * transparent surface otherwise shows the capture window's default white on
+ * one side and the direct harness's black stage on the other, and the first
+ * video fixture is photographed while one page is still fetching it and the
+ * other has already advanced into the clip. Fonts are awaited too, because
+ * the renderer re-fits Scripture once the real face lands.
+ */
+async function prepareCapture(win) {
+  await win.webContents.executeJavaScript(`(async () => {
+    await document.fonts.ready.catch(() => {});
+    const videos = Array.from(document.querySelectorAll('video'));
+    for (const video of videos) {
+      try {
+        if (video.readyState < 2) {
+          await new Promise((resolve) => {
+            let settled = false;
+            const done = () => { if (!settled) { settled = true; resolve(); } };
+            video.addEventListener('loadeddata', done, { once: true });
+            video.addEventListener('error', done, { once: true });
+            setTimeout(done, 2500);
+          });
+        }
+        video.pause();
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          if (Math.abs(video.currentTime) > 0.01) {
+            await new Promise((resolve) => {
+              let settled = false;
+              const done = () => { if (!settled) { settled = true; resolve(); } };
+              video.addEventListener('seeked', done, { once: true });
+              setTimeout(done, 700);
+              video.currentTime = 0;
+            });
+          } else {
+            video.currentTime = 0;
+          }
+        }
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      } catch {
+        /* A video that will not load leaves its own blank frame; the pixel
+           comparison below is what should report it, not this wait. */
+      }
+    }
+  })()`);
+}
+
 async function capture(url, name) {
   const win = new BrowserWindow({
     width,
     height,
     show: false,
+    /* Both pages get the same ground. Production's audience window is
+       transparent for keying, which a pixel comparison cannot read; black is
+       what the direct harness already paints and what the room shows behind
+       a transparent surface. */
+    backgroundColor: '#000000',
     webPreferences: { backgroundThrottling: false },
   });
   await win.loadURL(url);
   await new Promise((resolve) => setTimeout(resolve, 900));
+  await prepareCapture(win);
+  await new Promise((resolve) => setTimeout(resolve, 250));
   const image = await win.webContents.capturePage();
   const pngPath = path.join(outDir, `${name}.png`);
   fs.writeFileSync(pngPath, image.toPNG());
@@ -91,7 +150,7 @@ async function main() {
 
 main().catch((error) => {
   console.error(error);
-  process.exitCode = 1;
-  app.quit();
-  setTimeout(() => process.exit(1), 500);
+  /* app.exit, not app.quit: quit tears the process down before a deferred
+     process.exit(1) can run, which is how a parity failure once reported 0. */
+  app.exit(1);
 });
