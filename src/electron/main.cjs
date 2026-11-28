@@ -1609,6 +1609,32 @@ function resizableOutputBounds(bounds) {
   };
 }
 
+/**
+ * Take an output window off the screens, out of full screen first.
+ *
+ * The audience page can be double-clicked into native full screen, and a
+ * full-screen window cannot be hidden in the same breath. Measured on a real
+ * window: `setFullScreen(false); hide()` is undone — macOS finishes the return
+ * from its full-screen space and puts the window back on screen with the
+ * projector black behind it. So the hide waits for `leave-full-screen`, the
+ * end of that transition, which lands about 1.2-1.5s after the click. The
+ * timer is only for a transition that never reports itself. Not full screen —
+ * the usual case, and all the stage's close ever is — hides at once.
+ */
+function hideOutputWindow(win) {
+  if (!win || win.isDestroyed()) return;
+  if (!win.isFullScreen()) {
+    win.hide();
+    return;
+  }
+  const hideNow = () => {
+    if (!win.isDestroyed()) win.hide();
+  };
+  win.once('leave-full-screen', hideNow);
+  win.setFullScreen(false);
+  setTimeout(hideNow, 4000);
+}
+
 let stageDisplayWindow = null;
 
 function createDisplayWindow(targetOrBounds, options = {}) {
@@ -1647,7 +1673,7 @@ function createDisplayWindow(targetOrBounds, options = {}) {
         displayWindow.show();
         broadcastDisplayState();
       } else {
-        displayWindow.hide();
+        hideOutputWindow(displayWindow);
       }
       return displayWindow;
     }
@@ -1703,7 +1729,7 @@ function createDisplayWindow(targetOrBounds, options = {}) {
     if (!app.isQuitting) {
       e.preventDefault();
       activeDisplayId = null;
-      displayWindow.hide();
+      hideOutputWindow(displayWindow);
       broadcastDisplayState();
     }
   });
@@ -2319,11 +2345,11 @@ app.whenReady().then(async () => {
     }
     return false;
   });
+  /* Out of full screen before hiding, or the window comes back: see
+     hideOutputWindow. */
   ipcMain.handle('display:close', () => {
     activeDisplayId = null;
-    if (displayWindow && !displayWindow.isDestroyed()) {
-      displayWindow.hide();
-    }
+    hideOutputWindow(displayWindow);
     return { ok: true };
   });
   ipcMain.handle('display:getDisplays', () => getDisplayPayload());
@@ -2332,7 +2358,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('display:getState', () => displayState);
   ipcMain.handle('display:isOpen', () => Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()));
   ipcMain.handle('display:getStatus', () => ({
-    isOpen: !!(displayWindow && !displayWindow.isDestroyed()),
+    /* A hidden window is kept for reuse, so its existence is not the answer
+       the panel asks for: after Close it must read as closed. */
+    isOpen: !!(displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()),
     url: 'Electron IPC display',
     // Null rather than a plausible-looking URL when nothing is listening —
     // the projector is unaffected by this, but the remote genuinely is not
