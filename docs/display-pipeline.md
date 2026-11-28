@@ -181,8 +181,8 @@ It runs, in order:
 
 For the broader pre-merge pass, `npm run verify:all` runs the Bible, import,
 NDI, font, media, slide-parity, song-arrange and live-scripture checks plus
-`verify:remote-architecture`, `verify:remote-auth` and `verify:shutdown`, and
-finishes with `verify:display-all`.
+`verify:remote-architecture`, `verify:remote-auth`, `verify:remote-books` and
+`verify:shutdown`, and finishes with `verify:display-all`.
 
 `scripts/verify-display-architecture.cjs` asserts the internal window loads
 `audience-display.html`, that `display.onMessage` / `display.getState` exist on

@@ -14,6 +14,8 @@
  *   refocus   → a name already accepted is not offered again
  *   "1 "      → the numbered books, once more from the server's own list
  *   "ecc "    → Ecclesiastes, completed by the space
+ *   translation → the chips on screen are repainted in the new names, with no
+ *                 keystroke in between, and a row already down stays down
  *
  * Run: npm run verify:remote-books   (needs a build in dist/, which the server
  * serves; the page is read from there, not from public/)
@@ -238,6 +240,31 @@ async function tapChip(win, name) {
   return true;
 }
 
+/** Pick a translation from the select, the way a thumb does. */
+async function switchVersion(win, versionId) {
+  const applied = await pageEval(win, `(() => {
+    const select = document.getElementById('version');
+    if (![...select.options].some((option) => option.value === ${JSON.stringify(versionId)})) return null;
+    select.value = ${JSON.stringify(versionId)};
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return select.value;
+  })()`);
+  await wait(250);
+  return applied;
+}
+
+/** The chips, waiting for the row to reach an expected set. The repaint follows
+    a fetch, so it is awaited; nothing typed here could have caused it. */
+async function waitForChips(win, expected, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  let state = await chipsState(win);
+  while (Date.now() < deadline && JSON.stringify(state.chips) !== JSON.stringify(expected)) {
+    await wait(100);
+    state = await chipsState(win);
+  }
+  return state;
+}
+
 /** Leave the box and come back to it, the way a thumb does. */
 async function refocusSearch(win) {
   const info = await pageEval(win, `(() => {
@@ -339,6 +366,59 @@ async function refocusSearch(win) {
   state = await chipsState(win);
   check('and refocusing after it leaves the chips down', state.hidden && state.value === 'Ecclesiastes ',
     `${JSON.stringify({ ...state, backToEcc, pageErrors })}`);
+
+  /* A translation change repaints the row that is already up: the names on it
+     are the new translation's, and no keystroke went in between. The second
+     translation is found through the server's own lists, so the check does not
+     depend on this file knowing which translation is which language. */
+  const versionList = await request(port, '/api/bible/versions', { 'x-bsp-token': TOKEN });
+  let otherId = null;
+  let otherBooks = [];
+  try {
+    for (const version of JSON.parse(versionList.body).versions || []) {
+      if (version.id === 'KJV') continue;
+      const answer = await request(port, `/api/bible/books?versionId=${encodeURIComponent(version.id)}`, { 'x-bsp-token': TOKEN });
+      const list = JSON.parse(answer.body).books;
+      if (!Array.isArray(list) || !list.length) continue;
+      if (JSON.stringify(list.map((book) => book.name)) === JSON.stringify(books.map((book) => book.name))) continue;
+      otherId = version.id;
+      otherBooks = list;
+      break;
+    }
+  } catch { /* reported below */ }
+  check('the server offers a translation that names the books differently',
+    Boolean(otherId), `${versionList.status}, no differing book list`);
+
+  await clearAndType(win, 'ge');
+  state = await chipsState(win);
+  const kjvGe = books.filter((book) => foldName(book.name).startsWith('ge')).map((book) => book.name);
+  check('typing ge names the book in the translation on screen',
+    !state.hidden && JSON.stringify(state.chips) === JSON.stringify(kjvGe),
+    `chips ${JSON.stringify(state.chips)} vs server ${JSON.stringify(kjvGe)}`);
+
+  if (otherId) {
+    const otherGe = otherBooks.filter((book) => foldName(book.name).startsWith('ge')).map((book) => book.name);
+    const switched = await switchVersion(win, otherId);
+    state = await waitForChips(win, otherGe);
+    check('switching translation repaints the chips with no keystroke',
+      switched === otherId && JSON.stringify(state.chips) === JSON.stringify(otherGe)
+        && JSON.stringify(otherGe) !== JSON.stringify(kjvGe),
+      `switched ${JSON.stringify(switched)}, chips ${JSON.stringify(state.chips)} vs ${otherId} ${JSON.stringify(otherGe)}`);
+    check('the row stays up through the switch and its chips still work',
+      !state.hidden && await tapChip(win, otherGe[0] || ''),
+      `hidden ${state.hidden}, chips ${JSON.stringify(state.chips)}`);
+    state = await chipsState(win);
+    check('a chip in the new translation fills in its own name',
+      state.value === `${otherGe[0]} ` && state.hidden,
+      `value ${JSON.stringify(state.value)}, chips ${JSON.stringify(state.chips)}`);
+
+    /* The other half of it: a row that is down is not opened by a switch. */
+    await switchVersion(win, 'KJV');
+    state = await chipsState(win);
+    check('a translation change leaves a row that is down down',
+      state.hidden && state.value === `${otherGe[0]} `,
+      `hidden ${state.hidden}, value ${JSON.stringify(state.value)}, chips ${JSON.stringify(state.chips)}`);
+  }
 
   /* A chapter number means the operator has moved on to the reference. */
   await clearAndType(win, 'Joel 3');

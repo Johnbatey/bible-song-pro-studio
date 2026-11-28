@@ -846,6 +846,11 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     /* Strong's numbers are worded per translation and the book names change
        with it, so nothing cached from the old one can be reused. */
     strongsCache.clear();
+    /* The chips on screen are named in the translation just left, and the shelf
+       is kept per translation, so they are asked for again here. Only a row
+       that is already showing is repainted: changing translation is not a
+       reason to open one. */
+    if (!bookSugEl.hidden && qEl.value.trim()) void refreshBookChoices({ keepRow: true });
     if (opts.dual && opts.dualVersion === currentVersion()) {
       const other = versions.find((version) => version.id !== currentVersion());
       if (other) opts.dualVersion = other.id;
@@ -1334,17 +1339,29 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     bookSugEl.hidden = true;
   }
 
-  /* Chips for whatever is in the box, loading the book list on first use. */
-  async function refreshBookChoices() {
-    const version = currentVersion();
-    if (!bookShelf || bookShelfVersion !== version) {
+  /* Chips for whatever is in the box, loading the book list on first use.
+     `keepRow` is the translation change: the row is on screen, but the box is
+     not focused (the select is), and it has to be repainted in the names of the
+     translation just chosen rather than left naming books in the old one until
+     the next keystroke. */
+  async function refreshBookChoices(options) {
+    const keepRow = Boolean(options && options.keepRow === true);
+    /* Switching twice before a list arrives can leave the answer for the
+       translation just left arriving last; the newest switch owns the row, so
+       it is asked for again instead of being painted over. */
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const version = currentVersion();
+      if (bookShelf && bookShelfVersion === version) break;
       const data = await api('GET', '/api/bible/books?versionId=' + encodeURIComponent(version));
       if (!data || !data.ok || !Array.isArray(data.books)) return;
       bookShelf = data.books;
       bookShelfVersion = version;
     }
-    /* The operator may have typed on, or left the box, while the list loaded. */
-    if (document.activeElement !== qEl) return;
+    /* Only the chosen translation's names may go on screen. */
+    if (!bookShelf || bookShelfVersion !== currentVersion()) return;
+    /* The operator may have typed on, or left the box, while the list loaded;
+       a translation change repaints a row that is already showing. */
+    if (!keepRow && document.activeElement !== qEl) return;
     const choices = bookChoicesFor(qEl.value, bookShelf);
     bookSugEl.replaceChildren(...choices.map((book) => {
       const chip = document.createElement('button');
