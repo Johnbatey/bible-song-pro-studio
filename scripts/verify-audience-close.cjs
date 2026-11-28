@@ -22,6 +22,11 @@
  * takes it into full screen, and the same button closes it. Nothing here stubs
  * Electron, so a stubbed close that "works" cannot pass this.
  *
+ * A runner with no interactive desktop is reported as such: Electron starts, its
+ * operator window never comes up, and the check says the runner was headless
+ * instead of reading as the close failing. BSP_CI_REQUIRE_DESKTOP=1 turns it
+ * back into a failure for a runner that is supposed to have a desktop.
+ *
  * Run: npm run verify:audience-close   (needs dist/, which the script builds)
  * ────────────────────────────────────────────────────────────────────────── */
 'use strict';
@@ -72,7 +77,7 @@ function check(label, ok, detail) {
   console.error(`  FAIL ${label}${detail ? ` — ${detail}` : ''}`);
 }
 
-async function until(fn, ms, label) {
+async function until(fn, ms, label = 'the condition') {
   const started = Date.now();
   while (Date.now() - started < ms) {
     let value = null;
@@ -83,17 +88,57 @@ async function until(fn, ms, label) {
   throw new Error(`timed out after ${ms}ms waiting for ${label}`);
 }
 
+/* For the conditions that decide which steps can run at all: whether the page
+   went full screen is itself a check, so a miss must not throw. */
+async function did(fn, ms) {
+  try { await until(fn, ms); return true; } catch { return false; }
+}
+
 /* The top bar's own button, clicked the way a mouse clicks it. */
 const CLICK_AUDIENCE = `document.querySelector('button[aria-label="Audience Display"]').click()`;
 
+/* Windows is the only platform whose session can be non-interactive here, and a
+   service session has no desktop to put a window on. Positively identified, so a
+   startup failure on a machine that does have a desktop stays a failure. */
+function headlessEvidence() {
+  if (process.platform !== 'win32') return null;
+  const session = String(process.env.SESSIONNAME || '').trim();
+  if (!session) return 'SESSIONNAME is not set, so this process has no interactive desktop';
+  if (/^services?$/i.test(session)) return `SESSIONNAME is "${session}", the non-interactive service session`;
+  return null;
+}
+
+function reportHeadless(reason) {
+  console.warn('::warning::Headless runner: the audience close check needs an interactive desktop, and this machine has none.');
+  console.warn('Headless runner: this check needs an interactive desktop, and this machine has none.');
+  console.warn('  evidence: ' + reason);
+  console.warn('  the operator window never came up, so no close behaviour was tested here.');
+  console.warn('  run this on a machine with a desktop session, or set BSP_CI_REQUIRE_DESKTOP=1 to fail instead.');
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try {
+      fs.appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        '### Audience close\n\n'
+        + '**Skipped: headless runner.** ' + reason + '. The operator window never came up, '
+        + 'so no close behaviour was tested here.\n',
+      );
+    } catch (_) {}
+  }
+  app.exit(0);
+}
+
 require(path.join(__dirname, '..', 'src', 'electron', 'main.cjs'));
 
+/* Four seconds of samples: long enough to see a window that hid come back. */
+const SAMPLE_MS = 100;
+const SAMPLE_COUNT = 40;
+
 /** Watch the window for a while: what it does is the assertion, not one sample. */
-async function watch(win, samples = 40, everyMs = 100) {
+async function watch(win) {
   const states = [];
-  for (let i = 0; i < samples; i += 1) {
+  for (let i = 0; i < SAMPLE_COUNT; i += 1) {
     states.push({ visible: win.isVisible(), fullScreen: win.isFullScreen() });
-    await wait(everyMs);
+    await wait(SAMPLE_MS);
   }
   return states;
 }
@@ -101,7 +146,11 @@ async function watch(win, samples = 40, everyMs = 100) {
 (async () => {
   try {
     await app.whenReady();
-    await until(() => handlers.has('display:open') && handlers.has('display:close'), 90000, 'the display handlers');
+    await until(
+      () => ['display:open', 'display:close', 'display:getStatus'].every((channel) => handlers.has(channel)),
+      90000,
+      'the display handlers',
+    );
 
     const operator = await until(
       () => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed() && urlOf(win).includes('index.html')),
@@ -135,7 +184,7 @@ async function watch(win, samples = 40, everyMs = 100) {
          if (target) target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
        })()`,
     );
-    const wentFull = await until(() => display.isFullScreen(), 20000, 'native full screen').then(() => true).catch(() => false);
+    const wentFull = await did(() => display.isFullScreen(), 20000);
     check('the page can take the output into native full screen', wentFull,
       'the double-click never reached display:toggleFullScreen');
 
@@ -149,9 +198,9 @@ async function watch(win, samples = 40, everyMs = 100) {
       check('closing a full-screen output leaves the window hidden', settled.visible === false && !cameBack,
         firstHidden === -1
           ? 'the window never went away at all'
-          : `hidden at ~${firstHidden * 100}ms, then visible again — this is the reported bug`);
+          : `hidden at ~${firstHidden * SAMPLE_MS}ms, then visible again — this is the reported bug`);
       check('and leaves it out of full screen', settled.fullScreen === false,
-        `still full screen after ${states.length * 100}ms`);
+        `still full screen after ${states.length * SAMPLE_MS}ms`);
       check('and reports the output as closed', (await handlers.get('display:getStatus')({})).isOpen === false,
         'display:getStatus still says open');
     }
@@ -159,18 +208,17 @@ async function watch(win, samples = 40, everyMs = 100) {
     /* 4. The close left a window that can be used again, and a windowed close
           still hides straight away — the usual path, which must not slow down. */
     await operator.webContents.executeJavaScript(CLICK_AUDIENCE);
-    const reopened = await until(
-      () => !display.isDestroyed() && display.isVisible() && !display.isFullScreen(),
+    const reopened = await did(
+      () => display.isVisible() && !display.isDestroyed() && !display.isFullScreen(),
       20000,
-      'the audience window to reopen',
-    ).then(() => true).catch(() => false);
+    );
     check('the same button opens it again after a close', reopened,
       'the kept window did not come back on screen');
 
     if (reopened) {
       const startedAt = Date.now();
       await operator.webContents.executeJavaScript(CLICK_AUDIENCE);
-      const hid = await until(() => !display.isVisible(), 5000, 'the windowed output to hide').then(() => true).catch(() => false);
+      const hid = await did(() => !display.isVisible(), 5000);
       check('closing a windowed output hides it at once', hid && Date.now() - startedAt < 2000,
         hid ? `took ${Date.now() - startedAt}ms` : 'the window never hid');
     }
@@ -180,8 +228,16 @@ async function watch(win, samples = 40, everyMs = 100) {
     app.exit(failures === 0 ? 0 : 1);
   } catch (error) {
     /* A harness that could not arrange its own scene has tested nothing, and
-       says so rather than reading as the close failing. */
-    console.error(`audience-close: setup failed — ${error && error.message ? error.message : error}`);
-    app.exit(2);
+       says so rather than reading as the close failing. A runner without a
+       desktop is named as such; anything else is a broken check. */
+    const reason = error && error.message ? error.message : String(error);
+    const headless = headlessEvidence();
+    if (headless && process.env.BSP_CI_REQUIRE_DESKTOP !== '1') {
+      reportHeadless(`${headless} (and the setup failed: ${reason})`);
+      return;
+    }
+    console.error(`audience-close: setup failed — ${reason}`);
+    console.error('  nothing about the audience close was tested here.');
+    app.exit(1);
   }
 })();
