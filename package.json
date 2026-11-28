@@ -35,6 +35,7 @@
     "verify:ndi": "node scripts/verify-ndi-bundling.cjs",
     "verify:bibles": "node scripts/test-bible-canon.cjs && node scripts/check-bible-licensing.cjs",
     "verify:bible-import": "node scripts/verify-bible-import.cjs",
+    "verify:bible-autocomplete": "npm run build:renderer && unset ELECTRON_RUN_AS_NODE && electron scripts/verify-bible-autocomplete.cjs",
     "verify:display-architecture": "node scripts/verify-display-architecture.cjs",
     "verify:window-resizing": "node scripts/verify-window-resizing.cjs",
     "verify:remote-architecture": "node scripts/verify-remote-architecture.cjs",

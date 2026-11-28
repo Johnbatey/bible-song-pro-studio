@@ -168,6 +168,83 @@ const BOOK_ALIASES: Record<string, string> = {
   rev: 'Revelation', re: 'Revelation', revelations: 'Revelation',
 };
 
+/* The 66 books in canon order. Scripture files list books in this order, so
+   when a translation prints the names in another language ("Ecclésiaste",
+   "Eclesiastés") a typed English abbreviation still finds the right book by
+   position — name lookup alone resolves to nothing there. */
+const CANONICAL_BOOK_ORDER = [
+  'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth',
+  '1 Samuel', '2 Samuel', '1 Kings', '2 Kings', '1 Chronicles', '2 Chronicles', 'Ezra',
+  'Nehemiah', 'Esther', 'Job', 'Psalms', 'Proverbs', 'Ecclesiastes', 'Song of Solomon',
+  'Isaiah', 'Jeremiah', 'Lamentations', 'Ezekiel', 'Daniel', 'Hosea', 'Joel', 'Amos',
+  'Obadiah', 'Jonah', 'Micah', 'Nahum', 'Habakkuk', 'Zephaniah', 'Haggai', 'Zechariah',
+  'Malachi', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', '1 Corinthians',
+  '2 Corinthians', 'Galatians', 'Ephesians', 'Philippians', 'Colossians', '1 Thessalonians',
+  '2 Thessalonians', '1 Timothy', '2 Timothy', 'Titus', 'Philemon', 'Hebrews', 'James',
+  '1 Peter', '2 Peter', '1 John', '2 John', '3 John', 'Jude', 'Revelation',
+];
+
+/** One key shape for "ecc" and "Eccl." and "1 The" — folding and stripping
+    punctuation so a typed abbreviation compares to a book name directly. */
+function foldBookKey(value: string) {
+  return normalizeSearchText(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+const FOLDED_BOOK_ALIASES = new Map<string, string>();
+for (const [alias, book] of Object.entries(BOOK_ALIASES)) {
+  const key = foldBookKey(alias);
+  if (key && !FOLDED_BOOK_ALIASES.has(key)) FOLDED_BOOK_ALIASES.set(key, book);
+}
+
+function resolveBookName(canonical: string, books: BibleBook[]) {
+  const exact = books.find((b) => foldBookKey(b.name) === foldBookKey(canonical));
+  if (exact) return exact.name;
+  if (books.length < 66) return null;
+  const index = CANONICAL_BOOK_ORDER.indexOf(canonical);
+  return index >= 0 ? books[index]?.name || null : null;
+}
+
+/**
+ * Completes the book name the operator is part-way through typing, the way
+ * EasyWorship finishes "1 The" as "1 Thessalonians": an exact abbreviation or
+ * an unambiguous beginning. "Ecc" → "Ecclesiastes"; "e" stays as typed,
+ * because Exodus, Ezra, Esther, Job… are all still in play.
+ */
+function completeBookName(input: string, books: BibleBook[]): string | null {
+  const typed = foldBookKey(input);
+  /* An optional leading book number, then letters only — a chapter number
+     makes this a reference, not a book name. Three letters before anything
+     happens: "am", "he", "is" are words as often as they are books, and this
+     box also searches the text. */
+  if (!/^[1-3]?[a-z]{3,}$/.test(typed)) return null;
+
+  const exactAlias = FOLDED_BOOK_ALIASES.get(typed);
+  if (exactAlias) {
+    const resolved = resolveBookName(exactAlias, books);
+    if (resolved) return resolved;
+  }
+
+  const matches = new Set<string>();
+  books.forEach((book) => {
+    if (foldBookKey(book.name).startsWith(typed)) matches.add(book.name);
+  });
+  FOLDED_BOOK_ALIASES.forEach((canonical, alias) => {
+    if (!alias.startsWith(typed)) return;
+    const resolved = resolveBookName(canonical, books);
+    if (resolved) matches.add(resolved);
+  });
+
+  return matches.size === 1 ? [...matches][0] : null;
+}
+
+/** The letters the app would add after the caret — the faint preview that
+    shows which book is about to be completed. A trailing space has already
+    ended the word, so there is nothing left to preview. */
+function bookCompletionSuffix(input: string, books: BibleBook[]) {
+  const book = completeBookName(input, books);
+  return book && input === input.trimEnd() ? book.slice(input.length) : '';
+}
+
 function parseReferenceQuery(query: string, books: BibleBook[]) {
   const normalized = normalizeReferenceQuery(query);
   const match = normalized.match(/^(.+?)\s+(\d+)(?::(\d*)(?:\s*[-–]\s*(\d+))?)?$/u);
@@ -499,6 +576,9 @@ export function BiblePanel() {
 
   /** The term the result rows highlight — empty while browsing a chapter. */
   const searchTerm = results.length ? normalizeSearchText(query).trim() : '';
+
+  /** Faint completion after the typed book name, e.g. "Ecc" + "clesiastes". */
+  const bookGhost = useMemo(() => bookCompletionSuffix(query, bookOptions), [query, bookOptions]);
 
   /**
    * A whole-reference hit is as good as it gets; past that the backend has
@@ -1182,6 +1262,23 @@ export function BiblePanel() {
     setPinned((items) => [verse, ...items.filter((item) => item.reference !== verse.reference)].slice(0, 8));
   }
 
+  /** Space and Tab alike accept the book being typed. True when it did. */
+  function acceptBookCompletion(event: React.KeyboardEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const cursorPos = input.selectionStart ?? query.length;
+    const typed = query.slice(0, cursorPos);
+    const book = completeBookName(typed, bookOptions);
+    if (!book || foldBookKey(book) === foldBookKey(typed)) return false;
+    /* Everything before the caret is the book — "1 The" is one token to a
+       reader and two to a regex — so the completion replaces all of it. */
+    event.preventDefault();
+    setQuery(`${book} ${query.slice(cursorPos)}`);
+    window.requestAnimationFrame(() => {
+      input.selectionStart = input.selectionEnd = book.length + 1;
+    });
+    return true;
+  }
+
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     const isSpaceKey = event.key === ' ' || event.key === 'Space' || event.code === 'Space';
     if (isSpaceKey) {
@@ -1203,12 +1300,24 @@ export function BiblePanel() {
         });
         return;
       }
+
+      /* Still typing the book: the space finishes it. "Ecc" becomes
+         "Ecclesiastes" and the operator goes straight on to the chapter. */
+      if (acceptBookCompletion(event)) return;
     }
+
+    /* Tab accepts the completion without typing the separating space. */
+    if (event.key === 'Tab') acceptBookCompletion(event);
 
     if (event.key === 'Enter') {
       event.preventDefault();
       void (async () => {
-        const parsedRef = parseReferenceQuery(query, bookOptions);
+        /* A book on its own is a place, not a keyword: "Ecc" + Enter reads
+           Ecclesiastes 1 instead of searching the text for "ecc". */
+        const typedBook = completeBookName(query.trim(), bookOptions);
+        const effectiveQuery = typedBook ? `${typedBook} 1` : query;
+        if (effectiveQuery !== query) setQuery(effectiveQuery);
+        const parsedRef = parseReferenceQuery(effectiveQuery, bookOptions);
         if (parsedRef && parsedRef.verse && parsedRef.endVerse) {
           let verses = chapterVerses;
           if (parsedRef.bookName !== selectedBook || parsedRef.chapter !== chapter || !verses.length) {
@@ -1240,7 +1349,7 @@ export function BiblePanel() {
           }
         }
         if (!verseToSend) {
-          const found = await runSearch();
+          const found = await runSearch(effectiveQuery);
           verseToSend = found[0] || results[0];
         }
         if (verseToSend) void sendVerse(verseToSend, { direct: true });
@@ -1638,14 +1747,22 @@ export function BiblePanel() {
         )}
 
         {/* 2. Unified Search Input (reference or keyword) */}
-        <input
-          style={styles.searchInput}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onBlur={() => setQuery((current) => normalizeReferenceQuery(current))}
-          onKeyDown={handleSearchKeyDown}
-          placeholder={t('bible.searchPlaceholder')}
-        />
+        <div style={styles.searchField}>
+          <input
+            style={styles.searchInput}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onBlur={() => setQuery((current) => normalizeReferenceQuery(current))}
+            onKeyDown={handleSearchKeyDown}
+            placeholder={t('bible.searchPlaceholder')}
+          />
+          {bookGhost && (
+            <div style={styles.searchGhost} aria-hidden data-bible-book-ghost>
+              <span style={{ visibility: 'hidden' }}>{query}</span>
+              <span>{bookGhost}</span>
+            </div>
+          )}
+        </div>
 
         {/* 3. Previous and next verse navigation */}
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -2488,10 +2605,32 @@ const styles: Record<string, React.CSSProperties> = {
     transition: 'all 0.15s ease',
     fontFamily: 'var(--font-ui)',
   },
+  searchField: {
+    position: 'relative',
+    display: 'flex',
+    flex: 1,
+    minWidth: 140,
+    height: 38,
+  },
+  /* Sits over the input, sharing its font and padding, so the typed text and
+     the faint completion read as one line. */
+  searchGhost: {
+    position: 'absolute',
+    inset: 0,
+    display: 'flex',
+    alignItems: 'center',
+    padding: '0 15px',
+    pointerEvents: 'none',
+    fontFamily: 'var(--font-ui)',
+    fontSize: 13,
+    whiteSpace: 'pre',
+    overflow: 'hidden',
+    color: 'var(--text-dim)',
+    opacity: 0.7,
+  },
   searchInput: {
     flex: 1,
     height: 38,
-    minWidth: 140,
     padding: '0 14px',
     background: 'var(--chrome-control)',
     border: '1px solid var(--border-primary)',
