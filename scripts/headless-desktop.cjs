@@ -52,4 +52,4 @@ function reportHeadless({ title, reason, output, exit = process.exit }) {
   exit(0);
 }
 
-module.exports = { headlessEvidence, headlessReason, reportHeadless };
+module.exports = { headlessReason, reportHeadless };
