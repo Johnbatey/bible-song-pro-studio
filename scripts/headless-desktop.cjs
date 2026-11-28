@@ -9,6 +9,13 @@
  * report it the same way: a warning, a job summary, and exit 0 meaning "not
  * tested here" rather than "passed". The exit is configurable because one of
  * them already runs inside Electron and leaves through app.exit.
+ *
+ * The report deliberately does not say which window failed to appear. The two
+ * checks stop in different places on a headless runner — the shutdown check
+ * never gets the app to a window at all, while the audience-close check can
+ * stop at the operator window or later, with that window up and its top bar
+ * still empty — so naming one window here would be wrong for the other. The
+ * reason says where this particular run stopped instead.
  * ────────────────────────────────────────────────────────────────────────── */
 'use strict';
 
@@ -34,9 +41,9 @@ function headlessReason() {
 
 function reportHeadless({ title, reason, output, exit = process.exit }) {
   console.warn(`::warning::Headless runner: ${title} needs an interactive desktop, and this machine has none.`);
-  console.warn(`Headless runner: ${title} needs an interactive desktop, and this machine has none.`);
+  console.warn('Headless runner: this check needs an interactive desktop, and this machine has none.');
   console.warn('  evidence: ' + reason);
-  console.warn('  the app never reached its main window, so nothing was tested here.');
+  console.warn('  nothing was tested here.');
   console.warn('  run this on a runner with a desktop session, or set BSP_CI_REQUIRE_DESKTOP=1 to fail instead.');
   if (output) console.warn('--- app output ---\n' + output.trim().slice(-2000));
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -44,8 +51,7 @@ function reportHeadless({ title, reason, output, exit = process.exit }) {
       fs.appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
         `### ${title}\n\n`
-        + '**Skipped: headless runner.** ' + reason + '. The app never reached its main window, '
-        + 'so nothing was tested here.\n',
+        + '**Skipped: headless runner.** ' + reason + '. Nothing was tested here.\n',
       );
     } catch (_) {}
   }
