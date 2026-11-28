@@ -35,6 +35,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain } = require('electron');
+const { headlessReason, reportHeadless } = require('./headless-desktop.cjs');
 
 const dist = path.join(__dirname, '..', 'dist');
 for (const page of ['index.html', 'audience-display.html']) {
@@ -96,36 +97,6 @@ async function did(fn, ms) {
 
 /* The top bar's own button, clicked the way a mouse clicks it. */
 const CLICK_AUDIENCE = `document.querySelector('button[aria-label="Audience Display"]').click()`;
-
-/* Windows is the only platform whose session can be non-interactive here, and a
-   service session has no desktop to put a window on. Positively identified, so a
-   startup failure on a machine that does have a desktop stays a failure. */
-function headlessEvidence() {
-  if (process.platform !== 'win32') return null;
-  const session = String(process.env.SESSIONNAME || '').trim();
-  if (!session) return 'SESSIONNAME is not set, so this process has no interactive desktop';
-  if (/^services?$/i.test(session)) return `SESSIONNAME is "${session}", the non-interactive service session`;
-  return null;
-}
-
-function reportHeadless(reason) {
-  console.warn('::warning::Headless runner: the audience close check needs an interactive desktop, and this machine has none.');
-  console.warn('Headless runner: this check needs an interactive desktop, and this machine has none.');
-  console.warn('  evidence: ' + reason);
-  console.warn('  the operator window never came up, so no close behaviour was tested here.');
-  console.warn('  run this on a machine with a desktop session, or set BSP_CI_REQUIRE_DESKTOP=1 to fail instead.');
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    try {
-      fs.appendFileSync(
-        process.env.GITHUB_STEP_SUMMARY,
-        '### Audience close\n\n'
-        + '**Skipped: headless runner.** ' + reason + '. The operator window never came up, '
-        + 'so no close behaviour was tested here.\n',
-      );
-    } catch (_) {}
-  }
-  app.exit(0);
-}
 
 require(path.join(__dirname, '..', 'src', 'electron', 'main.cjs'));
 
@@ -231,9 +202,13 @@ async function watch(win) {
        says so rather than reading as the close failing. A runner without a
        desktop is named as such; anything else is a broken check. */
     const reason = error && error.message ? error.message : String(error);
-    const headless = headlessEvidence();
-    if (headless && process.env.BSP_CI_REQUIRE_DESKTOP !== '1') {
-      reportHeadless(`${headless} (and the setup failed: ${reason})`);
+    const headless = headlessReason();
+    if (headless) {
+      reportHeadless({
+        title: 'Audience close',
+        reason: `${headless} (and the setup failed: ${reason})`,
+        exit: (code) => app.exit(code),
+      });
       return;
     }
     console.error(`audience-close: setup failed — ${reason}`);
