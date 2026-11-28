@@ -1345,20 +1345,17 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
      translation just chosen rather than left naming books in the old one until
      the next keystroke. */
   async function refreshBookChoices(options) {
-    const keepRow = Boolean(options && options.keepRow === true);
-    /* Switching twice before a list arrives can leave the answer for the
-       translation just left arriving last; the newest switch owns the row, so
-       it is asked for again instead of being painted over. */
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const version = currentVersion();
-      if (bookShelf && bookShelfVersion === version) break;
+    const keepRow = Boolean(options && options.keepRow);
+    const version = currentVersion();
+    if (!bookShelf || bookShelfVersion !== version) {
       const data = await api('GET', '/api/bible/books?versionId=' + encodeURIComponent(version));
       if (!data || !data.ok || !Array.isArray(data.books)) return;
       bookShelf = data.books;
       bookShelfVersion = version;
     }
-    /* Only the chosen translation's names may go on screen. */
-    if (!bookShelf || bookShelfVersion !== currentVersion()) return;
+    /* A list that arrives after another translation was chosen names its books
+       in the language just left, and that switch has a call of its own. */
+    if (bookShelfVersion !== currentVersion()) return;
     /* The operator may have typed on, or left the box, while the list loaded;
        a translation change repaints a row that is already showing. */
     if (!keepRow && document.activeElement !== qEl) return;
