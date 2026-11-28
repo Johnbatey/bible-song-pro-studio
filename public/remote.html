@@ -279,6 +279,16 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 .seek input::placeholder{color:var(--mute)}
 .seek button{padding:0 15px;background:var(--signal);color:var(--ink);font-weight:600;border:none;border-radius:var(--r)}
 .seek button:active{background:var(--signal-lift)}
+/* The books a part-typed name could still become, above the search row so the
+   thumb reaches them without covering the keyboard. */
+.booksug{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.booksug[hidden]{display:none}
+.booksug::-webkit-scrollbar{display:none}
+.booksug__chip{
+  flex:0 0 auto;padding:8px 13px;border-radius:999px;background:var(--raised);border:1px solid var(--edge);
+  color:var(--soft);font-size:14px;font-weight:500;font-family:inherit;
+}
+.booksug__chip:active{border-color:var(--signal);background:var(--signal-wash);color:var(--screen)}
 .transport{display:flex;gap:7px}
 .transport button{flex:1;padding:11px 6px;font-size:12px;font-weight:600}
 .transport .step{background:var(--raised);color:var(--soft);border:1px solid var(--edge)}
@@ -448,6 +458,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
       <button type="button" data-mode="lowerThird" aria-pressed="false" title="Lower third">LT</button>
     </div>
   </div>
+  <div class="booksug" id="bookSug" role="group" aria-label="Matching books" hidden></div>
   <div class="seek">
     <label class="version">
       <select id="version" aria-label="Bible translation"></select>
@@ -482,6 +493,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   const dotsEl = $('dots');
   const resultsEl = $('results');
   const qEl = $('q');
+  const bookSugEl = $('bookSug');
   const prevBtn = $('prev');
   const nextBtn = $('next');
   const blackoutBtn = $('blackout');
@@ -1286,6 +1298,66 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     }
   }
 
+  /* ── book completion in the search box ────────────────── */
+
+  /* The desk's book list for the translation on screen, fetched once per
+     translation rather than with every keystroke. */
+  let bookShelf = null;
+  let bookShelfVersion = null;
+
+  function foldName(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+  }
+
+  /* Names, not abbreviations: the standard ones the phone is given ("ecc",
+     "1 the", "rev", "ps") are beginnings of the name itself, and the desk
+     resolves whatever leaves here anyway. A chapter number means the operator
+     has moved on to the reference, so nothing is suggested then. */
+  function bookChoicesFor(value, books) {
+    const typed = foldName(value);
+    if (!typed || !/^[1-3]?[a-z]*$/.test(typed)) return [];
+    return books.filter((book) => foldName(book.name).startsWith(typed)).slice(0, 8);
+  }
+
+  function takeBookName(name) {
+    qEl.value = name + ' ';
+    qEl.focus();
+    qEl.setSelectionRange(qEl.value.length, qEl.value.length);
+    bookSugEl.hidden = true;
+  }
+
+  /* Chips for whatever is in the box, loading the book list on first use. */
+  async function refreshBookChoices() {
+    const version = currentVersion();
+    if (!bookShelf || bookShelfVersion !== version) {
+      const data = await api('GET', '/api/bible/books?versionId=' + encodeURIComponent(version));
+      if (!data || !data.ok || !Array.isArray(data.books)) return;
+      bookShelf = data.books;
+      bookShelfVersion = version;
+    }
+    /* The operator may have typed on, or left the box, while the list loaded. */
+    if (document.activeElement !== qEl) return;
+    const choices = bookChoicesFor(qEl.value, bookShelf);
+    bookSugEl.replaceChildren(...choices.map((book) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'booksug__chip';
+      chip.dataset.book = book.name;
+      chip.textContent = book.name;
+      /* Keeps the box focused through the press: on a phone the keyboard must
+         not close and reopen, and a row rebuilt between press and release
+         would swallow the tap. */
+      chip.addEventListener('pointerdown', (event) => event.preventDefault());
+      chip.addEventListener('click', () => takeBookName(book.name));
+      return chip;
+    }));
+    bookSugEl.hidden = choices.length === 0;
+  }
+
   /* ── book navigator ───────────────────────────────────── */
 
   async function openBrowser() {
@@ -1556,6 +1628,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 
   async function search(query) {
     const term = String(query || '').trim();
+    bookSugEl.hidden = true;
     if (!term || searching) return;
     /* A search is a fresh start; leave the book shelf if it was open. */
     if (booksOpen) {
@@ -1964,7 +2037,19 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   /* ── wiring ───────────────────────────────────────────── */
 
   $('go').addEventListener('click', () => { setTab('bible'); search(qEl.value); });
+  qEl.addEventListener('input', () => { void refreshBookChoices(); });
+  qEl.addEventListener('focus', () => { void refreshBookChoices(); });
   qEl.addEventListener('keydown', (e) => {
+    /* Space finishes a book only the letters can mean, the way the desk does;
+       the chips are for the prefixes that fit several. */
+    if (e.key === ' ') {
+      const choices = bookChoicesFor(qEl.value, bookShelf || []);
+      if (choices.length === 1) {
+        e.preventDefault();
+        takeBookName(choices[0].name);
+        return;
+      }
+    }
     if (e.key !== 'Enter') return;
     e.preventDefault();
     qEl.blur();
