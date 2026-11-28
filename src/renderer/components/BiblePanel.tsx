@@ -237,6 +237,30 @@ function completeBookName(input: string, books: BibleBook[]): string | null {
   return matches.size === 1 ? [...matches][0] : null;
 }
 
+/**
+ * The books a part-typed name could still become, in canon order — what the
+ * picker lists when "jo" or "1 " fits several. Empty once one book is left:
+ * that one gets the faint completion instead.
+ */
+function bookMatches(input: string, books: BibleBook[]): string[] {
+  const typed = foldBookKey(input);
+  /* A book still being typed: an optional leading book number, then letters. */
+  if (!typed || !/^[1-3]?[a-z]*$/.test(typed)) return [];
+  if (completeBookName(input, books)) return [];
+
+  const matches = books
+    .filter((book) => foldBookKey(book.name).startsWith(typed))
+    .map((book) => book.name);
+  /* An abbreviation can name a book whose translated name does not share the
+     letters at all, so the aliases are asked too. */
+  FOLDED_BOOK_ALIASES.forEach((canonical, alias) => {
+    if (!alias.startsWith(typed)) return;
+    const resolved = resolveBookName(canonical, books);
+    if (resolved && !matches.includes(resolved)) matches.push(resolved);
+  });
+  return matches.slice(0, 8);
+}
+
 /** The letters the app would add after the caret — the faint preview that
     shows which book is about to be completed. A trailing space has already
     ended the word, so there is nothing left to preview. */
@@ -441,6 +465,15 @@ export function BiblePanel() {
   const [selectedBook, setSelectedBook] = useState('Genesis');
   const [chapter, setChapter] = useState(1);
   const [query, setQuery] = useState('');
+  /** Picker state for a part-typed book: which row is highlighted, which
+      query the operator dismissed it with, and where it sits on screen. */
+  const [bookPick, setBookPick] = useState(0);
+  const [bookPickDismissed, setBookPickDismissed] = useState<string | null>(null);
+  const [bookPickRect, setBookPickRect] = useState<{ left: number; bottom: number; width: number } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  /** Where the caret belongs once the completion's value has rendered. Applied
+      only while the box still holds that value, so a later keystroke wins. */
+  const pendingCaretRef = useRef<{ value: string; caret: number } | null>(null);
   const [mode, setMode] = useState<'text' | 'buttons'>('buttons');
   const [results, setResults] = useState<BibleSearchResult[]>([]);
   const [chapterVerses, setChapterVerses] = useState<BibleVerse[]>([]);
@@ -579,6 +612,45 @@ export function BiblePanel() {
 
   /** Faint completion after the typed book name, e.g. "Ecc" + "clesiastes". */
   const bookGhost = useMemo(() => bookCompletionSuffix(query, bookOptions), [query, bookOptions]);
+
+  /** Books the typed prefix still fits, when it fits more than one. */
+  const bookChoices = useMemo(() => bookMatches(query, bookOptions), [query, bookOptions]);
+  const showBookChoices = bookChoices.length > 0 && bookPickDismissed !== query;
+
+  useEffect(() => {
+    setBookPick(0);
+  }, [bookChoices]);
+
+  useEffect(() => {
+    const pending = pendingCaretRef.current;
+    const input = searchInputRef.current;
+    if (!pending || !input || input.value !== pending.value) return;
+    pendingCaretRef.current = null;
+    input.selectionStart = input.selectionEnd = Math.min(pending.caret, pending.value.length);
+  }, [query]);
+
+  /* Drawn in a portal above the bar, so the dock's own scroll area cannot
+     clip it — this box sits at the bottom edge of the panel. */
+  useEffect(() => {
+    if (!showBookChoices) return;
+    const measure = () => {
+      const input = searchInputRef.current;
+      if (!input) return;
+      const rect = input.getBoundingClientRect();
+      setBookPickRect({
+        left: rect.left,
+        bottom: window.innerHeight - rect.top + 4,
+        width: rect.width,
+      });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [showBookChoices, bookChoices]);
 
   /**
    * A whole-reference hit is as good as it gets; past that the backend has
@@ -1262,6 +1334,19 @@ export function BiblePanel() {
     setPinned((items) => [verse, ...items.filter((item) => item.reference !== verse.reference)].slice(0, 8));
   }
 
+  /** Replaces the typed reference and puts the caret where typing resumes. */
+  function setQueryWithCaret(next: string, caret: number) {
+    pendingCaretRef.current = { value: next, caret };
+    setQuery(next);
+    searchInputRef.current?.focus();
+  }
+
+  /** Takes a book from the picker: names it, caret ready for the chapter. */
+  function acceptBookPick(book: string) {
+    setQueryWithCaret(`${book} `, book.length + 1);
+    setBookPickDismissed(null);
+  }
+
   /** Space and Tab alike accept the book being typed. True when it did. */
   function acceptBookCompletion(event: React.KeyboardEvent<HTMLInputElement>) {
     const input = event.currentTarget;
@@ -1272,14 +1357,32 @@ export function BiblePanel() {
     /* Everything before the caret is the book — "1 The" is one token to a
        reader and two to a regex — so the completion replaces all of it. */
     event.preventDefault();
-    setQuery(`${book} ${query.slice(cursorPos)}`);
-    window.requestAnimationFrame(() => {
-      input.selectionStart = input.selectionEnd = book.length + 1;
-    });
+    setQueryWithCaret(`${book} ${query.slice(cursorPos)}`, book.length + 1);
     return true;
   }
 
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    /* A picker is open: arrows walk it, Enter or Tab takes the highlighted
+       book, Escape puts it away until the next keystroke. */
+    if (showBookChoices) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setBookPick((index) => (index + step + bookChoices.length) % bookChoices.length);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setBookPickDismissed(query);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        acceptBookPick(bookChoices[bookPick] || bookChoices[0]);
+        return;
+      }
+    }
+
     const isSpaceKey = event.key === ' ' || event.key === 'Space' || event.code === 'Space';
     if (isSpaceKey) {
       const input = event.currentTarget;
@@ -1292,12 +1395,7 @@ export function BiblePanel() {
         event.preventDefault();
         let displayBook = String(match[1] || '').trim().replace(/\s+/g, ' ');
         displayBook = displayBook.replace(/^([1-3])(?=\p{L})/u, '$1 ');
-        const next = `${displayBook} ${match[2]}:${textAfterCursor}`;
-        const nextCursor = `${displayBook} ${match[2]}:`.length;
-        setQuery(next);
-        window.requestAnimationFrame(() => {
-          input.selectionStart = input.selectionEnd = nextCursor;
-        });
+        setQueryWithCaret(`${displayBook} ${match[2]}:${textAfterCursor}`, `${displayBook} ${match[2]}:`.length);
         return;
       }
 
@@ -1749,6 +1847,7 @@ export function BiblePanel() {
         {/* 2. Unified Search Input (reference or keyword) */}
         <div style={styles.searchField}>
           <input
+            ref={searchInputRef}
             style={styles.searchInput}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -1761,6 +1860,38 @@ export function BiblePanel() {
               <span style={{ visibility: 'hidden' }}>{query}</span>
               <span>{bookGhost}</span>
             </div>
+          )}
+          {showBookChoices && bookPickRect && createPortal(
+            <div
+              role="listbox"
+              aria-label="Matching books"
+              data-bible-book-picker
+              style={{ ...styles.bookPickList, left: bookPickRect.left, bottom: bookPickRect.bottom, width: bookPickRect.width }}
+            >
+              {bookChoices.map((book, index) => (
+                <button
+                  key={book}
+                  type="button"
+                  role="option"
+                  aria-selected={index === bookPick}
+                  data-bible-book={book}
+                  /* Keeps the caret in the box, so the next typed digit still
+                     lands in the reference. */
+                  onMouseDown={(e) => e.preventDefault()}
+                  /* Movement, not arrival: a list that opens under a parked
+                     pointer must not steal the highlight from the keyboard. */
+                  onMouseMove={() => setBookPick(index)}
+                  onClick={() => acceptBookPick(book)}
+                  style={{ ...styles.bookPickRow, ...(index === bookPick ? styles.bookPickRowActive : {}) }}
+                >
+                  <span>{book}</span>
+                  <span style={styles.bookPickMeta}>
+                    {bookOptions.find((b) => b.name === book)?.chapters || 1}
+                  </span>
+                </button>
+              ))}
+            </div>,
+            document.body,
           )}
         </div>
 
@@ -2627,6 +2758,43 @@ const styles: Record<string, React.CSSProperties> = {
     overflow: 'hidden',
     color: 'var(--text-dim)',
     opacity: 0.7,
+  },
+  bookPickList: {
+    position: 'fixed',
+    zIndex: 4200,
+    minWidth: 200,
+    padding: 4,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+    background: 'var(--bg-elevated)',
+    border: '1px solid var(--border-primary)',
+    borderRadius: 8,
+    boxShadow: '0 14px 34px rgba(0, 0, 0, 0.5)',
+    boxSizing: 'border-box',
+  },
+  bookPickRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: '6px 9px',
+    border: 'none',
+    borderRadius: 5,
+    background: 'transparent',
+    color: 'var(--text-primary)',
+    fontFamily: 'var(--font-ui)',
+    fontSize: 12.5,
+    textAlign: 'left',
+    cursor: 'pointer',
+  },
+  bookPickRowActive: {
+    background: 'rgba(56, 189, 248, 0.16)',
+    color: '#38bdf8',
+  },
+  bookPickMeta: {
+    fontSize: 10.5,
+    color: 'var(--text-dim)',
   },
   searchInput: {
     flex: 1,

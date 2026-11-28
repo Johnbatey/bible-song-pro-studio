@@ -120,6 +120,22 @@ async function readLive(win) {
   })()`);
 }
 
+/* The list of books a prefix could still become, as the operator sees it. */
+async function readPicker(win) {
+  return win.webContents.executeJavaScript(`(() => {
+    const list = document.querySelector('[data-bible-book-picker]');
+    if (!list) return null;
+    const input = ${INPUT_FINDER};
+    const box = input ? input.getBoundingClientRect() : null;
+    const rows = [...list.querySelectorAll('[data-bible-book]')];
+    return {
+      books: rows.map((el) => el.getAttribute('data-bible-book')),
+      selected: rows.findIndex((el) => el.getAttribute('aria-selected') === 'true'),
+      above: box ? list.getBoundingClientRect().bottom <= box.top + 1 : null,
+    };
+  })()`);
+}
+
 /* Sending a verse crosses IPC and may refetch a chapter, so wait for the
    program to change rather than for a fixed delay. */
 async function waitForLive(win, reference, timeoutMs = 6000) {
@@ -259,13 +275,42 @@ async function main() {
   check('"ecc 12:13" + Enter still sends (abbreviation carried by the reference)',
     compact && compact.live === 'Ecclesiastes 12:13', JSON.stringify({ typedCompact, compact }));
 
-  /* 3. A book on its own is a place to read from, not a keyword. */
+  /* 3. A prefix that fits several books lists them instead of guessing. */
+  await typeInto(win, 'jo');
+  const jo = await readPicker(win);
+  check('"jo" lists the books it could become',
+    jo && ['Job', 'Joel', 'John', 'Jonah', 'Joshua'].every((book) => jo.books.includes(book)),
+    JSON.stringify(jo));
+  check('the list sits above the box, where the dock cannot clip it', jo && jo.above === true, JSON.stringify(jo));
+  check('the first book is highlighted', jo && jo.selected === 0, JSON.stringify(jo));
+  check('a multi-book prefix shows no ghost', (await readGhost(win)) === null);
+
+  await pressKey(win, 'Down');
+  const stepped = await readPicker(win);
+  check('the arrow keys walk the list', stepped && stepped.selected === 1, JSON.stringify(stepped));
+  await pressKey(win, 'Return');
+  check('Enter takes the highlighted book', (await readInput(win)) === `${stepped.books[1]} `, await readInput(win));
+  check('the list closes once a book is taken', (await readPicker(win)) === null);
+
+  await typeInto(win, '1 ');
+  const numbered1 = await readPicker(win);
+  check('"1 " lists the numbered books in canon order',
+    numbered1 && numbered1.books[0] === '1 Samuel' && numbered1.books.length === 8, JSON.stringify(numbered1));
+  await pressKey(win, 'Return');
+  check('Enter takes the first numbered book', (await readInput(win)) === '1 Samuel ', await readInput(win));
+
+  await typeInto(win, 'jo');
+  await pressKey(win, 'Escape');
+  check('Escape puts the list away and leaves the typing alone',
+    (await readPicker(win)) === null && (await readInput(win)) === 'jo', await readInput(win));
+
+  /* 4. A book on its own is a place to read from, not a keyword. */
   await typeInto(win, 'ecc');
   await pressKey(win, 'Return');
   const bookOnly = await waitForLive(win, 'Ecclesiastes 1:1');
   check('"ecc" + Enter opens Ecclesiastes 1', bookOnly && bookOnly.live === 'Ecclesiastes 1:1', JSON.stringify(bookOnly));
 
-  /* 4. Keyword search keeps its words: these are book names too. */
+  /* 5. Keyword search keeps its words: these are book names too. */
   /* The box trims a trailing space once it starts searching, so compare the
      word itself: what matters is that it was not rewritten to "Mark". */
   await typeInto(win, 'mark');
