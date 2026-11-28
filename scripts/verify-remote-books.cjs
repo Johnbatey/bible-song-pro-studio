@@ -1,0 +1,360 @@
+/* ── The phone's book chips against the app's own server ───────────────────
+ *
+ * The chips were built and checked against a stand-in backend that answered
+ * /api/bible/books from the Bible service directly. That proves the chip logic
+ * and nothing about the way the phone really gets its list: through the token
+ * gate, as a served page, with the desk's own translation.
+ *
+ * So this boots the actual main process — with `electron` stubbed here, so no
+ * desk window appears and no profile is touched — and drives the actual remote
+ * page in a hidden window, typing and tapping it the way a phone does:
+ *
+ *   "jo"      → the chips are exactly the books the server says begin with jo
+ *   tap       → the box holds that name and the chips step aside
+ *   refocus   → a name already accepted is not offered again
+ *   "1 "      → the numbered books, once more from the server's own list
+ *   "ecc "    → Ecclesiastes, completed by the space
+ *
+ * Run: npm run verify:remote-books   (needs a build in dist/, which the server
+ * serves; the page is read from there, not from public/)
+ * ────────────────────────────────────────────────────────────────────────── */
+'use strict';
+
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const Module = require('node:module');
+
+/* Held before main.cjs is loaded: the stub below swaps `electron` out for the
+   main process, and this run still needs the real one for its phone window. */
+const electron = require('electron');
+const { app, BrowserWindow } = electron;
+
+const TOKEN = '62'.repeat(18); // 18 bytes of 0x62, hex-encoded
+const realRandomBytes = crypto.randomBytes;
+crypto.randomBytes = (size, cb) => {
+  if (size === 18) {
+    const buf = Buffer.from('b'.repeat(18), 'utf8');
+    return cb ? cb(null, buf) : buf;
+  }
+  return realRandomBytes(size, cb);
+};
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-remote-books-'));
+
+function fakeContents() {
+  return {
+    id: 1,
+    send() {}, on() {}, once() {}, removeListener() {},
+    openDevTools() {}, setAudioMuted() {}, setVisualZoomLevelLimits() {},
+    setWindowOpenHandler() {}, reload() {},
+    getURL: () => '',
+    session: {},
+  };
+}
+
+function fakeWin() {
+  const win = {
+    webContents: fakeContents(),
+    __isFrameless: true,
+    isDestroyed: () => false,
+    isVisible: () => true,
+    isMinimized: () => false,
+    isMaximized: () => false,
+    isFullScreen: () => false,
+    getBounds: () => ({ x: 0, y: 0, width: 1400, height: 900 }),
+  };
+  const noops = [
+    'loadURL', 'once', 'on', 'setResizable', 'setMinimumSize', 'setBounds',
+    'setContentBounds', 'setAspectRatio', 'setMenuBarVisibility', 'setAudioMuted',
+    'center', 'setAlwaysOnTop', 'destroy', 'show', 'hide', 'focus', 'maximize',
+    'unmaximize', 'restore', 'close', 'setFullScreen', 'openDevTools',
+  ];
+  for (const name of noops) win[name] = () => {};
+  return win;
+}
+
+const mainWin = fakeWin();
+
+const electronStub = {
+  app: {
+    name: 'Bible Song Pro Studio',
+    isPackaged: false,
+    commandLine: { appendSwitch() {} },
+    requestSingleInstanceLock: () => true,
+    whenReady: () => Promise.resolve(),
+    quit() {},
+    on() {},
+    getVersion: () => '3.4.0-test',
+    getPath: () => userData,
+    getAppPath: () => process.cwd(),
+  },
+  BrowserWindow: Object.assign(function BrowserWindow() { return fakeWin(); }, {
+    getAllWindows: () => [mainWin],
+    fromWebContents: () => mainWin,
+  }),
+  ipcMain: { handle() {}, on() {}, removeHandler() {}, removeListener() {} },
+  screen: {
+    getAllDisplays: () => [{
+      id: 1, internal: true, scaleFactor: 2, label: 'Built-in',
+      bounds: { x: 0, y: 0, width: 1440, height: 900 },
+    }],
+    getPrimaryDisplay: () => ({ id: 1, internal: true, bounds: { x: 0, y: 0, width: 1440, height: 900 } }),
+    on() {},
+  },
+  session: {
+    defaultSession: {
+      setPermissionRequestHandler() {},
+      setPermissionCheckHandler() {},
+      webRequest: { onHeadersReceived() {} },
+    },
+  },
+  Menu: { buildFromTemplate: () => ({}), setApplicationMenu() {} },
+  MenuItem: function MenuItem() {},
+  shell: { openExternal: async () => {}, showItemInFolder() {}, openPath() {} },
+  dialog: {
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+    showSaveDialog: async () => ({ canceled: true, filePath: '' }),
+    showMessageBox: async () => ({ response: 0 }),
+  },
+  systemPreferences: { askForMediaAccess: async () => true },
+  desktopCapturer: { getSources: async () => [] },
+  nativeTheme: { themeSource: '' },
+  globalShortcut: { register() {}, unregisterAll() {} },
+};
+
+const originalLoad = Module._load;
+Module._load = function (request) {
+  if (request === 'electron') return electronStub;
+  return originalLoad.apply(this, arguments);
+};
+
+// The real server, its real token, its real handlers.
+require('../src/electron/main.cjs');
+crypto.randomBytes = realRandomBytes;
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function request(port, pathname, headers = {}) {
+  return new Promise((resolve) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path: pathname, method: 'GET', headers },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+      },
+    );
+    req.on('error', () => resolve({ status: 0, headers: {}, body: '' }));
+    req.end();
+  });
+}
+
+/* Only this process's server accepts this process's token, which is what makes
+   the probe an identity check and not just a port scan. */
+async function findPort() {
+  for (let attempt = 0; attempt < 80; attempt++) {
+    for (let port = 8942; port < 8950; port++) {
+      if ((await request(port, `/api/status?token=${TOKEN}`)).status === 200) return port;
+    }
+    await wait(250);
+  }
+  return null;
+}
+
+/* The page folds names the same way; the expectation has to be computed with
+   that rule, or the check would be testing a hardcoded list. */
+function foldName(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+const failures = [];
+const check = (name, ok, detail) => {
+  if (ok) {
+    console.log(`  ok   ${name}`);
+  } else {
+    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`);
+    failures.push(name);
+  }
+};
+
+const pageEval = (win, expression) => win.webContents.executeJavaScript(expression).catch(() => null);
+
+async function waitForPage(win, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ready = await pageEval(win, 'Boolean(document.getElementById("q"))');
+    if (ready) return true;
+    await wait(150);
+  }
+  return false;
+}
+
+function chipsState(win) {
+  return pageEval(win, `(() => {
+    const sug = document.getElementById('bookSug');
+    const q = document.getElementById('q');
+    return {
+      hidden: sug.hidden || getComputedStyle(sug).display === 'none',
+      chips: [...sug.querySelectorAll('.booksug__chip')].map((chip) => chip.textContent),
+      value: q.value,
+      focused: document.activeElement === q,
+    };
+  })()`);
+}
+
+async function clearAndType(win, text) {
+  await pageEval(win, `(() => { const q = document.getElementById('q'); q.focus(); q.select(); return true; })()`);
+  for (const ch of text) {
+    const keyCode = ch === ' ' ? 'Space' : ch;
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    await wait(20);
+  }
+  await wait(220);
+}
+
+/** Real pointer press and release on a chip, as the panel sends it. */
+async function tapChip(win, name) {
+  const box = await pageEval(win, `(() => {
+    const chip = [...document.querySelectorAll('.booksug__chip')]
+      .find((candidate) => candidate.dataset.book === ${JSON.stringify(name)});
+    if (!chip) return null;
+    const rect = chip.getBoundingClientRect();
+    return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+  })()`);
+  if (!box) return false;
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: box.x, y: box.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: box.x, y: box.y, button: 'left', clickCount: 1 });
+  await wait(260);
+  return true;
+}
+
+/** Leave the box and come back to it, the way a thumb does. */
+async function refocusSearch(win) {
+  const info = await pageEval(win, `(() => {
+    const q = document.getElementById('q');
+    q.blur();
+    const blurred = document.activeElement !== q;
+    q.focus();
+    return { blurred, focused: document.activeElement === q, value: q.value };
+  })()`);
+  await wait(400);
+  return info;
+}
+
+(async () => {
+  const port = await findPort();
+  if (!port) {
+    console.error('Remote books FAILED: no server on 8942-8949 accepted this process\'s token.');
+    process.exit(1);
+  }
+  console.log(`phone chips against the app's own server on port ${port}`);
+
+  /* The server's answer, fetched the way the page fetches it: token and all. */
+  const shelf = await request(port, '/api/bible/books?versionId=KJV', { 'x-bsp-token': TOKEN });
+  let books = [];
+  try {
+    books = JSON.parse(shelf.body).books;
+  } catch { /* reported below */ }
+  check(
+    'the server answers the book list behind its token',
+    shelf.status === 200 && Array.isArray(books) && books.length === 66,
+    `${shelf.status}, ${Array.isArray(books) ? books.length : 'no'} books`,
+  );
+  check(
+    'a tokenless request is still refused',
+    (await request(port, '/api/bible/books?versionId=KJV')).status === 401,
+    'the list must not be readable without the token',
+  );
+
+  await app.whenReady();
+  const win = new BrowserWindow({
+    show: false,
+    width: 390,
+    height: 844,
+    webPreferences: { sandbox: true, contextIsolation: true },
+  });
+  const pageErrors = [];
+  win.webContents.on('console-message', (...args) => {
+    const message = args.map((part) => (typeof part === 'string' ? part : '')).join(' ');
+    if (/error|not a function|undefined/i.test(message)) pageErrors.push(message.slice(0, 200));
+  });
+  await win.loadURL(`http://127.0.0.1:${port}/remote.html?token=${TOKEN}`);
+  check('the phone page is served to an authorized client', await waitForPage(win), 'the search box never appeared');
+
+  /* "jo": the chips must be the server's own books, in its own order. */
+  await clearAndType(win, 'jo');
+  let state = await chipsState(win);
+  const expectedJo = books.filter((book) => foldName(book.name).startsWith('jo')).map((book) => book.name);
+  check('typing jo lists the books the server says start with jo',
+    JSON.stringify(state.chips) === JSON.stringify(expectedJo) && expectedJo.length > 1,
+    `chips ${JSON.stringify(state.chips)} vs server ${JSON.stringify(expectedJo)}`);
+  check('the chips are on screen above the search box', !state.hidden, 'the row stayed hidden');
+
+  /* Tapping one fills the name and puts the chips away. */
+  const tapped = await tapChip(win, 'Jonah');
+  state = await chipsState(win);
+  check('tapping a chip fills in the name', tapped && state.value === 'Jonah ', `value ${JSON.stringify(state.value)}`);
+  check('the chips step aside once a name is taken', state.hidden, `chips ${JSON.stringify(state.chips)}`);
+
+  /* The point of this change: coming back to the box does not re-offer it. */
+  const backAgain = await refocusSearch(win);
+  state = await chipsState(win);
+  check('refocusing after a name is accepted leaves the chips down',
+    state.hidden && state.value === 'Jonah ',
+    `${JSON.stringify({ ...state, backAgain, pageErrors })}`);
+
+
+  /* A part-typed name does come back — this is a rule about names already
+     accepted, not about silence after the first tap. */
+  await clearAndType(win, 'joe');
+  await refocusSearch(win);
+  state = await chipsState(win);
+  check('a part-typed name still offers its chips on refocus',
+    !state.hidden && state.chips.includes('Joel'),
+    `hidden ${state.hidden}, chips ${JSON.stringify(state.chips)}`);
+
+  /* Numbered books, again from the server's list rather than a local one. */
+  await clearAndType(win, '1 ');
+  state = await chipsState(win);
+  const expectedOne = books.filter((book) => foldName(book.name).startsWith('1')).map((book) => book.name);
+  check('typing "1 " lists the numbered books from the server',
+    JSON.stringify(state.chips) === JSON.stringify(expectedOne) && expectedOne.length > 1,
+    `chips ${JSON.stringify(state.chips)} vs server ${JSON.stringify(expectedOne)}`);
+
+  /* Space finishes a name only the letters can mean, then stays quiet. */
+  await clearAndType(win, 'ecc ');
+  state = await chipsState(win);
+  check('space completes ecc to Ecclesiastes', state.value === 'Ecclesiastes ', `value ${JSON.stringify(state.value)}`);
+  const backToEcc = await refocusSearch(win);
+  state = await chipsState(win);
+  check('and refocusing after it leaves the chips down', state.hidden && state.value === 'Ecclesiastes ',
+    `${JSON.stringify({ ...state, backToEcc, pageErrors })}`);
+
+  /* A chapter number means the operator has moved on to the reference. */
+  await clearAndType(win, 'Joel 3');
+  state = await chipsState(win);
+  check('a chapter number puts the chips away', state.hidden && state.chips.length === 0,
+    `hidden ${state.hidden}, chips ${JSON.stringify(state.chips)}`);
+
+  win.destroy();
+  fs.rmSync(userData, { recursive: true, force: true });
+  if (failures.length) {
+    console.error(`remote-books: ${failures.length} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('remote-books: all checks passed');
+  process.exit(0);
+})().catch((err) => {
+  console.error('remote-books FAILED:', err?.message || err);
+  process.exit(1);
+});

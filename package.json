@@ -40,6 +40,7 @@
     "verify:window-resizing": "node scripts/verify-window-resizing.cjs",
     "verify:remote-architecture": "node scripts/verify-remote-architecture.cjs",
     "verify:remote-auth": "node scripts/verify-remote-auth.cjs",
+    "verify:remote-books": "npm run build:renderer && unset ELECTRON_RUN_AS_NODE && electron scripts/verify-remote-books.cjs",
     "verify:shutdown": "node scripts/verify-shutdown.cjs",
     "verify:app-exit": "node scripts/verify-app-exit.cjs",
     "verify:program-surface": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-program-surface.cjs",

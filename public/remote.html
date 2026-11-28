@@ -1320,6 +1320,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   function bookChoicesFor(value, books) {
     const typed = foldName(value);
     if (!typed || !/^[1-3]?[a-z]*$/.test(typed)) return [];
+    /* A name already there in full is nothing to suggest: it is what the box
+       holds after a chip or a space, and coming back to the box should not
+       offer what the operator has just accepted. */
+    if (books.some((book) => foldName(book.name) === typed)) return [];
     return books.filter((book) => foldName(book.name).startsWith(typed)).slice(0, 8);
   }
 
@@ -2038,7 +2042,6 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 
   $('go').addEventListener('click', () => { setTab('bible'); search(qEl.value); });
   qEl.addEventListener('input', () => { void refreshBookChoices(); });
-  qEl.addEventListener('focus', () => { void refreshBookChoices(); });
   qEl.addEventListener('keydown', (e) => {
     /* Space finishes a book only the letters can mean, the way the desk does;
        the chips are for the prefixes that fit several. */
