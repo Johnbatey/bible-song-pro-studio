@@ -16,7 +16,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 
 const distEntry = path.resolve(__dirname, '../dist/stage-display.html');
 const outDir = path.resolve(__dirname, '../artifacts/stage-display');
@@ -51,37 +51,40 @@ const PROGRAM = {
   },
 };
 
-/* What a stage frame has to show to count as drawn.
+/* A glyph, not a frame average. The region is the stage surface itself — a
+   16:9 box letterboxed inside the window — so bright pixels in it are verse
+   drawn on the stage's own ground: 0.32% at the point step 5 captures (step 3
+   has just replaced the snapshot's Psalm 23:1 with the shorter John 3:16),
+   with the idle ring, "Stage Ready" and the watermark all below the threshold;
+   0.000% with no content at all. A stage whose stylesheet never loaded paints
+   a white page and reads ~95%, which is what the ceiling is for.
 
-   The old check was `average luma > 1`, and the real screen measures 1.09 —
-   the stage is a black room with thin white text in it, so an average over
-   every pixel carries almost no signal, and a frame that had lost its content
-   but kept a faint wash could still clear it. These read the picture the way a
-   viewer does: pixels bright enough to be glyphs, a little of the frame
-   covered by them, and not so much coverage that it is a filled rectangle.
+   Pixels cannot say the verse is *this* verse — the document assertions above
+   do — only that the region composited a painted stage: visible, not covered,
+   not a white page.
 
-   Two limits to keep in mind before reusing these numbers elsewhere: the
-   thresholds were measured on this fixture, a dark stage with white text, and
    toBitmap's channel order is not part of Electron's contract, so byte 0 is
    read as red. On white-on-black text every channel order gives the same luma;
    a strongly coloured frame would need the real order and fresh measurements. */
-const FRAME_RES = 128;
-const MIN_PEAK = 96; // a glyph reaching real brightness; a blank stage peaks at 0
-const MIN_INK = 0.004; // 0.4% of the frame lit; the live stage measures about 1.1%
-const MAX_INK = 0.5; // past half the frame lit, it is a fill, not text
+const GLYPH_LUMA = 200;
+/* 3x below what the stage measures with the live verse on it, and above the
+   zero a blank one paints; a substituted font would have to lose two thirds of
+   its coverage to trip it. */
+const MIN_STAGE_INK = 0.001;
+const MAX_STAGE_INK = 0.85;
 
-function frameStats(buffer) {
-  const pixels = Math.max(1, buffer.length / 4);
-  let total = 0;
-  let peak = 0;
+function lumaAt(buffer, index) {
+  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
+}
+
+function inkShare(buffer) {
   let ink = 0;
+  let pixels = 0;
   for (let i = 0; i < buffer.length; i += 4) {
-    const luma = (buffer[i] * 0.2126) + (buffer[i + 1] * 0.7152) + (buffer[i + 2] * 0.0722);
-    total += luma;
-    if (luma > peak) peak = luma;
-    if (luma >= 32) ink += 1;
+    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
+    pixels += 1;
   }
-  return { mean: total / pixels, peak, ink: ink / pixels };
+  return ink / Math.max(1, pixels);
 }
 
 function assert(condition, message) {
@@ -169,25 +172,35 @@ async function main() {
   assert(csp.armed, 'The CSP recorder never installed, so "no violations" would mean nothing was watched');
   assert(csp.violations.length === 0, `CSP blocked ${csp.violations.length}: ${csp.violations.join(', ')}`);
 
-  // 5. It is drawn — not a black rectangle, and not a white one either.
-  const image = await win.webContents.capturePage();
+  /* 5. It is drawn — not a black rectangle, and not a white one either.
+     Measured on the stage's own box rather than the window: the stage is a
+     16:9 surface letterboxed inside it, so a window-wide share pads itself
+     with black bars and describes the window instead. The rect is in CSS
+     pixels, which is the unit capturePage takes. One capture serves both the
+     number and the saved screenshot, so the artifact shows what was measured. */
+  const box = await win.webContents.executeJavaScript(`(() => {
+    const stage = document.querySelector('.stage-display');
+    if (!stage) return null;
+    const r = stage.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  })()`);
+  assert(box && box.width >= 1 && box.height >= 1, 'The stage window painted no stage to measure');
+  const shot = await win.webContents.capturePage({
+    x: Math.round(box.left),
+    y: Math.round(box.top),
+    width: Math.round(box.width),
+    height: Math.round(box.height),
+  });
   const pngPath = path.join(outDir, 'stage.png');
-  const png = image.toPNG();
-  fs.writeFileSync(pngPath, png);
-  const frame = frameStats(
-    nativeImage.createFromBuffer(png).resize({ width: FRAME_RES, height: FRAME_RES }).toBitmap(),
+  fs.writeFileSync(pngPath, shot.toPNG());
+  const ink = inkShare(shot.toBitmap());
+  assert(
+    ink >= MIN_STAGE_INK,
+    `Only ${(ink * 100).toFixed(2)}% of the stage is bright text — it mounted but drew no verse`,
   );
   assert(
-    Number.isFinite(frame.peak) && frame.peak >= MIN_PEAK,
-    `Stage has no bright pixel (peak ${frame.peak.toFixed(0)}, needs ${MIN_PEAK}) — the program pane is blank`,
-  );
-  assert(
-    frame.ink >= MIN_INK,
-    `Only ${(frame.ink * 100).toFixed(2)}% of the stage is lit (needs ${(MIN_INK * 100).toFixed(1)}%) — text is missing`,
-  );
-  assert(
-    frame.ink <= MAX_INK,
-    `${(frame.ink * 100).toFixed(0)}% of the stage is lit — that is a filled rectangle, not a program`,
+    ink <= MAX_STAGE_INK,
+    `${(ink * 100).toFixed(0)}% of the stage is bright — that is a filled rectangle, not a stage`,
   );
 
   /* 6. The other feed. Step 2 only proved a ProgramSurface was in the tree;
@@ -215,7 +228,11 @@ async function main() {
   assert(pane.text.includes('For God so loved the world'), 'A display:update did not reach the stage program pane');
   assert(pane.text.includes('John 3:16'), 'The program pane dropped the verse reference from the display feed');
 
-  console.log(`Stage display verified: no iframes, ProgramSurface mounted, IPC snapshot + live update rendered, display feed painted in the program pane, no CSP violations, ${(frame.ink * 100).toFixed(1)}% of the frame lit, peak ${frame.peak.toFixed(0)}, mean luma ${frame.mean.toFixed(2)}, screenshot ${pngPath}`);
+  console.log(
+    'Stage display verified: no iframes, ProgramSurface mounted, IPC snapshot + live update rendered, display feed '
+    + `painted in the program pane, no CSP violations, ${(ink * 100).toFixed(2)}% of the stage is verse paint, `
+    + `screenshot ${pngPath}`,
+  );
   win.destroy();
   app.quit();
 }
