@@ -6,7 +6,7 @@ GPU — the installer, `ldd`, the CUDA session, the packaged build — is unprov
 the branch was developed on macOS.
 
 This runbook is the capture plan. Run it on a Linux x64 machine with an NVIDIA GPU and
-record **E1–E8** as described in [Where each capture goes](#where-each-capture-goes).
+record **E1–E9** as described in [Where each capture goes](#where-each-capture-goes).
 Tick the sign-off table only for steps whose output you actually pasted.
 
 Nothing here belongs in CI: `setup:cuda` downloads ~280 MB and is deliberately absent
@@ -63,7 +63,7 @@ Expected lines (`[setup-cuda-ep] ` prefix omitted):
 
 ```
 onnxruntime-node@1.21.0: 2 installation(s)
-downloading onnxruntime_gpu-1.21.0-cp3xx-cp3xx-manylinux_2_28_x86_64.whl (267.8 MiB)
+downloading onnxruntime_gpu-1.21.0-cp310-cp310-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (267.8 MiB)
 all CUDA provider dependencies resolve
 installed into node_modules/onnxruntime-node/bin/napi-v3/linux/x64
 all CUDA provider dependencies resolve
@@ -148,17 +148,26 @@ of the Settings row reading `· CUDA`, and the transcript of the transcription y
 
 ## 6. The fallback, actually rendered
 
-Move the provider out of the way in **both** copies so the request cannot be satisfied,
-then launch the same way:
+Move the provider out of the way in **both** copies so the request cannot be satisfied.
+The backup directory mirrors each installation's relative path, so the restore below
+cannot put a library back into the other copy:
 
 ```bash
+provider=bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so
+backup=/tmp/bsp-cuda-provider
+rm -rf "$backup"
 for d in \
   node_modules/onnxruntime-node \
   node_modules/@huggingface/transformers/node_modules/onnxruntime-node; do
-  mv "$d/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so" "$d/../providers_cuda.so.bak"
+  mkdir -p "$backup/$d/$(dirname "$provider")"
+  mv "$d/$provider" "$backup/$d/$provider"
 done
+ls "$backup/node_modules/onnxruntime-node/$provider" \
+   "$backup/node_modules/@huggingface/transformers/node_modules/onnxruntime-node/$provider"
 BSP_WHISPER_DEVICE=cuda npm start 2>&1 | tee /tmp/bsp-cuda-fallback.log
 ```
+
+The `ls` must print both files — that is the proof neither copy still has the provider.
 
 In DevTools:
 
@@ -171,14 +180,18 @@ abandoned. In Settings the row reads `Loaded and ready to transcribe. · CPU`, a
 **hovering the line shows that reason as a tooltip** — the one thing the renderer tests
 cannot prove, because they only feed a mocked `status()`.
 
-Restore and confirm the box is healthy again before moving on:
+Restore and confirm the box is healthy again before moving on (re-declare the two
+variables, so this block also works in a fresh shell):
 
 ```bash
+provider=bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so
+backup=/tmp/bsp-cuda-provider
 for d in \
   node_modules/onnxruntime-node \
   node_modules/@huggingface/transformers/node_modules/onnxruntime-node; do
-  mv "$d/../providers_cuda.so.bak" "$d/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so"
+  mv "$backup/$d/$provider" "$d/$provider"
 done
+rm -rf "$backup"
 npm run setup:cuda -- --check
 ```
 

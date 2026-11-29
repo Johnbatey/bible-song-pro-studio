@@ -120,6 +120,8 @@ npm run setup:cuda -- --check
 
 The default install stays CPU-only and unchanged: no CUDA library is downloaded unless you run the script.
 
+The evidence to capture on a real GPU machine is laid out in [`docs/cuda-ep-verification.md`](docs/cuda-ep-verification.md).
+
 ---
 
 ## 🛠️ Building Installers
