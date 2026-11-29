@@ -5,6 +5,18 @@
 # here honestly, so it stays on the machine with a screen. What runs here is
 # everything that needs nothing but Node, which is most of the guards.
 #
+# The checks whose verdict depends on a real window are the ones that need a
+# desktop: verify:app-exit (launches the app, asserts its window opened and
+# closed), verify:audience-close (window visible, then full screen), and the two
+# that boot main.cjs and wait for its operator window (verify:bible-autocomplete,
+# verify:deck-ipc). The rest build their own show: false window and read DOM or
+# pixels, so a desktop adds nothing to them.
+#
+# Any display-dependent check added to a CI job has to wire the headless branch
+# the way verify-app-exit.cjs does — headlessReason() and reportHeadless() from
+# scripts/headless-desktop.cjs — so a runner with no desktop reports a skip
+# instead of an app that looks broken.
+#
 # The point is not redundancy with local runs. It is that the Bible licensing
 # check is currently a pre-commit hook, and a hook only protects the machine
 # that installed it — clone this repo somewhere else, skip install-hooks.cjs,
