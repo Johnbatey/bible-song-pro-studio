@@ -24,8 +24,11 @@
  *
  * A runner with no interactive desktop is reported as such: Electron starts, its
  * operator window never comes up, and the check says the runner was headless
- * instead of reading as the close failing. BSP_CI_REQUIRE_DESKTOP=1 turns it
- * back into a failure for a runner that is supposed to have a desktop.
+ * instead of reading as the close failing. That skip requires the window to be
+ * absent, so a failure after the operator window is on screen — an empty top
+ * bar, a close that leaves the projector black — stays a failure.
+ * BSP_CI_REQUIRE_DESKTOP=1 turns the skip back into a failure for a runner that
+ * is supposed to have a desktop.
  *
  * Run: npm run verify:audience-close   (needs dist/, which the script builds)
  * ────────────────────────────────────────────────────────────────────────── */
@@ -115,8 +118,16 @@ async function watch(win) {
 }
 
 (async () => {
+  /* Whether the app ever put its operator window on screen. A headless runner
+     never does, so the report below is honest there; a crash, a missing page or
+     a preload that never installs the bridge leaves this false on a machine that
+     has a desktop, and that has to stay red. Declared outside the try: a `let`
+     inside it is not visible to the catch that reads it. */
+  let sawOperatorWindow = false;
+
   try {
     await app.whenReady();
+
     await until(
       () => ['display:open', 'display:close', 'display:getStatus'].every((channel) => handlers.has(channel)),
       90000,
@@ -128,6 +139,8 @@ async function watch(win) {
       90000,
       'the operator window',
     );
+    sawOperatorWindow = true;
+
     await until(
       () => operator.webContents.executeJavaScript(`!!document.querySelector('button[aria-label="Audience Display"]')`).catch(() => false),
       60000,
@@ -199,11 +212,13 @@ async function watch(win) {
     app.exit(failures === 0 ? 0 : 1);
   } catch (error) {
     /* A harness that could not arrange its own scene has tested nothing, and
-       says so rather than reading as the close failing. A runner without a
-       desktop is named as such; anything else is a broken check. */
+       says so rather than reading as the close failing. Only a runner without a
+       desktop is named as such, and only when the operator window never came up
+       at all: once it is on screen, whatever failed next is a broken check, not
+       a missing desktop. */
     const reason = error && error.message ? error.message : String(error);
     const headless = headlessReason();
-    if (headless) {
+    if (headless && !sawOperatorWindow) {
       reportHeadless({
         title: 'Audience close',
         reason: `${headless} (and the setup failed: ${reason})`,

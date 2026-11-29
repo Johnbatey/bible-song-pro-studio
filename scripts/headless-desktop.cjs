@@ -10,12 +10,12 @@
  * tested here" rather than "passed". The exit is configurable because one of
  * them already runs inside Electron and leaves through app.exit.
  *
- * The report deliberately does not say which window failed to appear. The two
- * checks stop in different places on a headless runner — the shutdown check
- * never gets the app to a window at all, while the audience-close check can
- * stop at the operator window or later, with that window up and its top bar
- * still empty — so naming one window here would be wrong for the other. The
- * reason says where this particular run stopped instead.
+ * The report deliberately does not say which window failed to appear: the two
+ * checks wait on different ones (the shutdown probe on the app's main window,
+ * the audience-close check on its operator window), so naming one here would be
+ * wrong for the other. Both only reach this report before that window exists —
+ * a failure after it is on screen stays a red check — and the reason says where
+ * this particular run stopped.
  * ────────────────────────────────────────────────────────────────────────── */
 'use strict';
 
