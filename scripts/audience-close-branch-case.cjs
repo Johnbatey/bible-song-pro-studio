@@ -10,8 +10,10 @@
  * check's own. The two scenarios are
  *
  *   no-window     the check never sees an operator window, which is all a
- *                 headless runner ever shows it — main.cjs still opens one, so
- *                 this hides it from the check and lets the wait run out.
+ *                 headless runner ever shows it. main.cjs still opens one, so
+ *                 this hides it from the check, and once the real window is up
+ *                 runs the clock fast so the check's own wait for it expires at
+ *                 once instead of spending its 90s.
  *   after-window  the top bar cannot be clicked, which happens after the
  *                 operator window is up.
  *
@@ -37,25 +39,30 @@ if (!SCENARIOS.includes(scenario)) {
 /* This machine has a desktop, so headlessReason() answers null and the skip
    would never fire. The probe answers for it, and keeps the gate: with
    BSP_CI_REQUIRE_DESKTOP=1 the check must still fail rather than skip. */
-const helperPath = require.resolve('./headless-desktop.cjs');
-const helper = require(helperPath);
-require.cache[helperPath].exports = {
-  reportHeadless: helper.reportHeadless,
-  headlessReason: () => (
-    process.env.BSP_CI_REQUIRE_DESKTOP === '1'
-      ? null
-      : 'injected by scripts/audience-close-branch-case.cjs: this run stands in for a headless runner'
-  ),
-};
+require('./headless-desktop.cjs').headlessReason = () => (
+  process.env.BSP_CI_REQUIRE_DESKTOP === '1'
+    ? null
+    : 'injected by scripts/audience-close-branch-case.cjs: this run stands in for a headless runner'
+);
 
 const urlOf = (win) => { try { return win.webContents.getURL(); } catch { return ''; } };
 
 if (scenario === 'no-window') {
   /* Only the check's view changes: main.cjs goes on opening its window, and the
-     90s wait for "the operator window" is left to time out as it would on a
-     runner that has no desktop to draw one on. */
+     real one is watched for here. Once it is up, the clock runs 1000x, so the
+     check's wait for a window it can no longer see times out in about a tenth
+     of a second — the same "timed out ... waiting for the operator window" it
+     reaches on a runner with no desktop, without spending the 90s on it. */
   const realAllWindows = BrowserWindow.getAllWindows.bind(BrowserWindow);
   BrowserWindow.getAllWindows = () => realAllWindows().filter((win) => !urlOf(win).includes('index.html'));
+
+  const poll = setInterval(() => {
+    if (!realAllWindows().some((win) => urlOf(win).includes('index.html'))) return;
+    clearInterval(poll);
+    const realNow = Date.now;
+    const at = realNow();
+    Date.now = () => at + (realNow() - at) * 1000;
+  }, 50);
 } else {
   /* The click, and only the click: the top bar probe before it stays real, so
      the failure lands where an operator would meet it — the button not working

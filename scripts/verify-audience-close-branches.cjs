@@ -6,18 +6,18 @@
  * headless in both cases on Windows, and then crashed in the report itself.
  *
  * This runs the real check twice through scripts/audience-close-branch-case.cjs,
- * once per scenario, and judges what the check did: its exit code, and the one
- * message that belongs to that branch. A run that exits 1 for the wrong reason,
- * or that says "headless" when its window was up, fails here.
+ * once per scenario, and judges what the check did: its exit code, the message
+ * that belongs to that branch, and — for the headless one — that a timed-out
+ * window wait is what got it there. A run that exits 1 for the wrong reason, or
+ * that says "headless" when its window was up, fails here.
  *
  * Needs a real desktop, because the first scenario hides a real window, and a
- * built dist/ (no-window waits out the check's 90s window timeout):
+ * built dist/ (the check stops with its own message when that is missing):
  *
  *   unset ELECTRON_RUN_AS_NODE && node scripts/verify-audience-close-branches.cjs
  * ────────────────────────────────────────────────────────────────────────── */
 'use strict';
 
-const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
@@ -25,15 +25,14 @@ const { spawn } = require('node:child_process');
 const electron = require('electron');
 
 const casePath = path.join(__dirname, 'audience-close-branch-case.cjs');
-const dist = path.join(__dirname, '..', 'dist');
-const CASE_TIMEOUT_MS = 240000;
+const CASE_TIMEOUT_MS = 60000;
 
 const CASES = [
   {
     scenario: 'no-window',
     expect: 0,
-    claim: 'a runner whose operator window never comes up is reported as headless',
-    want: /::warning::Headless runner: Audience close/,
+    claim: 'a run that never sees an operator window is reported as headless',
+    want: /::warning::Headless runner: Audience close[\s\S]*timed out after \d+ms waiting for the (?:display handlers|operator window)/,
     forbid: /audience-close: setup failed/,
   },
   {
@@ -71,13 +70,6 @@ function runCase({ scenario }) {
 }
 
 (async () => {
-  for (const page of ['index.html', 'audience-display.html']) {
-    if (!fs.existsSync(path.join(dist, page))) {
-      console.error(`audience-close-branches: dist/${page} is missing — run npm run build:renderer first`);
-      process.exit(1);
-    }
-  }
-
   let failures = 0;
   for (const entry of CASES) {
     const result = await runCase(entry);
