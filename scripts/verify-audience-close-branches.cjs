@@ -25,10 +25,9 @@ const { spawn } = require('node:child_process');
 const electron = require('electron');
 
 const casePath = path.join(__dirname, 'audience-close-branch-case.cjs');
-/* The check may spend 90s waiting for its display handlers and another 90s for
-   the operator window, and that is its own verdict, not a hang. This has to
-   outlast both: a shorter timeout kills a slow boot before the check has
-   decided anything, which reads as a failed branch when nothing was tested. */
+/* Past the check's own 90s waits for its display handlers and its operator
+   window: a shorter timeout kills a slow boot before the check has decided
+   anything, which reads as a failed branch when nothing was tested. */
 const CASE_TIMEOUT_MS = 240000;
 
 const CASES = [
@@ -62,15 +61,13 @@ function runCase({ scenario }) {
     const started = Date.now();
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
-    let gaveUp = false;
     const timer = setTimeout(() => {
-      gaveUp = true;
       output += `\n(audience-close-branches: no exit after ${CASE_TIMEOUT_MS}ms)`;
       child.kill('SIGKILL');
     }, CASE_TIMEOUT_MS);
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
-      resolve({ code, signal, output, gaveUp, ms: Date.now() - started });
+      resolve({ code, signal, output, ms: Date.now() - started });
     });
   });
 }
@@ -80,10 +77,10 @@ function runCase({ scenario }) {
   for (const entry of CASES) {
     const result = await runCase(entry);
     const problems = [];
-    if (result.gaveUp) {
-      problems.push(`still running after ${CASE_TIMEOUT_MS}ms — the runner gave up, so this is not the check's verdict`);
+    if (result.signal) {
+      problems.push(`killed by ${result.signal} before it exited — the check never reached a verdict`);
     } else if (result.code !== entry.expect) {
-      problems.push(`exit ${result.code}${result.signal ? ` (${result.signal})` : ''}, expected ${entry.expect}`);
+      problems.push(`exit ${result.code}, expected ${entry.expect}`);
     }
     if (!entry.want.test(result.output)) problems.push(`never printed ${entry.want}`);
     if (entry.forbid.test(result.output)) problems.push(`printed ${entry.forbid}, which belongs to the other branch`);

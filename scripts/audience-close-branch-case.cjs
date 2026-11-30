@@ -54,35 +54,22 @@ if (scenario === 'no-window') {
      real one is watched for here. Once it is up, the clock runs 1000x, so the
      check's wait for a window it can no longer see times out in about a tenth
      of a second — the same "timed out ... waiting for the operator window" it
-     reaches on a runner with no desktop, without spending the 90s on it. */
+     reaches on a runner with no desktop, without spending the 90s on it.
+
+     A boot slower than 15s warps anyway: otherwise the check would still be
+     inside that 90s wait while the runner's timeout closed in, and the case
+     would be killed instead of decided. Whichever wait it is in expires then. */
   const realAllWindows = BrowserWindow.getAllWindows.bind(BrowserWindow);
   BrowserWindow.getAllWindows = () => realAllWindows().filter((win) => !urlOf(win).includes('index.html'));
 
-  /* A boot slower than WARP_AFTER_MS would otherwise leave the check inside its
-     own 90s wait while the runner's timeout closes in, and the case would be
-     killed instead of decided. Start the clock anyway: whichever wait has the
-     check then expires in a fraction of a second and still says it timed out. */
-  const WARP_AFTER_MS = 15000;
-  let warped = false;
-  const warpClock = () => {
-    if (warped) return;
-    warped = true;
-    const realNow = Date.now;
-    const at = realNow();
-    Date.now = () => at + (realNow() - at) * 1000;
-  };
-
+  const realNow = Date.now;
+  const startedAt = realNow();
   const poll = setInterval(() => {
-    if (!realAllWindows().some((win) => urlOf(win).includes('index.html'))) return;
+    const windowIsUp = realAllWindows().some((win) => urlOf(win).includes('index.html'));
+    if (!windowIsUp && realNow() - startedAt < 15000) return;
     clearInterval(poll);
-    warpClock();
+    Date.now = () => startedAt + (realNow() - startedAt) * 1000;
   }, 50);
-  /* Not cancelled when the window shows up in time: warpClock() only ever runs
-     once, so the late call changes nothing. */
-  setTimeout(() => {
-    clearInterval(poll);
-    warpClock();
-  }, WARP_AFTER_MS);
 } else {
   /* The click, and only the click: the top bar probe before it stays real, so
      the failure lands where an operator would meet it — the button not working
