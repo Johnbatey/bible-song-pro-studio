@@ -228,12 +228,28 @@ made it into the package:
 find release -name 'libonnxruntime_providers_cuda.so'
 ```
 
-Expected: at least one copy under the unpacked application directory (native modules are
-not inside `app.asar`), and the packaged app launched with `BSP_WHISPER_DEVICE=cuda`
-reports `device: 'cuda'` with a working transcription. If `find` prints nothing, the
-provider was not packaged — record that as a packaging gap rather than a pass, and note
-whether `npm run setup:cuda` inside the installed tree fixes the packaged app.
-Re-run step 2 before this step if you ran `npm ci` in between.
+Expected: one copy, unpacked next to the rest of the ONNX Runtime binaries, exactly at
+
+```text
+release/linux-unpacked/resources/app.asar.unpacked/node_modules/@huggingface/transformers/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime_providers_cuda.so
+```
+
+For the `.AppImage` or the installed `.deb` the same relative path sits under the
+application's `resources/` directory; it is never inside `app.asar` itself.
+
+This path is confirmed rather than assumed. electron-builder unpacks any file whose
+extension is `.so`, `.dll`, `.dylib`, `.node` or `.exe` out of `app.asar` on its own
+(`asarUnpack` in `package.json` lists only koffi, `@koromix`, sharp and `@img`), so the
+provider is pulled out with its neighbours by filename alone. A Linux `dir` package
+built from this branch, with a stand-in `libonnxruntime_providers_cuda.so` dropped into
+that directory, produced exactly the path above, alongside `libonnxruntime.so.1`,
+`libonnxruntime_providers_shared.so` and `onnxruntime_binding.node`.
+
+The packaged app launched with `BSP_WHISPER_DEVICE=cuda` must then report
+`device: 'cuda'` with a working transcription. If `find` prints nothing, or prints a
+path inside `app.asar`, the provider was not packaged — record that as a packaging gap
+rather than a pass, and note whether `npm run setup:cuda` inside the installed tree
+fixes the packaged app. Re-run step 2 before this step if you ran `npm ci` in between.
 
 Record in **E9**: the `find` output, the packaged app's `status()` JSON, and one
 screenshot of the Settings row from the packaged application.
