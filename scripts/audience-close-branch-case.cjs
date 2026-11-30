@@ -11,9 +11,11 @@
  *
  *   no-window     the check never sees an operator window, which is all a
  *                 headless runner ever shows it. main.cjs still opens one, so
- *                 this hides it from the check, and once the real window is up
- *                 runs the clock fast so the check's own wait for it expires at
- *                 once instead of spending its 90s.
+ *                 this hides it from the check, and runs the clock fast so the
+ *                 check's own wait expires at once instead of spending its 90s.
+ *                 A boot slow enough to miss the window still gets the fast
+ *                 clock after WARP_AFTER_MS, so the runner's timeout is never
+ *                 what ends the case.
  *   after-window  the top bar cannot be clicked, which happens after the
  *                 operator window is up.
  *
@@ -56,13 +58,31 @@ if (scenario === 'no-window') {
   const realAllWindows = BrowserWindow.getAllWindows.bind(BrowserWindow);
   BrowserWindow.getAllWindows = () => realAllWindows().filter((win) => !urlOf(win).includes('index.html'));
 
-  const poll = setInterval(() => {
-    if (!realAllWindows().some((win) => urlOf(win).includes('index.html'))) return;
-    clearInterval(poll);
+  /* A boot slower than WARP_AFTER_MS would otherwise leave the check inside its
+     own 90s wait while the runner's timeout closes in, and the case would be
+     killed instead of decided. Start the clock anyway: whichever wait has the
+     check then expires in a fraction of a second and still says it timed out. */
+  const WARP_AFTER_MS = 15000;
+  let warped = false;
+  const warpClock = () => {
+    if (warped) return;
+    warped = true;
     const realNow = Date.now;
     const at = realNow();
     Date.now = () => at + (realNow() - at) * 1000;
+  };
+
+  const poll = setInterval(() => {
+    if (!realAllWindows().some((win) => urlOf(win).includes('index.html'))) return;
+    clearInterval(poll);
+    warpClock();
   }, 50);
+  /* Not cancelled when the window shows up in time: warpClock() only ever runs
+     once, so the late call changes nothing. */
+  setTimeout(() => {
+    clearInterval(poll);
+    warpClock();
+  }, WARP_AFTER_MS);
 } else {
   /* The click, and only the click: the top bar probe before it stays real, so
      the failure lands where an operator would meet it — the button not working
