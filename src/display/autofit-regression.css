@@ -1,0 +1,7 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; background: #05070a; color: #f0ece4; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+#root { display: flex; flex-direction: column; gap: 24px; padding: 24px; }
+.autofit-label { margin-bottom: 8px; font-size: 20px; font-weight: 700; color: rgba(240, 236, 228, .7); letter-spacing: .02em; }
+/* The surface is always measured at the projector's real size. Scaling the box
+   here instead would change where lines break and make the fit untestable. */
+.autofit-frame { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #000; }

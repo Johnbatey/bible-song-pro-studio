@@ -43,6 +43,29 @@ const AUTOFIT_CASES = [
     refs: 2,
     probes: ['favour in his sight', 'favor in his sight'],
   },
+  /* A single unbreakable word: no line has anywhere to break, so the only way
+     it stays on the frame is the font shrinking. Nothing else in the fixture
+     makes it overflow, which is what isolates the width condition. */
+  {
+    id: 'long-word-fullscreen',
+    mode: 'fullscreen',
+    textPx: 140,
+    referencePx: 42,
+    minTextPx: 20,
+    texts: 1,
+    refs: 1,
+    probes: ['Pneumonoultramicroscopicsilicovolcanoconiosis'],
+  },
+  {
+    id: 'long-word-lower-third',
+    mode: 'lowerThird',
+    textPx: 80,
+    referencePx: 24,
+    minTextPx: 14,
+    texts: 1,
+    refs: 1,
+    probes: ['Pneumonoultramicroscopicsilicovolcanoconiosis'],
+  },
   {
     id: 'esther-8-5-dual-lower-third',
     mode: 'lowerThird',
@@ -52,6 +75,72 @@ const AUTOFIT_CASES = [
     texts: 2,
     refs: 2,
     probes: ['favour in his sight', 'favor in his sight'],
+  },
+  /* The ordinary overflow, and the one people actually hit: a passage, not a
+     word. Every line can break at a word here, so width is never why it is too
+     big — at the configured 140px it is about five frames of text, and only the
+     height measurement can keep it on screen. */
+  {
+    id: 'long-passage-fullscreen',
+    mode: 'fullscreen',
+    textPx: 140,
+    referencePx: 42,
+    minTextPx: 20,
+    texts: 1,
+    refs: 1,
+    probes: ['favour in his sight', 'three and twentieth day'],
+  },
+  {
+    id: 'long-passage-lower-third',
+    mode: 'lowerThird',
+    textPx: 80,
+    referencePx: 24,
+    minTextPx: 14,
+    texts: 1,
+    refs: 1,
+    probes: ['favour in his sight', 'three and twentieth day'],
+  },
+  /* A song stanza is the same many-lines-no-long-word shape and is fitted by the
+     same code, so it is asserted rather than assumed. No fontSize is configured,
+     which is what a song slide gets: the theme's 76px default. */
+  {
+    id: 'long-lyrics-fullscreen',
+    mode: 'fullscreen',
+    textPx: 76,
+    referencePx: 0,
+    minTextPx: 20,
+    texts: 1,
+    /* A song slide shows its credit line instead of a reference row. */
+    refs: 0,
+    probes: ['grace that taught my heart to fear', 'grace will lead me home'],
+  },
+  /* The operator's "Shrink to Fit" switch turned off. It used to switch the fit
+     off with it, so a saved theme could project a whole verse past both edges of
+     the frame; the height is now contained whatever that switch says, and this
+     case fails if it ever stops being. */
+  {
+    id: 'esther-8-9-shrink-off-fullscreen',
+    mode: 'fullscreen',
+    textPx: 140,
+    referencePx: 42,
+    minTextPx: 20,
+    texts: 1,
+    refs: 1,
+    probes: ['three and twentieth day'],
+  },
+  /* Mounted in a frame with no box at all, then revealed — the state a dock
+     panel whose tab is inactive, or the stage's program pane while it is hidden
+     in confidence mode, starts in. If the fit is not re-measured when the box
+     appears, the verse keeps the size it was never measured for and clips. */
+  {
+    id: 'revealed-passage-fullscreen',
+    mode: 'fullscreen',
+    textPx: 140,
+    referencePx: 42,
+    minTextPx: 20,
+    texts: 1,
+    refs: 1,
+    probes: ['three and twentieth day'],
   },
 ];
 
@@ -85,8 +174,12 @@ function inkShare(buffer) {
 async function measureAutoFit(win) {
   return win.webContents.executeJavaScript(`(async () => {
     await document.fonts.ready.catch(() => {});
+    /* A case that mounts with no box at all is revealed here, once the page has
+       settled, so the fit it ends up with has to survive the change from 0x0 to
+       the frame's real size. */
+    for (const section of document.querySelectorAll('.autofit-case[hidden]')) section.hidden = false;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise((resolve) => setTimeout(resolve, 400));
     const px = (node) => parseFloat(getComputedStyle(node).fontSize) || 0;
     return Array.from(document.querySelectorAll('.autofit-case')).map((section) => {
       const surface = section.querySelector('.program-surface');
@@ -152,7 +245,7 @@ function assertAutoFit(measurements) {
         throw new Error(`${expected.id}: verse text is missing "${probe}"`);
       }
     }
-    if (!measured.referenceContent.trim()) {
+    if (expected.refs > 0 && !measured.referenceContent.trim()) {
       throw new Error(`${expected.id}: the verse reference did not render`);
     }
 

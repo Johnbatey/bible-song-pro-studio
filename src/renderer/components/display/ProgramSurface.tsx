@@ -451,18 +451,74 @@ const defaultTheme: Pick<ProgramSurfaceState, 'fontFamily' | 'fontSize' | 'fontW
   referenceFontSize: 0,
 };
 
-function displayFontSize(state: ProgramSurfaceState, preview: boolean) {
-  if (state.fontSize && state.fontSize > 0) return `${state.fontSize}px`;
-  return state.outputMode === 'lowerThird' || state.mode === 'lowerThird'
-    ? '44px'
-    : '76px';
-}
+/** Auto-fit never takes the verse below this, so even a very long passage
+    stays legible (and a theme set to a huge size can still shrink far enough). */
+const MIN_FIT_PX = 6;
 
-function referenceFontSize(state: ProgramSurfaceState, preview: boolean) {
-  if (state.referenceFontSize && state.referenceFontSize > 0) {
-    return `${state.referenceFontSize}px`;
+/** A lower third may use three fifths of the frame before auto-fit starts
+    reducing it; past that it has stopped being a lower third. */
+const LOWER_THIRD_MAX_HEIGHT = '60%';
+
+/**
+ * The largest font scale at which the verse, its translation and its reference
+ * all fit inside the surface.
+ *
+ * Measured rather than estimated: line wrapping is discrete, so one ratio tells
+ * you roughly where to look but not the biggest size that still fits. Each
+ * candidate is applied to the real text nodes and the surface is re-measured;
+ * the search keeps the largest candidate that fits. The winning size is left on
+ * the nodes, which is also the size React renders into its props, so the frame
+ * the browser paints is the frame that was measured.
+ */
+function fitScaleForVerse(
+  container: HTMLElement,
+  inner: HTMLElement,
+  textNodes: HTMLElement[],
+  referenceNodes: HTMLElement[],
+  baseTextPx: number,
+  baseReferencePx: number,
+  constrainWidth = true,
+): number {
+  if (textNodes.length === 0 || baseTextPx <= 0) return 1;
+
+  const apply = (scale: number) => {
+    for (const node of textNodes) node.style.fontSize = `${baseTextPx * scale}px`;
+    for (const node of referenceNodes) node.style.fontSize = `${baseReferencePx * scale}px`;
+  };
+
+  /* A lower-third band is as tall as its text until its own ceiling stops it,
+     so the room it reports is only the room there is while the text is at its
+     fullest. Measure the box before trying anything smaller. */
+  apply(1);
+  const computed = getComputedStyle(container);
+  const horizontalPadding = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
+  const verticalPadding = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0);
+  const availableWidth = container.clientWidth - horizontalPadding;
+  const availableHeight = container.clientHeight - verticalPadding;
+  if (availableHeight <= 0 || (constrainWidth && availableWidth <= 0)) return 1;
+
+  const fits = () =>
+    inner.scrollHeight <= availableHeight + 0.5
+    && (!constrainWidth || inner.scrollWidth <= availableWidth + 0.5);
+
+  if (fits()) return 1;
+
+  const floor = Math.min(1, MIN_FIT_PX / baseTextPx);
+  let low = floor;
+  apply(low);
+  if (!fits()) return floor;
+
+  let high = 1;
+  while (high - low > 0.002) {
+    const middle = (low + high) / 2;
+    apply(middle);
+    if (fits()) low = middle;
+    else high = middle;
   }
-  return '28px';
+
+  const best = Math.floor(low * 1000) / 1000;
+  apply(best);
+  return best;
 }
 
 export function resolveEffectiveTheme(theme: Theme | null | undefined, sceneType?: string): Theme | undefined {
@@ -812,6 +868,48 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   const ltInnerRef = useRef<HTMLDivElement | null>(null);
   const [ltScale, setLtScale] = useState(1);
 
+  /* The fit is measured against the box the surface has, and two things change
+     that box without re-rendering this component: a frame that had no size when
+     it was first laid out (a dock panel whose tab is inactive, the stage's
+     program pane while it is hidden in confidence mode) and a frame that is
+     resized afterwards. Either way the scale fitted for the old box would stay
+     put, and a long verse would spill past the frame vertically — the case the
+     fit exists for. Watch the surface's own box and re-measure when it changes.
+
+     The surface is watched rather than the text container because a lower third
+     is only as tall as its text: measuring that would feed the fit back into
+     its own input, and the band would grow to its ceiling on every refit. */
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [boxEpoch, setBoxEpoch] = useState(0);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let box = `${el.clientWidth}x${el.clientHeight}`;
+    const observer = new ResizeObserver(() => {
+      const next = `${el.clientWidth}x${el.clientHeight}`;
+      if (next === box) return;
+      box = next;
+      setBoxEpoch((epoch) => epoch + 1);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  /* Web fonts land after the first layout, and their metrics decide where the
+     lines break. Refit when they do, or a measurement taken in the fallback
+     face can leave a long verse one line too tall once the real font arrives. */
+  const [fontEpoch, setFontEpoch] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const refit = () => { if (alive) setFontEpoch((epoch) => epoch + 1); };
+    void document.fonts?.ready.then(refit).catch(() => {});
+    document.fonts?.addEventListener?.('loadingdone', refit);
+    return () => {
+      alive = false;
+      document.fonts?.removeEventListener?.('loadingdone', refit);
+    };
+  }, []);
+
   useEffect(() => {
     setVideoLoadError(false);
   }, [video]);
@@ -921,9 +1019,18 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   const showStageBackground = !scene || mode === 'fullscreen';
 
   const fsWidth = activeTheme?.fullScreen?.width ?? 92;
+  const themeRefFontSize = mode === 'lowerThird' ? activeTheme?.lowerThird?.referenceFontSize : activeTheme?.fullScreen?.referenceFontSize;
+  /* Auto-fit is a claim about the whole surface — verse, translation and
+     reference. These are the sizes the operator configured; the measured scale
+     only ever reduces them, and only as far as the content actually needs. */
+  const configuredTextPx = state.fontSize ?? themeSection?.fontSize ?? 0;
+  const textBasePx = configuredTextPx > 0 ? configuredTextPx : (mode === 'lowerThird' ? 44 : 76);
+  const configuredReferencePx = state.referenceFontSize ?? themeRefFontSize ?? 0;
+  const referenceBasePx = configuredReferencePx > 0 ? configuredReferencePx : 28;
+  const fitScale = mode === 'lowerThird' ? ltScale : fsScale;
   const textStyle: React.CSSProperties = {
     fontFamily,
-    fontSize: displayFontSize({ ...state, fontSize: state.fontSize ?? themeSection?.fontSize ?? 0, outputMode: mode }, preview),
+    fontSize: `${textBasePx * fitScale}px`,
     fontWeight,
     color: fontColor,
     textAlign,
@@ -933,10 +1040,9 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     maxWidth: '100%',
     boxSizing: 'border-box',
   };
-  const themeRefFontSize = mode === 'lowerThird' ? activeTheme?.lowerThird?.referenceFontSize : activeTheme?.fullScreen?.referenceFontSize;
   const refStyle: React.CSSProperties = {
     fontFamily,
-    fontSize: referenceFontSize({ ...state, referenceFontSize: state.referenceFontSize ?? themeRefFontSize ?? 0 }, preview),
+    fontSize: `${referenceBasePx * fitScale}px`,
     color: referenceColor,
     fontWeight,
     textShadow: shadowCss,
@@ -997,92 +1103,132 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
 
   const isHorizontalDual = (scene?.content?.dualLayout || state.dualLayout || activeTheme?.bibleOptions?.dualLayout) === 'horizontal';
   const isBibleScene = scene?.type === 'bible';
-  const autoResizeSetting = isBibleScene && activeTheme?.bibleOptions?.autoShrink === false
-    ? 'none'
-    : (state.autoResize
-      || (mode === 'lowerThird' ? activeTheme?.lowerThird?.autoResize : activeTheme?.fullScreen?.autoResize)
-      || (activeTheme?.bibleOptions?.autoShrink !== false ? 'shrink' : 'none'));
+  /* The Bible shrink switch belongs to the operator, but a verse that runs off
+     the frame is not a size preference — it is a verse the room cannot read.
+     So turning it off no longer switches the fit off: Scripture is still kept
+     inside the frame vertically, and the switch keeps only its narrower job of
+     shaping the text to the box's width (the unbreakable-word case). An
+     explicit 'none' from display state still turns the whole fit off. */
+  const bibleShrinkOff = isBibleScene && activeTheme?.bibleOptions?.autoShrink === false;
+  const autoResizeSetting = state.autoResize
+    || (mode === 'lowerThird' ? activeTheme?.lowerThird?.autoResize : activeTheme?.fullScreen?.autoResize)
+    || (bibleShrinkOff || activeTheme?.bibleOptions?.autoShrink !== false ? 'shrink' : 'none');
+  /** Height is never negotiable; width is what the operator's switch governs. */
+  const fitWidth = autoResizeSetting !== 'none' && !bibleShrinkOff;
+  const dualTextAlign = state.dualVersionTextAlign || 'left';
 
   useLayoutEffect(() => {
-    if (autoResizeSetting === 'none' || mode !== 'fullscreen') {
-      setFsScale(1);
-      return;
-    }
+    if (mode !== 'fullscreen') return;
     const container = fsContainerRef.current;
     const inner = fsInnerRef.current;
     if (!container || !inner) return;
 
-    inner.style.transform = 'none';
-    const availH = container.clientHeight - 64;
-    const availW = container.clientWidth - 100;
-    const scrollH = inner.scrollHeight;
-    const scrollW = inner.scrollWidth;
-
-    if (availH > 0 && availW > 0 && (scrollH > availH || scrollW > availW)) {
-      const scaleH = availH / scrollH;
-      const scaleW = availW / scrollW;
-      const factor = Math.min(scaleH, scaleW, 1);
-      setFsScale(Math.max(0.35, Math.floor(factor * 96) / 100));
-    } else {
+    if (autoResizeSetting === 'none') {
       setFsScale(1);
+      return;
     }
+
+    /* A presentation slide is one fixed type specimen rather than a block of
+       scripture, so it keeps the ratio fit it has always had: there is no
+       single font size in it to shrink. */
+    if (content?.html) {
+      inner.style.transform = 'none';
+      const availableHeight = container.clientHeight - 64;
+      const availableWidth = container.clientWidth - 100;
+      let next = 1;
+      if (
+        availableHeight > 0 &&
+        availableWidth > 0 &&
+        (inner.scrollHeight > availableHeight || inner.scrollWidth > availableWidth)
+      ) {
+        const factor = Math.min(availableHeight / inner.scrollHeight, availableWidth / inner.scrollWidth, 1);
+        next = Math.max(0.35, Math.floor(factor * 96) / 100);
+      }
+      inner.style.transform = next < 1 ? `scale(${next})` : '';
+      setFsScale(next);
+      return;
+    }
+
+    const textNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-main-text, .typed-words-wrapper'),
+    );
+    const referenceNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-ref-row span'),
+    );
+    setFsScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx, fitWidth));
   }, [
     content?.text,
+    content?.html,
+    content?.songCredit,
     secondaryVerse?.text,
     formattedRef,
+    primaryRef,
+    secondaryRef,
     mode,
     isCompare,
     isHorizontalDual,
-    state.fontSize,
     autoResizeSetting,
+    fitWidth,
+    textBasePx,
+    referenceBasePx,
     fsWidth,
-    activeTheme?.fullScreen?.fontSize,
-    activeTheme?.fullScreen?.width,
-    activeTheme?.bibleOptions?.autoShrink,
+    fontFamily,
+    fontWeight,
+    textAlign,
+    dualTextAlign,
+    activeTheme?.fullScreen?.lineHeight,
+    state.showReference,
+    fontEpoch,
+    boxEpoch,
   ]);
 
   useLayoutEffect(() => {
-    if (autoResizeSetting === 'none' || mode !== 'lowerThird') {
-      setLtScale(1);
-      return;
-    }
+    if (mode !== 'lowerThird') return;
     const container = ltRef.current;
     const inner = ltInnerRef.current;
     if (!container || !inner) return;
 
-    inner.style.transform = 'none';
-    const availH = container.clientHeight - 12;
-    const availW = container.clientWidth - 24;
-    const scrollH = inner.scrollHeight;
-    const scrollW = inner.scrollWidth;
-
-    if (availH > 0 && availW > 0 && (scrollH > availH || scrollW > availW)) {
-      const scaleH = availH / scrollH;
-      const scaleW = availW / scrollW;
-      const factor = Math.min(scaleH, scaleW, 1);
-      setLtScale(Math.max(0.4, Math.floor(factor * 96) / 100));
-    } else {
+    if (autoResizeSetting === 'none') {
       setLtScale(1);
+      return;
     }
+
+    const textNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-lt-text, .typed-words-wrapper'),
+    );
+    const referenceNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-lt-ref'),
+    );
+    setLtScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx, fitWidth));
   }, [
     content?.text,
+    content?.songCredit,
     secondaryVerse?.text,
     formattedRef,
+    primaryRef,
+    secondaryRef,
     mode,
     isCompare,
     isHorizontalDual,
-    state.fontSize,
     autoResizeSetting,
-    activeTheme?.lowerThird?.fontSize,
+    fitWidth,
+    textBasePx,
+    referenceBasePx,
+    fontFamily,
+    fontWeight,
+    textAlign,
+    dualTextAlign,
+    state.showReference,
+    fontEpoch,
+    boxEpoch,
   ]);
 
-  const dualTextAlign = state.dualVersionTextAlign || 'left';
   const transStyle = state.transition?.active
     ? getTransitionStyle(state.transition.type, state.transition.progress)
     : null;
 
   return (
-    <div className={`program-surface ${mode === 'lowerThird' ? 'program-surface-lt' : 'program-surface-full'} ${preview ? 'program-surface-preview' : ''} ${className}`}>
+    <div ref={rootRef} className={`program-surface ${mode === 'lowerThird' ? 'program-surface-lt' : 'program-surface-full'} ${preview ? 'program-surface-preview' : ''} ${className}`}>
       {mode === 'fullscreen' && showStageBackground && (
         <div
           key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-bg` : 'fs-bg') : 'static-fs-bg'}
@@ -1209,6 +1355,11 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             textAlign: isCompare ? dualTextAlign : textAlign,
             background: 'transparent',
             padding: typeof activeTheme?.lowerThird?.padding === 'number' ? `${activeTheme.lowerThird.padding}px` : undefined,
+            boxSizing: 'border-box',
+            /* The band grows with its text; this ceiling is what gives auto-fit
+               a finite height to measure against. Without it, a long verse just
+               climbs past the top of the frame. */
+            maxHeight: autoResizeSetting === 'none' ? undefined : LOWER_THIRD_MAX_HEIGHT,
           }}
         >
           <div
@@ -1230,9 +1381,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               width: '100%',
               position: 'relative',
               zIndex: 1,
-              transform: ltScale < 1 ? `scale(${ltScale})` : undefined,
-              transformOrigin: isTop ? 'top center' : 'bottom center',
-              transition: 'transform 0.12s ease-out',
             }}
           >
             {isCompare ? (
@@ -1510,9 +1658,13 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              transform: fsScale < 1 ? `scale(${fsScale})` : undefined,
+              /* Presentation HTML keeps the ratio fit: it is one designed type
+                 specimen with no single font size to shrink. Scripture and
+                 songs are fitted by font size instead, so the text reflows at
+                 the largest size that actually fits. */
+              transform: content?.html && fsScale < 1 ? `scale(${fsScale})` : undefined,
               transformOrigin: 'center center',
-              transition: 'transform 0.12s ease-out',
+              transition: content?.html ? 'transform 0.12s ease-out' : undefined,
             }}
           >
             {content?.html ? (
