@@ -329,6 +329,9 @@ function assertAutoFit(measurements, readable) {
   if (readable.underFloor?.cause !== 'theme') {
     throw new Error(`A theme size just under the floor was blamed on "${readable.underFloor && readable.underFloor.cause}" instead of the theme`);
   }
+  if (readable.justUnder?.cause !== 'theme') {
+    throw new Error(`A theme size 0.04px under the floor was blamed on "${readable.justUnder && readable.justUnder.cause}" — the reported size needs no tolerance`);
+  }
   if (readable.fitShrank?.cause !== 'fit') {
     throw new Error(`A large theme size the passage pulled under the floor was blamed on "${readable.fitShrank && readable.fitShrank.cause}" instead of the fit`);
   }
@@ -513,9 +516,12 @@ async function main() {
     if (!bridge) return null;
     return {
       floors: bridge.floors,
-      atFloor: bridge.warning({ mode: 'fullscreen', scale: 1, textPx: 20 }),
-      underFloor: bridge.warning({ mode: 'fullscreen', scale: 1, textPx: 19.9 }),
-      fitShrank: bridge.warning({ mode: 'fullscreen', scale: 14 / 140, textPx: 14 }),
+      atFloor: bridge.warning({ mode: 'fullscreen', basePx: 20, scale: 1, textPx: 20 }),
+      underFloor: bridge.warning({ mode: 'fullscreen', basePx: 19.9, scale: 1, textPx: 19.9 }),
+      /* Just under, and inside the 0.05 a reconstructed size used to need: the
+         surface reports the theme's size, so this is the theme's doing. */
+      justUnder: bridge.warning({ mode: 'fullscreen', basePx: 19.96, scale: 1, textPx: 19.96 }),
+      fitShrank: bridge.warning({ mode: 'fullscreen', basePx: 140, scale: 0.1, textPx: 14 }),
       noFit: bridge.warning(null),
     };
   })()`);

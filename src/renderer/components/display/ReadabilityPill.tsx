@@ -18,6 +18,7 @@ export function useFitReport() {
         && current.mode === next.mode
         && Math.abs(current.textPx - next.textPx) < 0.05
         && Math.abs(current.scale - next.scale) < 0.001
+        && current.basePx === next.basePx
       ) {
         return current;
       }
@@ -40,20 +41,19 @@ export interface ReadabilityWarning {
  * The pill's whole judgement, kept apart from its markup so the branch can be
  * pinned without a pane: null when the verse is readable, otherwise the floor
  * and the cause. The floor is the output's own, not the pane's — the projection
- * is what the congregation reads — and undoing the fit gives the size the theme
- * asked for, which is what tells the two causes apart.
+ * is what the congregation reads — and the two sizes are both the surface's
+ * measurements, so telling the causes apart is one comparison and no tolerance:
+ * a theme already under the floor needs raising, a larger one the passage
+ * pulled down is the fit's doing.
  */
 export function readabilityWarning(fit: VerseFit | null): ReadabilityWarning | null {
   if (!fit) return null;
   const floor = fit.mode === 'lowerThird' ? READABLE_TEXT_PX.lowerThird : READABLE_TEXT_PX.fullscreen;
   if (fit.textPx >= floor) return null;
-  /* The fit rounds its scale to three places, hence the tolerance: without it a
-     theme sitting exactly on the floor could be reported as the fit's doing. */
-  const basePx = fit.scale > 0 ? fit.textPx / fit.scale : 0;
   return {
     floor,
-    basePx,
-    cause: basePx > 0 && basePx < floor - 0.05 ? 'theme' : 'fit',
+    basePx: fit.basePx,
+    cause: fit.basePx > 0 && fit.basePx < floor ? 'theme' : 'fit',
   };
 }
 

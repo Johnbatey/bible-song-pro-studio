@@ -473,6 +473,11 @@ export interface VerseFit {
   scale: number;
   /** What the projector renders: the configured size after the fit. */
   textPx: number;
+  /** The size the theme asked for, before the fit reduced it. Reported rather
+      than reconstructed from textPx / scale: the fit rounds its scale, so the
+      division comes back a hair off and a caller comparing it against the
+      readable floor would need a tolerance to avoid blaming the wrong cause. */
+  basePx: number;
 }
 
 /** A lower third may use three fifths of the frame before auto-fit starts
@@ -1276,7 +1281,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     );
     const scale = fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx);
     setFsScale(scale);
-    reportFitRef.current?.({ mode: 'fullscreen', scale, textPx: textBasePx * scale });
+    reportFitRef.current?.({ mode: 'fullscreen', scale, textPx: textBasePx * scale, basePx: textBasePx });
   }, [
     content?.text,
     content?.html,
@@ -1320,7 +1325,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     );
     const scale = fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx);
     setLtScale(scale);
-    reportFitRef.current?.({ mode: 'lowerThird', scale, textPx: textBasePx * scale });
+    reportFitRef.current?.({ mode: 'lowerThird', scale, textPx: textBasePx * scale, basePx: textBasePx });
   }, [
     content?.text,
     content?.songCredit,
