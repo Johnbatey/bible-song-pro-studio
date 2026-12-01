@@ -7,6 +7,7 @@ import { useAssetBaseUrl } from '../hooks/useAssetBaseUrl';
 import { ThemeEditorForm, type ThemeSurface } from './ThemeEditorForm';
 import { createDefaultTheme, ensureTheme } from '../utils/defaultTheme';
 import { useI18n } from '../../i18n/useI18n';
+import { formatNumber } from '../../i18n';
 import { ProgramSurface, READABLE_TEXT_PX, type ProgramSurfaceState, type VerseFit } from './display/ProgramSurface';
 import './ThemeStudio.css';
 
@@ -236,7 +237,7 @@ export const PRESET_THEMES: Theme[] = [
 ];
 
 export function ThemeStudioModal() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const isThemeStudioOpen = useAppStore((s) => s.isThemeStudioOpen);
   const closeThemeStudio = useAppStore((s) => s.closeThemeStudio);
   const themes = useAppStore((s) => s.themes);
@@ -1614,11 +1615,11 @@ export function ThemeStudioModal() {
               <span
                 className="pv-hud-pill-warn"
                 title={t('theme.previewTooSmallDetail', {
-                  px: previewFit.textPx.toFixed(1),
-                  floor: previewReadableFloor,
+                  px: formatNumber(previewFit.textPx, locale, 1),
+                  floor: formatNumber(previewReadableFloor, locale),
                 })}
               >
-                {t('theme.previewTooSmall', { px: Math.round(previewFit.textPx) })}
+                {t('theme.previewTooSmall', { px: formatNumber(previewFit.textPx, locale) })}
               </span>
             </div>
           )}

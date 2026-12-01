@@ -9,6 +9,8 @@ import { resolveEffectiveOutputMode } from '../utils/outputMode';
 import { ProgramSurface, READABLE_TEXT_PX, type VerseFit } from './display/ProgramSurface';
 import { Block, BlockButton, BlockSegment } from './Block';
 import { type, fontWeight } from '../styles/type';
+import { useI18n } from '../../i18n/useI18n';
+import { formatNumber } from '../../i18n';
 
 function getSceneDescription(scene: Scene | null | undefined): string {
   if (!scene) return '';
@@ -49,6 +51,7 @@ interface PreviewProgramViewProps {
 }
 
 export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = {}) {
+  const { t, locale } = useI18n();
   const currentScene = useAppStore((s) => s.display.currentScene);
   const previewScene = useAppStore((s) => s.display.previewScene);
   const takeToProgram = useAppStore((s) => s.takeToProgram);
@@ -139,11 +142,9 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
   const programMode = programSurfaceState.outputMode || programSurfaceState.mode || 'fullscreen';
   const readableFloor = programMode === 'lowerThird' ? READABLE_TEXT_PX.lowerThird : READABLE_TEXT_PX.fullscreen;
   const verseTooSmall = Boolean(programFit && programFit.textPx < readableFloor);
-  const verseTooSmallDetail = programFit
-    ? (programFit.scale < 0.999 && programFit.scale > 0
-      ? `Auto-fit shrank this verse to ${programFit.textPx.toFixed(1)} px on the 1920×1080 output, from ${Math.round(programFit.textPx / programFit.scale)} px. Below ${readableFloor} px it is not readable at the back of the room, and the dock is too small for you to judge that by eye. Raise Verse/Song Font, or project a shorter passage.`
-      : `This verse is set at ${programFit.textPx.toFixed(1)} px on the 1920×1080 output, below the ${readableFloor} px a room can read. Raise Verse/Song Font, or project a shorter passage.`)
-    : '';
+  /* One wording for the pill, here and on the Theme Studio's stage: both are
+     the same claim about the same projection, so the text lives in the theme
+     catalog rather than in two hand-written sentences. */
 
   const activeEffectiveMode = useMemo(
     () => resolveEffectiveOutputMode(activeCategoryScene, { outputMode, bibleOutputMode, songOutputMode }),
@@ -453,8 +454,14 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
               <span style={{ ...styles.dot, background: 'var(--tally-program)' }} />
               <span>Program{!isStudio ? ' · live' : ''}</span>
               {verseTooSmall && programFit && (
-                <span className="pv-hud-pill-warn" title={verseTooSmallDetail}>
-                  Too small · {Math.round(programFit.textPx)} px
+                <span
+                  className="pv-hud-pill-warn"
+                  title={t('theme.previewTooSmallDetail', {
+                    px: formatNumber(programFit.textPx, locale, 1),
+                    floor: formatNumber(readableFloor, locale),
+                  })}
+                >
+                  {t('theme.previewTooSmall', { px: formatNumber(programFit.textPx, locale) })}
                 </span>
               )}
               {currentScene && (
