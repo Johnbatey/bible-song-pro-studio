@@ -1,18 +1,34 @@
 /* =========================================================================
-   alert-ticker — how long one ticker pass takes, in one place
+   alert-ticker — how fast a ticker crawls, in one place
    -------------------------------------------------------------------------
-   The crawl's cycle length was written twice and disagreed: the keyframes run
-   18s a pass, while the alert's expiry timer assumed 16s. "1 loop" therefore
-   took the message down before its pass had finished. Both now read this.
+   A pass used to be a fixed duration, so a long announcement crossed the frame
+   in the same time as a short one and raced by. Speed is now a rate in stage
+   pixels per second and a pass is the distance over it; the surface that draws
+   the text measures that distance, because only it knows how wide the bar and
+   the message are.
    ========================================================================= */
 import type { Alert } from '../types';
 
-/** One full pass at 1x. Must match the keyframes in ProgramSurface.css. */
-const LOOP_SECONDS = { horizontal: 18, vertical: 10 } as const;
+/** A comfortable pass at 1x, in stage pixels per second. A crawl reads at
+    roughly five characters a second; a roll dwells longer, because the whole
+    message is on screen and the eye needs to finish it. */
+const TICKER_PX_PER_SECOND = { horizontal: 130, vertical: 40 } as const;
 
-/** Seconds for one pass of the crawl at the alert's speed. */
-export function tickerLoopSeconds(alert: Pick<Alert, 'direction' | 'speed'>): number {
-  const base = alert.direction === 'vertical' ? LOOP_SECONDS.vertical : LOOP_SECONDS.horizontal;
+/** Until a surface measures the text, a pass is assumed to be this long. The
+    measurement replaces it before the message is painted, so this only paces
+    an alert that no output is currently drawing. */
+export const UNMEASURED_PASS_SECONDS = 8;
+
+/** Stage pixels the ticker covers each second at the alert's speed. */
+export function tickerPxPerSecond(alert: Pick<Alert, 'direction' | 'speed'>): number {
+  const base = alert.direction === 'vertical'
+    ? TICKER_PX_PER_SECOND.vertical
+    : TICKER_PX_PER_SECOND.horizontal;
   const speed = alert.speed && alert.speed > 0 ? alert.speed : 1;
-  return base / speed;
+  return base * speed;
+}
+
+/** Seconds one pass takes to cover `distance` stage pixels. */
+export function passSeconds(distance: number, alert: Pick<Alert, 'direction' | 'speed'>): number {
+  return Math.max(distance, 1) / tickerPxPerSecond(alert);
 }

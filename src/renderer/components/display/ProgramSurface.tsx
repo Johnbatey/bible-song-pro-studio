@@ -6,7 +6,8 @@ import { SlideStage } from './SlideStage';
 import { attachAudioOutputSink } from '../../utils/audio-output';
 import { formatBibleReference } from '../../utils/bible-abbreviations';
 import { assetUrl, parseYouTubeId } from '../../utils/asset-url';
-import { tickerLoopSeconds } from '../../utils/alert-ticker';
+import { passSeconds } from '../../utils/alert-ticker';
+import { useAppStore } from '../../stores/appStore';
 import './ProgramSurface.css';
 
 export { assetUrl, parseYouTubeId };
@@ -902,6 +903,66 @@ function useAlertExit(alert: Alert | null | undefined) {
 }
 
 /**
+ * Paces one pass of the ticker from the text the surface actually draws.
+ *
+ * A pass is the distance the message must cover — the bar plus the message —
+ * covered at a fixed speed, so a long announcement no longer races a short one.
+ * Only the surface knows that distance (a scaled preview and a font change move
+ * it), so it measures, and hands the number to the store so a loop count is
+ * that many real passes rather than an assumption.
+ */
+function useTickerPass(alert: Alert | null | undefined) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [pass, setPass] = useState<{ seconds: number; start: number } | null>(null);
+  const reportPassSeconds = useAppStore((s) => s.setAlertPassSeconds);
+  const crawl = alert && alert.animation === 'crawl' ? alert : null;
+
+  useLayoutEffect(() => {
+    if (!crawl) {
+      setPass(null);
+      return;
+    }
+    const track = trackRef.current;
+    const text = textRef.current;
+    if (!track || !text) return;
+    const measure = () => {
+      const vertical = crawl.direction === 'vertical';
+      const distance = (vertical ? track.clientHeight : track.clientWidth)
+        + (vertical ? text.scrollHeight : text.scrollWidth);
+      const next = {
+        seconds: passSeconds(distance, crawl),
+        start: vertical ? distance / 2 : track.clientWidth,
+      };
+      setPass((current) => (
+        current && Math.abs(current.seconds - next.seconds) < 0.01 && current.start === next.start
+          ? current
+          : next
+      ));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [crawl?.id, crawl?.text, crawl?.direction, crawl?.speed]);
+
+  useEffect(() => {
+    if (crawl && pass) reportPassSeconds(crawl.id, pass.seconds);
+  }, [crawl?.id, pass, reportPassSeconds]);
+
+  const style = pass
+    ? ({
+        animationDuration: `${pass.seconds}s`,
+        '--ticker-start': `${pass.start}px`,
+      } as React.CSSProperties)
+    : undefined;
+
+  return { trackRef, textRef, style };
+}
+
+/**
  * Memoised because the operator's zoom and pan live in PreviewProgramView's
  * state: without this, dragging the scale slider re-rendered both surfaces on
  * every tick even though only the wrapper's transform had changed. Callers must
@@ -914,6 +975,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   const alertView = useAlertExit(state.activeAlert);
   const shownAlert = alertView?.alert;
   const alertLeaving = alertView?.leaving ?? false;
+  const ticker = useTickerPass(shownAlert);
 
   const fsContainerRef = useRef<HTMLDivElement | null>(null);
   const fsInnerRef = useRef<HTMLDivElement | null>(null);
@@ -1785,24 +1847,14 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             className={`program-alert program-alert-ticker program-alert-${shownAlert.direction === 'vertical' ? 'vertical' : 'horizontal'} program-alert-${shownAlert.type} program-alert-${shownAlert.position || 'bottom'}${alertLeaving ? ' program-alert--leaving' : ''}`}
           >
             {shownAlert.direction === 'vertical' ? (
-              <div className="program-alert-track-vertical">
-                <span
-                  className="program-alert-text-vertical"
-                  style={{
-                    animationDuration: `${tickerLoopSeconds(shownAlert)}s`,
-                  }}
-                >
+              <div className="program-alert-track-vertical" ref={ticker.trackRef}>
+                <span className="program-alert-text-vertical" ref={ticker.textRef} style={ticker.style}>
                   {shownAlert.text}
                 </span>
               </div>
             ) : (
-              <div className="program-alert-track">
-                <span
-                  className="program-alert-text"
-                  style={{
-                    animationDuration: `${tickerLoopSeconds(shownAlert)}s`,
-                  }}
-                >
+              <div className="program-alert-track" ref={ticker.trackRef}>
+                <span className="program-alert-text" ref={ticker.textRef} style={ticker.style}>
                   {shownAlert.text}
                 </span>
               </div>

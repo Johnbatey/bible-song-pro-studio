@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, cleanup } from '@testing-library/react';
 import React from 'react';
 import { NoticeStack } from '../../src/renderer/components/NoticeStack';
+import { ProgramSurface } from '../../src/renderer/components/display/ProgramSurface';
+import { programSurfaceFixtures } from '../../src/renderer/components/display/programSurfaceFixtures';
 import { useAppStore } from '../../src/renderer/stores/appStore';
 
 /* A ticker exactly as the Announce panel sends a continuous one: no loop
@@ -73,14 +75,14 @@ describe('announce ticker timing', () => {
 
   it('takes a looped ticker down after its last full pass', () => {
     useAlertClock();
-    // One pass is 18s at 1x, so two loops is 36s — the animation's own length,
-    // not a shorter guess that would cut the second pass off.
+    // No surface has measured this message, so a pass is the unmeasured eight
+    // seconds and two loops is sixteen.
     act(() => {
-      useAppStore.getState().triggerAlert({ ...continuousTicker, id: 'alert-loops', cycles: 2, duration: 32 });
+      useAppStore.getState().triggerAlert({ ...continuousTicker, id: 'alert-loops', cycles: 2, duration: 0 });
     });
 
     act(() => {
-      vi.advanceTimersByTime(35000);
+      vi.advanceTimersByTime(15000);
     });
     expect(useAppStore.getState().activeAlert?.id).toBe('alert-loops');
 
@@ -88,5 +90,58 @@ describe('announce ticker timing', () => {
       vi.advanceTimersByTime(2000);
     });
     expect(useAppStore.getState().activeAlert).toBeNull();
+  });
+
+  /* A pass is a measured distance, so the surface's number replaces the guess:
+     three loops are three real passes, not three eight-second assumptions. */
+  it('times a loop count from the pass the surface measured', () => {
+    useAlertClock();
+    act(() => {
+      useAppStore.getState().triggerAlert({ ...continuousTicker, id: 'alert-measured', cycles: 3, duration: 0 });
+    });
+
+    act(() => {
+      useAppStore.getState().setAlertPassSeconds('alert-measured', 4);
+    });
+    act(() => {
+      vi.advanceTimersByTime(11000);
+    });
+    expect(useAppStore.getState().activeAlert?.id).toBe('alert-measured');
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(useAppStore.getState().activeAlert).toBeNull();
+  });
+});
+
+/* Take Down is the exit the audience is watching, so it must not be a cut: the
+   bar leaves on its own animation and the surface drops it only afterwards. */
+describe('take-down exit', () => {
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('holds the bar for its exit before removing it', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const base = programSurfaceFixtures[0].state;
+    const { container, rerender } = render(
+      <ProgramSurface state={{ ...base, activeAlert: { ...continuousTicker, id: 'alert-exit' } }} />
+    );
+    expect(container.querySelector('.program-alert')).not.toBeNull();
+
+    rerender(<ProgramSurface state={{ ...base, activeAlert: null }} />);
+    expect(container.querySelector('.program-alert--leaving')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(container.querySelector('.program-alert')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(container.querySelector('.program-alert')).toBeNull();
   });
 });

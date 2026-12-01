@@ -10,7 +10,7 @@ import { createDefaultTheme } from '../utils/defaultTheme';
 import { parseBackgroundInfo } from '../utils/background';
 import { sanitizeForIpc } from '../utils/sanitize-ipc';
 import { mediaGenlock } from '../utils/mediaGenlock';
-import { tickerLoopSeconds } from '../utils/alert-ticker';
+import { UNMEASURED_PASS_SECONDS } from '../utils/alert-ticker';
 import { setUiLocale as applyUiLocale, isUiLocale, detectUiLocale, type UiLocale } from '../../i18n';
 import { applyTypingFont } from '../utils/system-fonts';
 
@@ -19,6 +19,25 @@ import { applyTypingFont } from '../utils/system-fonts';
  * falling back to localStorage when running in a plain browser (`npm run dev`).
  */
 let _alertTimer: any = null;
+let _alertExpiryMs = 0;
+
+/** The one expiry clock for the alert on air. Broadcast arms it, a surface's
+    measurement rearms it, Take Down clears it, so it can never be armed twice
+    or left on a stale length. */
+function armAlertExpiry(ms: number) {
+  if (_alertTimer) clearTimeout(_alertTimer);
+  _alertTimer = null;
+  _alertExpiryMs = ms;
+  if (!(ms > 0) || ms >= 86400000) return;
+  _alertTimer = setTimeout(() => {
+    useAppStore.setState({ activeAlert: null });
+    try {
+      if (window.BSP?.display?.sendState) {
+        window.BSP.display.sendState({ activeAlert: null });
+      }
+    } catch (_) {}
+  }, ms);
+}
 
 const bspStorage: StateStorage = {
   getItem: async (name) => {
@@ -246,6 +265,8 @@ interface AppState {
   alerts: Alert[];
   activeAlert: Alert | null;
   triggerAlert: (alert: Alert) => void;
+  /** How long one measured pass takes, so a loop count times the real pass. */
+  setAlertPassSeconds: (id: string, seconds: number) => void;
   dismissAlert: () => void;
   notices: Alert[];
   /** Post an operator notice. Never leaves this window. */
@@ -1082,25 +1103,25 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     } catch (_) {}
     /* A cycle count is a claim about whole passes, and the last pass has to
        finish. Zero is continuous: the ticker stays up until it is taken down.
-       `duration` is the fallback for alerts that carry no cycles, and its
-       callers disagree about units — anything over 100 is plainly ms. */
+       A pass is a measured distance, so this is only the starting clock:
+       setAlertPassSeconds rearms it once a surface has measured the text.
+       `duration` is the fallback for alerts that carry no cycles. */
     const seconds = alert.cycles && alert.cycles > 0
-      ? alert.cycles * tickerLoopSeconds(alert)
+      ? alert.cycles * UNMEASURED_PASS_SECONDS
       : (alert.duration > 100 ? alert.duration / 1000 : alert.duration || 0);
-    const durationMs = seconds * 1000;
-    if (durationMs > 0 && durationMs < 86400000) {
-      _alertTimer = setTimeout(() => {
-        set({ activeAlert: null });
-        try {
-          if (window.BSP?.display?.sendState) {
-            window.BSP.display.sendState({ activeAlert: null });
-          }
-        } catch (_) {}
-      }, durationMs);
-    }
+    armAlertExpiry(seconds * 1000);
+  },
+  setAlertPassSeconds: (id, seconds) => {
+    const { activeAlert } = get();
+    if (!activeAlert || activeAlert.id !== id) return;
+    const loops = activeAlert.cycles || 0;
+    if (loops <= 0 || !(seconds > 0)) return;
+    const ms = Math.round(loops * seconds * 1000);
+    if (ms === _alertExpiryMs) return;
+    armAlertExpiry(ms);
   },
   dismissAlert: () => {
-    if (_alertTimer) clearTimeout(_alertTimer);
+    armAlertExpiry(0);
     set({ activeAlert: null });
     try {
       if (window.BSP?.display?.sendState) {
