@@ -42,15 +42,32 @@ export function ReadabilityPill({ fit }: { fit: VerseFit | null }) {
      congregation reads. */
   const floor = fit.mode === 'lowerThird' ? READABLE_TEXT_PX.lowerThird : READABLE_TEXT_PX.fullscreen;
   if (fit.textPx >= floor) return null;
+
+  /* Undoing the fit gives the size the theme asked for, which is what decides
+     the remedy: a Font Size already under the floor needs raising, while one
+     that was above it was only brought down because the passage is long. The
+     pill knows both numbers, so it names the cause it can prove instead of
+     offering both remedies and leaving the operator to work out which one
+     applies. The fit rounds its scale to three places, hence the tolerance. */
+  const basePx = fit.scale > 0 ? fit.textPx / fit.scale : 0;
+  const themeTooSmall = basePx > 0 && basePx < floor - 0.05;
+  const detail = t(
+    themeTooSmall ? 'theme.previewTooSmallTheme' : 'theme.previewTooSmallDetail',
+    {
+      px: formatNumber(fit.textPx, locale, 1),
+      floor: formatNumber(floor, locale),
+    },
+  );
+
   return (
-    <span
-      className="pv-hud-pill-warn"
-      title={t('theme.previewTooSmallDetail', {
-        px: formatNumber(fit.textPx, locale, 1),
-        floor: formatNumber(floor, locale),
-      })}
-    >
-      {t('theme.previewTooSmall', { px: formatNumber(fit.textPx, locale) })}
+    <span className="pv-hud-pill-warn" title={detail}>
+      {/* The pill is a few characters wide by design, but it is the only place
+          this explanation exists: the sentence is also in the DOM, for the
+          screen readers and keyboard-driven reading the tooltip never reaches. */}
+      <span aria-hidden="true">
+        {t('theme.previewTooSmall', { px: formatNumber(fit.textPx, locale) })}
+      </span>
+      <span className="pv-hud-pill-warn-sr">{detail}</span>
     </span>
   );
 }

@@ -1095,5 +1095,6 @@ export const pt: MessageCatalog = {
   'theme.sliderReset': "Faça duplo clique para repor",
   'theme.openColorPicker': "Clique para abrir o seletor de cores",
   'theme.previewTooSmall': "Muito pequeno · {px} px",
-  'theme.previewTooSmallDetail': "Este versículo está a {px} px na saída 1920×1080, abaixo dos {floor} px legíveis no fundo da sala. Aumente o tamanho da fonte ou use uma passagem mais curta.",
+  'theme.previewTooSmallDetail': "O ajuste automático reduziu esta passagem para {px} px para mantê-la no quadro de 1920×1080 — abaixo dos {floor} px legíveis no fundo da sala. Use uma passagem mais curta.",
+  'theme.previewTooSmallTheme': "O tamanho da fonte do tema coloca este versículo a {px} px na saída 1920×1080 — abaixo dos {floor} px legíveis no fundo da sala. Aumente o tamanho da fonte.",
 };

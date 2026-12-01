@@ -1099,6 +1099,7 @@ export type MessageKey =
   | 'theme.openColorPicker'
   | 'theme.previewTooSmall'
   | 'theme.previewTooSmallDetail'
+  | 'theme.previewTooSmallTheme'
   | 'menu.showLayoutsFolder';
 
 export type MessageCatalog = Record<MessageKey, string>;
