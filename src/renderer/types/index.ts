@@ -395,8 +395,6 @@ export interface BibleDisplayOptions {
   versionSwitchUpdatesOutput?: boolean;
   /** Layout orientation for dual translation display ('vertical' = side-by-side, 'horizontal' = stacked rows). */
   dualLayout?: 'vertical' | 'horizontal';
-  /** Automatically shrink text if verse exceeds display container bounds. */
-  autoShrink?: boolean;
 }
 
 export interface SongDisplayOptions {

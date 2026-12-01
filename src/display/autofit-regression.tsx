@@ -2,6 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ProgramSurface, type ProgramSurfaceState } from '../renderer/components/display/ProgramSurface';
 import { createDefaultTheme } from '../renderer/utils/defaultTheme';
+import type { BibleDisplayOptions } from '../renderer/types';
 import { installFontFaces } from '../shared/display-fonts';
 import './autofit-regression.css';
 
@@ -74,13 +75,17 @@ const lowerThirdBase = {
   referenceFontSize: 24,
 };
 
-/* A theme with the Bible shrink switch turned off — the state a saved theme can
-   be in, and the one that used to bypass the fit entirely so a whole verse
-   projected larger than the frame. Height is contained either way; this case is
-   what proves it, because it asserts the configured 140px came back smaller. */
-function shrinkOffTheme() {
+/* A theme saved before the Bible "Shrink to Fit" row was removed still carries
+   bibleOptions.autoShrink: false in its stored JSON. The field is gone from the
+   model and nothing reads it, so this case is the proof that such a theme gets
+   the full fit — width as well as height — exactly like a new one. The cast
+   writes the retired field back into the theme object deliberately. */
+function retiredShrinkFlagTheme() {
   const theme = createDefaultTheme();
-  return { ...theme, bibleOptions: { ...theme.bibleOptions!, autoShrink: false } };
+  return {
+    ...theme,
+    bibleOptions: { ...theme.bibleOptions!, autoShrink: false } as BibleDisplayOptions,
+  };
 }
 
 export const autoFitCases: AutoFitCase[] = [
@@ -214,10 +219,10 @@ export const autoFitCases: AutoFitCase[] = [
   },
   {
     id: 'esther-8-9-shrink-off-fullscreen',
-    label: 'Esther 8:9 — fullscreen, theme auto-shrink off',
+    label: 'Esther 8:9 — fullscreen, theme saved with the retired shrink flag',
     state: {
       ...fullscreenBase,
-      theme: shrinkOffTheme(),
+      theme: retiredShrinkFlagTheme(),
       scene: {
         id: 'autofit-esther-8-9-shrink-off',
         name: 'Esther 8:9',

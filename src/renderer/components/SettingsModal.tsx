@@ -588,7 +588,6 @@ export function SettingsModal() {
         showVerseNumbers: patch.showVerseNumbers ?? current.showVerseNumbers,
         versionSwitchUpdatesOutput: patch.versionSwitchUpdatesOutput ?? current.versionSwitchUpdatesOutput,
         dualLayout: patch.dualLayout ?? current.dualLayout ?? 'vertical',
-        autoShrink: patch.autoShrink ?? current.autoShrink ?? true,
       },
     });
   }
@@ -865,17 +864,6 @@ export function SettingsModal() {
                   <AppleToggle
                     checked={activeTheme?.bibleOptions?.versionSwitchUpdatesOutput !== false}
                     onChange={(checked) => patchBibleOptions({ versionSwitchUpdatesOutput: checked })}
-                  />
-                </div>
-
-                <div style={modalStyles.formRow}>
-                  <div>
-                    <div style={modalStyles.rowTitle}>{t('settings.bibleOpt.shrinkToFitTitle')}</div>
-                    <div style={modalStyles.rowSub}>{t('settings.bibleOpt.shrinkToFitSub')}</div>
-                  </div>
-                  <AppleToggle
-                    checked={activeTheme?.bibleOptions?.autoShrink !== false}
-                    onChange={(checked) => patchBibleOptions({ autoShrink: checked })}
                   />
                 </div>
 

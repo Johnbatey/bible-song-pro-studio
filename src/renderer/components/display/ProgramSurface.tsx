@@ -461,7 +461,10 @@ const LOWER_THIRD_MAX_HEIGHT = '60%';
 
 /**
  * The largest font scale at which the verse, its translation and its reference
- * all fit inside the surface.
+ * all fit inside the surface, on both axes: height so a long passage does not
+ * run past the top and bottom, width so a word with nowhere to break cannot
+ * run past the sides. Neither axis is optional — a verse that leaves the frame
+ * is unreadable, not a size preference.
  *
  * Measured rather than estimated: line wrapping is discrete, so one ratio tells
  * you roughly where to look but not the biggest size that still fits. Each
@@ -477,7 +480,6 @@ function fitScaleForVerse(
   referenceNodes: HTMLElement[],
   baseTextPx: number,
   baseReferencePx: number,
-  constrainWidth = true,
 ): number {
   if (textNodes.length === 0 || baseTextPx <= 0) return 1;
 
@@ -495,11 +497,11 @@ function fitScaleForVerse(
   const verticalPadding = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0);
   const availableWidth = container.clientWidth - horizontalPadding;
   const availableHeight = container.clientHeight - verticalPadding;
-  if (availableHeight <= 0 || (constrainWidth && availableWidth <= 0)) return 1;
+  if (availableHeight <= 0 || availableWidth <= 0) return 1;
 
   const fits = () =>
     inner.scrollHeight <= availableHeight + 0.5
-    && (!constrainWidth || inner.scrollWidth <= availableWidth + 0.5);
+    && inner.scrollWidth <= availableWidth + 0.5;
 
   if (fits()) return 1;
 
@@ -1102,19 +1104,17 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   ].filter(Boolean).join(' ') || undefined;
 
   const isHorizontalDual = (scene?.content?.dualLayout || state.dualLayout || activeTheme?.bibleOptions?.dualLayout) === 'horizontal';
-  const isBibleScene = scene?.type === 'bible';
-  /* The Bible shrink switch belongs to the operator, but a verse that runs off
-     the frame is not a size preference — it is a verse the room cannot read.
-     So turning it off no longer switches the fit off: Scripture is still kept
-     inside the frame vertically, and the switch keeps only its narrower job of
-     shaping the text to the box's width (the unbreakable-word case). An
-     explicit 'none' from display state still turns the whole fit off. */
-  const bibleShrinkOff = isBibleScene && activeTheme?.bibleOptions?.autoShrink === false;
+  /* Scripture is fitted to its box on both axes and there is no per-theme
+     switch for it: a verse that runs off the frame is one the room cannot
+     read. The old Bible "Shrink to Fit" toggle was the one thing that could
+     switch that off, and it did it in a way nobody wanted — the height was
+     held but a long word still ran off the sides. The row is gone, and any
+     saved theme still carrying bibleOptions.autoShrink is ignored. An explicit
+     'none' from display state or the theme's own Auto Resize select is the one
+     remaining way to turn the whole fit off. */
   const autoResizeSetting = state.autoResize
     || (mode === 'lowerThird' ? activeTheme?.lowerThird?.autoResize : activeTheme?.fullScreen?.autoResize)
-    || (bibleShrinkOff || activeTheme?.bibleOptions?.autoShrink !== false ? 'shrink' : 'none');
-  /** Height is never negotiable; width is what the operator's switch governs. */
-  const fitWidth = autoResizeSetting !== 'none' && !bibleShrinkOff;
+    || 'shrink';
   const dualTextAlign = state.dualVersionTextAlign || 'left';
 
   useLayoutEffect(() => {
@@ -1155,7 +1155,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     const referenceNodes = Array.from(
       inner.querySelectorAll<HTMLElement>('.program-ref-row span'),
     );
-    setFsScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx, fitWidth));
+    setFsScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx));
   }, [
     content?.text,
     content?.html,
@@ -1168,7 +1168,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     isCompare,
     isHorizontalDual,
     autoResizeSetting,
-    fitWidth,
     textBasePx,
     referenceBasePx,
     fsWidth,
@@ -1199,7 +1198,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     const referenceNodes = Array.from(
       inner.querySelectorAll<HTMLElement>('.program-lt-ref'),
     );
-    setLtScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx, fitWidth));
+    setLtScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx));
   }, [
     content?.text,
     content?.songCredit,
@@ -1211,7 +1210,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     isCompare,
     isHorizontalDual,
     autoResizeSetting,
-    fitWidth,
     textBasePx,
     referenceBasePx,
     fontFamily,

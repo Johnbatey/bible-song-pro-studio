@@ -114,10 +114,10 @@ const AUTOFIT_CASES = [
     refs: 0,
     probes: ['grace that taught my heart to fear', 'grace will lead me home'],
   },
-  /* The operator's "Shrink to Fit" switch turned off. It used to switch the fit
-     off with it, so a saved theme could project a whole verse past both edges of
-     the frame; the height is now contained whatever that switch says, and this
-     case fails if it ever stops being. */
+  /* A theme saved before the Bible "Shrink to Fit" row was removed still
+     carries autoShrink: false. Nothing reads that flag now, so the theme has to
+     fit both ways like any other; this case fails if the width fit is ever
+     gated on it again. */
   {
     id: 'esther-8-9-shrink-off-fullscreen',
     mode: 'fullscreen',
