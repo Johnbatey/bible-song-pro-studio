@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/appStore';
 import { Block } from './Block';
 import { type, fontWeight } from '../styles/type';
 import type { Alert, Scene } from '../types';
+import { tickerLoopSeconds } from '../utils/alert-ticker';
 
 const STORAGE_KEY_RECENT = 'bsp_recent_announcements';
 const STORAGE_KEY_SAVED_NOTES = 'bsp_announce_saved_notes_list';
@@ -55,6 +56,10 @@ export function MessagePanel() {
   const [speed, setSpeed] = useState<number>(1);
   const [cycles, setCycles] = useState<number>(2);
   const [direction, setDirection] = useState<'horizontal' | 'vertical'>('horizontal');
+
+  /* How long the ticker runs: one pass per loop, and zero for continuous —
+     which means it stays up until the operator takes it down. */
+  const tickerDurationSec = cycles > 0 ? cycles * tickerLoopSeconds({ direction, speed }) : 0;
 
   // Saved Notes state
   const [savedNotes, setSavedNotes] = useState<SavedNote[]>(() => {
@@ -226,7 +231,7 @@ export function MessagePanel() {
       direction: direction,
       speed: speed,
       cycles: cycles,
-      duration: cycles > 0 ? cycles * (16 / speed) : 0,
+      duration: tickerDurationSec,
       animation: 'crawl',
     });
 
@@ -309,7 +314,7 @@ export function MessagePanel() {
       direction: direction,
       speed: speed,
       cycles: cycles,
-      duration: cycles > 0 ? cycles * (16 / speed) : 0,
+      duration: tickerDurationSec,
       animation: 'crawl',
     };
 
@@ -469,7 +474,7 @@ export function MessagePanel() {
       direction: direction,
       speed: speed,
       cycles: cycles,
-      duration: cycles > 0 ? cycles * (16 / speed) : 0,
+      duration: tickerDurationSec,
       animation: 'crawl',
     });
     pushNotice({

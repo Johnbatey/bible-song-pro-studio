@@ -10,6 +10,7 @@ import { createDefaultTheme } from '../utils/defaultTheme';
 import { parseBackgroundInfo } from '../utils/background';
 import { sanitizeForIpc } from '../utils/sanitize-ipc';
 import { mediaGenlock } from '../utils/mediaGenlock';
+import { tickerLoopSeconds } from '../utils/alert-ticker';
 import { setUiLocale as applyUiLocale, isUiLocale, detectUiLocale, type UiLocale } from '../../i18n';
 import { applyTypingFont } from '../utils/system-fonts';
 
@@ -1079,15 +1080,14 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         window.BSP.display.sendState({ activeAlert: alert });
       }
     } catch (_) {}
-    let durationMs = 0;
-    const speed = alert.speed || 1;
-    const singleLoopSec = 16 / speed;
-    if (alert.cycles && alert.cycles > 0) {
-      durationMs = alert.cycles * singleLoopSec * 1000;
-    } else if (alert.duration) {
-      const sec = alert.duration;
-      durationMs = sec > 100 ? sec : sec * 1000;
-    }
+    /* A cycle count is a claim about whole passes, and the last pass has to
+       finish. Zero is continuous: the ticker stays up until it is taken down.
+       `duration` is the fallback for alerts that carry no cycles, and its
+       callers disagree about units — anything over 100 is plainly ms. */
+    const seconds = alert.cycles && alert.cycles > 0
+      ? alert.cycles * tickerLoopSeconds(alert)
+      : (alert.duration > 100 ? alert.duration / 1000 : alert.duration || 0);
+    const durationMs = seconds * 1000;
     if (durationMs > 0 && durationMs < 86400000) {
       _alertTimer = setTimeout(() => {
         set({ activeAlert: null });

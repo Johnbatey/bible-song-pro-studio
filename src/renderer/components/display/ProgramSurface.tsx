@@ -6,6 +6,7 @@ import { SlideStage } from './SlideStage';
 import { attachAudioOutputSink } from '../../utils/audio-output';
 import { formatBibleReference } from '../../utils/bible-abbreviations';
 import { assetUrl, parseYouTubeId } from '../../utils/asset-url';
+import { tickerLoopSeconds } from '../../utils/alert-ticker';
 import './ProgramSurface.css';
 
 export { assetUrl, parseYouTubeId };
@@ -1730,7 +1731,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
                 <span
                   className="program-alert-text-vertical"
                   style={{
-                    animationDuration: `${Math.max(4, 10 / (state.activeAlert.speed || 1))}s`,
+                    animationDuration: `${tickerLoopSeconds(state.activeAlert)}s`,
                   }}
                 >
                   {state.activeAlert.text}
@@ -1741,7 +1742,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
                 <span
                   className="program-alert-text"
                   style={{
-                    animationDuration: `${Math.max(6, 18 / (state.activeAlert.speed || 1))}s`,
+                    animationDuration: `${tickerLoopSeconds(state.activeAlert)}s`,
                   }}
                 >
                   {state.activeAlert.text}
