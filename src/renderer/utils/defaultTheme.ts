@@ -64,7 +64,6 @@ export function createDefaultTheme(): Theme {
       animation: 'fade',
       lineHeight: 1.25,
       verticalAlign: 'middle',
-      autoResize: 'shrink',
       width: 92,
     },
     slideTheme: {

@@ -10,62 +10,27 @@ import { useI18n } from '../../i18n/useI18n';
 import { ProgramSurface, type ProgramSurfaceState } from './display/ProgramSurface';
 import './ThemeStudio.css';
 
+/* One surface rule for the checkerboard: the thumbnail and the canvas must
+   agree on what counts as see-through, or a card promises a look the canvas
+   does not draw. */
+function isTransparentSurface(surf: {
+  backgroundType?: string;
+  background?: string;
+  backgroundColor?: string;
+  backgroundOpacity?: number;
+}): boolean {
+  return (
+    surf.backgroundType === 'transparent' ||
+    surf.background === 'transparent' ||
+    surf.backgroundColor === 'transparent' ||
+    surf.backgroundOpacity === 0
+  );
+}
+
+/* The shipped look is defined once, in createDefaultTheme, and the catalogue
+   starts with it: a second copy here had already drifted from it. */
 export const PRESET_THEMES: Theme[] = [
-  {
-    id: 'theme-bsp-studio-pro',
-    name: 'BSP Studio Pro',
-    lowerThird: {
-      background: 'linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(5, 7, 13, 0.95))',
-      backgroundType: 'gradient',
-      backgroundColor: '#0f172a',
-      gradientStart: '#0f172a',
-      gradientEnd: '#05070d',
-      gradientDirection: '135deg',
-      backgroundOpacity: 0.95,
-      accentColor: '#FF5500',
-      referenceColor: '#FF5500',
-      fontFamily: 'Inter, -apple-system, SF Pro Display, sans-serif',
-      fontSize: 36,
-      referenceFontSize: 24,
-      fontWeight: 700,
-      fontColor: '#ffffff',
-      textAlign: 'center',
-      padding: 20,
-      borderRadius: 6,
-      animation: 'slideInLeft',
-      position: 'bottom-center',
-      width: 75,
-      offsetX: 0,
-      offsetY: 0,
-    },
-    fullScreen: {
-      background: 'linear-gradient(135deg, #0f172a, #05070d)',
-      backgroundType: 'gradient',
-      backgroundColor: '#0f172a',
-      gradientStart: '#0f172a',
-      gradientEnd: '#05070d',
-      gradientDirection: '135deg',
-      fontFamily: 'Inter, -apple-system, SF Pro Display, sans-serif',
-      fontSize: 65,
-      referenceFontSize: 40,
-      fontWeight: 700,
-      fontColor: '#ffffff',
-      referenceColor: '#FF5500',
-      textAlign: 'center',
-      animation: 'fadeIn',
-      offsetX: 0,
-      offsetY: 0,
-    },
-    slideTheme: {
-      backgroundColor: '#0f172a',
-      fontFamily: 'Inter, -apple-system, SF Pro Display, sans-serif',
-      fontSize: 40,
-      fontWeight: 600,
-      fontColor: '#ffffff',
-      accentColor: '#FF5500',
-      transition: 'fade',
-    },
-  },
+  createDefaultTheme(),
   {
     id: 'theme-1',
     name: 'Classic Gold',
@@ -423,10 +388,8 @@ export function ThemeStudioModal() {
   useEffect(() => {
     if (!isThemeStudioOpen) return;
     function handleThemeCanvasZoomKeys(e: KeyboardEvent) {
-      const target = e.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) {
-        return;
-      }
+      const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || target?.closest('input, textarea, select')) return;
       if (e.ctrlKey || e.metaKey) {
         const key = e.key;
         const code = e.code;
@@ -552,7 +515,7 @@ export function ThemeStudioModal() {
 
     pushNotice({
       id: `theme-undo-${Date.now()}`,
-      text: 'Action undone',
+      text: t('theme.undoDone'),
       type: 'info',
       duration: 1.5,
       animation: 'slideDown',
@@ -582,7 +545,7 @@ export function ThemeStudioModal() {
 
     pushNotice({
       id: `theme-redo-${Date.now()}`,
-      text: 'Action redone',
+      text: t('theme.redoDone'),
       type: 'info',
       duration: 1.5,
       animation: 'slideDown',
@@ -641,7 +604,7 @@ export function ThemeStudioModal() {
       updateTheme(selectedTheme.id, updated);
       pushNotice({
         id: `theme-link-${Date.now()}`,
-        text: 'Bible and Song styles unlinked — customize each independently',
+        text: t('theme.noticeUnlinked'),
         type: 'info',
         duration: 2.5,
         animation: 'slideDown',
@@ -668,7 +631,7 @@ export function ThemeStudioModal() {
       updateTheme(selectedTheme.id, updated);
       pushNotice({
         id: `theme-link-${Date.now()}`,
-        text: 'Bible and Song styles linked — changes apply to both',
+        text: t('theme.noticeLinked'),
         type: 'info',
         duration: 2.5,
         animation: 'slideDown',
@@ -696,7 +659,7 @@ export function ThemeStudioModal() {
       updateTheme(selectedTheme.id, updated);
       pushNotice({
         id: `theme-apply-song-${Date.now()}`,
-        text: `Applied "${targetTheme.name}" template to Song style`,
+        text: t('theme.noticeAppliedSong', { name: targetTheme.name }),
         type: 'info',
         duration: 2.5,
         animation: 'slideDown',
@@ -713,7 +676,7 @@ export function ThemeStudioModal() {
       updateTheme(selectedTheme.id, updated);
       pushNotice({
         id: `theme-apply-bible-${Date.now()}`,
-        text: `Applied "${targetTheme.name}" template to Bible style`,
+        text: t('theme.noticeAppliedBible', { name: targetTheme.name }),
         type: 'info',
         duration: 2.5,
         animation: 'slideDown',
@@ -725,7 +688,7 @@ export function ThemeStudioModal() {
     setActiveTheme(selectedTheme);
     pushNotice({
       id: `theme-apply-${Date.now()}`,
-      text: `Theme "${selectedTheme.name}" set as active`,
+      text: t('theme.noticeActive', { name: selectedTheme.name }),
       type: 'info',
       duration: 2.5,
       animation: 'slideDown',
@@ -738,13 +701,13 @@ export function ThemeStudioModal() {
     const newTheme: Theme = {
       ...createDefaultTheme(),
       id: newId,
-      name: `Custom Theme ${themes.length + 1}`,
+      name: t('theme.customThemeN', { n: themes.length + 1 }),
     };
     addTheme(newTheme);
     setSelectedThemeId(newId);
     pushNotice({
       id: `theme-new-${Date.now()}`,
-      text: `Created new theme "${newTheme.name}"`,
+      text: t('theme.noticeCreated', { name: newTheme.name }),
       type: 'info',
       duration: 2,
       animation: 'slideDown',
@@ -759,13 +722,13 @@ export function ThemeStudioModal() {
     const newTheme: Theme = {
       ...target,
       id: newId,
-      name: `${target.name} (Copy)`,
+      name: `${target.name}${t('slideEditor.defaults.copySuffix')}`,
     };
     addTheme(newTheme);
     setSelectedThemeId(newId);
     pushNotice({
       id: `theme-dup-${Date.now()}`,
-      text: `Duplicated theme as "${newTheme.name}"`,
+      text: t('theme.noticeDuplicated', { name: newTheme.name }),
       type: 'info',
       duration: 2,
       animation: 'slideDown',
@@ -783,7 +746,7 @@ export function ThemeStudioModal() {
 
     /* A deleted theme must not stay on air: the active theme is what the
        program output renders, so hand it to the next theme in the list. */
-    const nextTheme = ensureTheme(allThemes.find((t) => t.id !== idToDelete) || PRESET_THEMES[0]);
+    const nextTheme = allThemes.find((t) => t.id !== idToDelete) || PRESET_THEMES[0];
     if (selectedThemeId === idToDelete) {
       setSelectedThemeId(nextTheme.id);
     }
@@ -792,7 +755,7 @@ export function ThemeStudioModal() {
     }
     pushNotice({
       id: `theme-del-${Date.now()}`,
-      text: 'Deleted custom theme',
+      text: t('theme.noticeDeleted'),
       type: 'info',
       duration: 2,
       animation: 'slideDown',
@@ -961,6 +924,7 @@ export function ThemeStudioModal() {
 
   return createPortal(
     <div
+      className="studio-root"
       style={{
         position: 'fixed',
         inset: 0,
@@ -1007,7 +971,7 @@ export function ThemeStudioModal() {
               ✦
             </span>
             <span style={{ fontSize: 13, fontWeight: fontWeight.bold, letterSpacing: '0.04em' }}>
-              Theme Studio
+              {t('theme.title')}
             </span>
           </div>
 
@@ -1033,7 +997,7 @@ export function ThemeStudioModal() {
                 opacity: past.length > 0 ? 1 : 0.45,
                 transition: 'all 0.15s ease',
               }}
-              title="Undo (⌘/Ctrl+Z)"
+              title={t('theme.undoTitle')}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M9 14 4 9l5-5" />
@@ -1059,7 +1023,7 @@ export function ThemeStudioModal() {
                 opacity: future.length > 0 ? 1 : 0.45,
                 transition: 'all 0.15s ease',
               }}
-              title="Redo (⌘/Ctrl+Shift+Z or Ctrl+Y)"
+              title={t('theme.redoTitle')}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="m15 14 5-5-5-5" />
@@ -1077,7 +1041,7 @@ export function ThemeStudioModal() {
               className="input"
               value={selectedTheme.name}
               onChange={(e) => handleRenameTheme(e.target.value)}
-              placeholder="Theme name..."
+              placeholder={t('theme.namePlaceholder')}
               style={{
                 height: 28,
                 fontSize: 12,
@@ -1099,7 +1063,7 @@ export function ThemeStudioModal() {
               fontWeight: 600,
             }}
           >
-            {isCustom ? 'Custom Theme' : 'Theme Preset'}
+            {isCustom ? t('theme.customTheme') : t('theme.presetTheme')}
           </span>
         </div>
 
@@ -1109,7 +1073,7 @@ export function ThemeStudioModal() {
             type="button"
             className="btn btn-secondary"
             onClick={handleApplyTheme}
-            title="Set this theme as active for audience output"
+            title={t('theme.applyTitle')}
             style={{
               height: 30,
               padding: '0 12px',
@@ -1126,14 +1090,14 @@ export function ThemeStudioModal() {
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="20 6 9 17 4 12" />
             </svg>
-            <span>{activeTheme?.id === selectedTheme.id ? 'Active Theme' : 'Apply Theme'}</span>
+            <span>{activeTheme?.id === selectedTheme.id ? t('theme.activeTheme') : t('theme.apply')}</span>
           </button>
 
           <button
             type="button"
             className="btn btn-secondary"
             onClick={closeThemeStudio}
-            title="Close Theme Studio (Esc)"
+            title={t('theme.closeTitle')}
             style={{
               height: 30,
               padding: '0 12px',
@@ -1144,7 +1108,7 @@ export function ThemeStudioModal() {
               gap: 5,
             }}
           >
-            <span>Done</span>
+            <span>{t('theme.done')}</span>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <line x1="18" y1="6" x2="6" y2="18" />
               <line x1="6" y1="6" x2="18" y2="18" />
@@ -1163,7 +1127,7 @@ export function ThemeStudioModal() {
           {/* Header */}
           <div className="studio-left-sidebar-header">
             <div className="studio-left-header-title">
-              <span>Themes Library</span>
+              <span>{t('theme.library')}</span>
               <span className="studio-count-pill">{allThemes.length}</span>
             </div>
 
@@ -1171,13 +1135,13 @@ export function ThemeStudioModal() {
               type="button"
               className="studio-new-btn"
               onClick={handleCreateNewTheme}
-              title="Create new theme design"
+              title={t('theme.newTitle')}
             >
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19" />
                 <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
-              <span>New</span>
+              <span>{t('theme.new')}</span>
             </button>
           </div>
 
@@ -1195,14 +1159,14 @@ export function ThemeStudioModal() {
                 className="studio-search-input"
                 value={themeSearch}
                 onChange={(e) => setThemeSearch(e.target.value)}
-                placeholder="Search themes..."
+                placeholder={t('theme.searchThemes')}
               />
               {themeSearch && (
                 <button
                   type="button"
                   className="studio-search-clear"
                   onClick={() => setThemeSearch('')}
-                  title="Clear search"
+                  title={t('theme.clearSearch')}
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                     <line x1="18" y1="6" x2="6" y2="18" />
@@ -1219,21 +1183,21 @@ export function ThemeStudioModal() {
                 className={`studio-segmented-tab ${themeFilterTab === 'all' ? 'active' : ''}`}
                 onClick={() => setThemeFilterTab('all')}
               >
-                All
+                {t('theme.filterAll')}
               </button>
               <button
                 type="button"
                 className={`studio-segmented-tab ${themeFilterTab === 'preset' ? 'active' : ''}`}
                 onClick={() => setThemeFilterTab('preset')}
               >
-                Presets
+                {t('theme.filterPresets')}
               </button>
               <button
                 type="button"
                 className={`studio-segmented-tab ${themeFilterTab === 'custom' ? 'active' : ''}`}
                 onClick={() => setThemeFilterTab('custom')}
               >
-                Custom
+                {t('theme.filterCustom')}
               </button>
             </div>
           </div>
@@ -1242,7 +1206,7 @@ export function ThemeStudioModal() {
           <div className="studio-themes-list">
             {filteredThemes.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '32px 16px', color: '#64748b', fontSize: 12 }}>
-                No themes found matching your filter
+                {t('theme.noResults')}
               </div>
             ) : (
               filteredThemes.map((theme) => {
@@ -1259,11 +1223,7 @@ export function ThemeStudioModal() {
                   : null;
                 const surf = ltSurf || fsSurf || theme.fullScreen;
 
-                const isTransparent = isLt ||
-                  surf.backgroundType === 'transparent' ||
-                  surf.backgroundColor === 'transparent' ||
-                  surf.background === 'transparent' ||
-                  surf.backgroundOpacity === 0;
+                const isTransparent = isLt || isTransparentSurface(surf);
 
                 const thumbStyle: React.CSSProperties = isTransparent
                   ? {
@@ -1513,9 +1473,9 @@ export function ThemeStudioModal() {
                           {theme.name}
                         </span>
                         {isActive && (
-                          <span className="studio-active-tag" title="Active presentation theme">
+                          <span className="studio-active-tag" title={t('theme.liveTitle')}>
                             <span className="studio-active-dot" />
-                            <span>LIVE</span>
+                            <span>{t('theme.live')}</span>
                           </span>
                         )}
                       </div>
@@ -1525,7 +1485,7 @@ export function ThemeStudioModal() {
                         <button
                           type="button"
                           onClick={(e) => handleDuplicateTheme(theme, e)}
-                          title="Duplicate theme"
+                          title={t('theme.duplicateTitle')}
                           className="studio-icon-btn"
                         >
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1539,7 +1499,7 @@ export function ThemeStudioModal() {
                           <button
                             type="button"
                             onClick={(e) => handleDeleteTheme(theme.id, e)}
-                            title="Delete custom theme"
+                            title={t('theme.deleteTitle')}
                             className="studio-icon-btn delete"
                           >
                             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -1602,7 +1562,7 @@ export function ThemeStudioModal() {
                 step={0.02}
                 value={scale}
                 onChange={(e) => setScale(parseFloat(e.target.value))}
-                title="Zoom Level"
+                title={t('theme.zoomLevel')}
               />
               <span className="zoombar-val">
                 {Math.round(scale * 100)}%
@@ -1612,9 +1572,9 @@ export function ThemeStudioModal() {
                 type="button"
                 className="zoombar-fit"
                 onClick={fitToViewport}
-                title="Fit Canvas to Viewport"
+                title={t('theme.fitTitle')}
               >
-                Fit
+                {t('theme.fit')}
               </button>
             </div>
           </div>
@@ -1630,13 +1590,7 @@ export function ThemeStudioModal() {
           >
             {/* The 16:9 Presentation Stage Card with Scaled 1920x1080 ProgramSurface */}
             {(() => {
-              const previewFullScreen = effectivePreviewTheme.fullScreen;
-              const isFsTransparent =
-                previewFullScreen.backgroundType === 'transparent' ||
-                previewFullScreen.background === 'transparent' ||
-                previewFullScreen.backgroundColor === 'transparent' ||
-                previewFullScreen.backgroundOpacity === 0;
-              const showCheckerboard = surfaceTab === 'lt' || isFsTransparent;
+              const showCheckerboard = surfaceTab === 'lt' || isTransparentSurface(effectivePreviewTheme.fullScreen);
               return (
                 <div
                   style={{
@@ -1678,7 +1632,7 @@ export function ThemeStudioModal() {
                   {/* Direct Drag & Center Guide Overlay */}
                   <div
                     onPointerDown={handleCanvasDragStart}
-                    title="Drag on canvas to reposition text / lower third (snaps to center)"
+                    title={t('theme.dragHint')}
                     style={{
                       position: 'absolute',
                       inset: 0,
@@ -1748,12 +1702,12 @@ export function ThemeStudioModal() {
                           gap: 10,
                         }}
                       >
-                        <span>Offset X: {currentFormValues.offsetX ?? 0}px</span>
+                        <span>{t('theme.offsetX')}: {currentFormValues.offsetX ?? 0}px</span>
                         <span style={{ opacity: 0.35 }}>|</span>
-                        <span>Offset Y: {currentFormValues.offsetY ?? 0}px</span>
+                        <span>{t('theme.offsetY')}: {currentFormValues.offsetY ?? 0}px</span>
                         {(guideSnapX || guideSnapY) && (
                           <span style={{ color: '#10b981', fontSize: 10, textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                            Centered
+                            {t('theme.centered')}
                           </span>
                         )}
                       </div>
@@ -1773,28 +1727,28 @@ export function ThemeStudioModal() {
             {/* Mode Switcher: Full Screen vs Lower Third */}
             <div className="studio-footer-group">
               <span className="studio-footer-label">
-                Display Mode
+                {t('theme.displayMode')}
               </span>
               <div className="studio-footer-pill">
                 <button
                   type="button"
                   onClick={() => setSurfaceTab('full')}
                   className={`studio-footer-btn ${surfaceTab === 'full' ? 'active' : ''}`}
-                  title="Switch preview and editing to Full Screen mode"
+                  title={t('theme.fullScreenTitle')}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect width="20" height="14" x="2" y="3" rx="2" />
                     <line x1="8" x2="16" y1="21" y2="21" />
                     <line x1="12" x2="12" y1="17" y2="21" />
                   </svg>
-                  <span>Full Screen</span>
+                  <span>{t('theme.fullScreen')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSurfaceTab('lt')}
                   className={`studio-footer-btn ${surfaceTab === 'lt' ? 'active' : ''}`}
-                  title="Switch preview and editing to Lower Third mode"
+                  title={t('theme.lowerThirdTitle')}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect width="20" height="14" x="2" y="3" rx="2" />
@@ -1802,7 +1756,7 @@ export function ThemeStudioModal() {
                     <line x1="8" x2="16" y1="21" y2="21" />
                     <line x1="12" x2="12" y1="17" y2="21" />
                   </svg>
-                  <span>Lower Third</span>
+                  <span>{t('theme.lowerThird')}</span>
                 </button>
               </div>
             </div>
@@ -1810,35 +1764,35 @@ export function ThemeStudioModal() {
             {/* Sample Content Switcher: Bible vs Song Lyrics */}
             <div className="studio-footer-group">
               <span className="studio-footer-label">
-                Content Mode
+                {t('theme.contentMode')}
               </span>
               <div className="studio-footer-pill">
                 <button
                   type="button"
                   onClick={() => setSampleType('bible')}
                   className={`studio-footer-btn ${sampleType === 'bible' ? 'active' : ''}`}
-                  title="Preview with Bible verse"
+                  title={t('theme.bibleSampleTitle')}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1-2.5-2.5Z" />
                     <path d="M6 6h10" />
                     <path d="M6 10h10" />
                   </svg>
-                  <span>Bible</span>
+                  <span>{t('theme.bible')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setSampleType('song')}
                   className={`studio-footer-btn ${sampleType === 'song' ? 'active' : ''}`}
-                  title="Preview with Song Lyrics sample"
+                  title={t('theme.songSampleTitle')}
                 >
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M9 18V5l12-2v13" />
                     <circle cx="6" cy="18" r="3" />
                     <circle cx="18" cy="16" r="3" />
                   </svg>
-                  <span>Song Lyrics</span>
+                  <span>{t('theme.songLyrics')}</span>
                 </button>
               </div>
 
@@ -1847,7 +1801,7 @@ export function ThemeStudioModal() {
                 type="button"
                 onClick={toggleLinkBibleSong}
                 className={`studio-footer-link-btn ${isLinked ? 'linked' : 'unlinked'}`}
-                title={isLinked ? 'Bible and Song styles are LINKED (shared). Click to unlink and customize each independently.' : 'Bible and Song styles are UNLINKED (independent). Click to link them.'}
+                title={isLinked ? t('theme.linkTitleLinked') : t('theme.linkTitleIndependent')}
               >
                 {isLinked ? (
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -1861,7 +1815,7 @@ export function ThemeStudioModal() {
                     <line x1="2" y1="2" x2="22" y2="22" />
                   </svg>
                 )}
-                <span>{isLinked ? 'Linked Styles' : 'Independent'}</span>
+                <span>{isLinked ? t('theme.linked') : t('theme.independent')}</span>
               </button>
             </div>
           </div>
@@ -1874,14 +1828,14 @@ export function ThemeStudioModal() {
           {/* Header with Title and Collapse/Close Button */}
           <div className="studio-sidebar-header">
             <span className="studio-sidebar-title">
-              {!isLinked ? (sampleType === 'bible' ? 'Bible • ' : 'Song • ') : ''}
-              {surfaceTab === 'full' ? 'Full Screen' : 'Lower Third'}
+              {!isLinked ? `${sampleType === 'bible' ? t('theme.bible') : t('theme.songLyrics')} • ` : ''}
+              {surfaceTab === 'full' ? t('theme.fullScreen') : t('theme.lowerThird')}
             </span>
             <button
               type="button"
               onClick={closeThemeStudio}
               className="studio-collapse-btn"
-              title="Close Inspector"
+              title={t('theme.closeInspector')}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="11 17 6 12 11 7" />
@@ -1898,14 +1852,14 @@ export function ThemeStudioModal() {
                 onClick={() => setSurfaceTab('full')}
                 className={`studio-segmented-tab ${surfaceTab === 'full' ? 'active' : ''}`}
               >
-                Full Screen
+                {t('theme.fullScreen')}
               </button>
               <button
                 type="button"
                 onClick={() => setSurfaceTab('lt')}
                 className={`studio-segmented-tab ${surfaceTab === 'lt' ? 'active' : ''}`}
               >
-                Lower Third
+                {t('theme.lowerThird')}
               </button>
             </div>
           </div>

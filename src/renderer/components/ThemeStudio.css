@@ -886,14 +886,18 @@
 
 /* ── Canvas Bottom Bar / Footer ── */
 .studio-canvas-footer {
-  height: 64px;
+  /* French, Spanish and Portuguese labels are wider than the English ones and
+     the canvas narrows with the window, so the bar takes a second row rather
+     than letting the canvas clip the controls at its edge. */
+  min-height: 64px;
   background: #141416;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
-  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 24px;
+  gap: 8px 16px;
   flex-shrink: 0;
   user-select: none;
 }
@@ -901,7 +905,9 @@
 .studio-footer-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px 12px;
 }
 
 .studio-footer-label {
@@ -910,6 +916,16 @@
   color: #94a3b8;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* The captions are the widest thing in the bar and each button already names
+   what it switches, so on a laptop-width window they go rather than forcing
+   every group onto a row of its own. */
+@media (max-width: 1360px) {
+  .studio-footer-label {
+    display: none;
+  }
 }
 
 .studio-footer-pill {
