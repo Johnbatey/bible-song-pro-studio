@@ -414,7 +414,6 @@ export interface ProgramSurfaceState {
   showReference?: boolean;
   dualVersionTextAlign?: 'left' | 'center' | 'right';
   dualLayout?: 'vertical' | 'horizontal';
-  autoResize?: 'none' | 'shrink' | 'grow';
   bgVideo?: string;
   bgCustomImage?: string;
   bgFill?: string;
@@ -440,6 +439,9 @@ interface ProgramSurfaceProps {
       stops for any reason the transport did not ask for leaves the button
       showing Pause over a still frame. */
   onVideoPlayState?: (playing: boolean) => void;
+  /** The fit this surface measured, or null when it has no verse to fit.
+      Reported rather than deduced: only this surface knows the box. */
+  onFitApplied?: (fit: VerseFit | null) => void;
 }
 
 const defaultTheme: Pick<ProgramSurfaceState, 'fontFamily' | 'fontSize' | 'fontWeight' | 'fontColor' | 'textAlign' | 'referenceColor' | 'referenceFontSize'> = {
@@ -455,6 +457,22 @@ const defaultTheme: Pick<ProgramSurfaceState, 'fontFamily' | 'fontSize' | 'fontW
 /** Auto-fit never takes the verse below this, so even a very long passage
     stays legible (and a theme set to a huge size can still shrink far enough). */
 const MIN_FIT_PX = 6;
+
+/** Below these, the verse is on the frame but no longer read from the back of
+    a room at 1080p: the fit kept it from overflowing, and the passage is still
+    too long for one frame. In the surface's own 1920×1080 space, so the
+    operator's Program pane and the projector are talking about one number. */
+export const READABLE_TEXT_PX = { fullscreen: 20, lowerThird: 14 } as const;
+
+/** The size auto-fit settled on, reported to whoever hosts the surface. The
+    dock is a few hundred pixels wide, so a verse that is unreadable on the
+    wall only looks small there — it cannot measure this for itself. */
+export interface VerseFit {
+  mode: 'fullscreen' | 'lowerThird';
+  scale: number;
+  /** What the projector renders: the configured size after the fit. */
+  textPx: number;
+}
 
 /** A lower third may use three fifths of the frame before auto-fit starts
     reducing it; past that it has stopped being a lower third. */
@@ -852,16 +870,50 @@ function contentFromScene(scene: Scene | null | undefined) {
   return scene.content || null;
 }
 
+/* How long a taken-down alert stays in the DOM: the exit itself, after which
+   it has nothing left to show. Equal to the exit durations in the stylesheet. */
+const ALERT_EXIT_MS = 300;
+
+/**
+ * The alert to paint, and whether it is on its way out.
+ *
+ * Take Down is the one exit the audience is already watching, so it is the one
+ * that must not be a cut: when the store clears `activeAlert` this keeps the
+ * last one for the length of its exit and lets the stylesheet lower it out of
+ * the frame. Every output gets that for free — the audience window, the OBS
+ * page and the stage are handed a null alert and hold their own copy.
+ */
+function useAlertExit(alert: Alert | null | undefined) {
+  const [view, setView] = useState<{ alert: Alert; leaving: boolean } | null>(
+    alert ? { alert, leaving: false } : null
+  );
+
+  useEffect(() => {
+    if (alert) {
+      setView({ alert, leaving: false });
+      return;
+    }
+    setView((current) => (current ? { ...current, leaving: true } : current));
+    const timer = window.setTimeout(() => setView(null), ALERT_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [alert]);
+
+  return view;
+}
+
 /**
  * Memoised because the operator's zoom and pan live in PreviewProgramView's
  * state: without this, dragging the scale slider re-rendered both surfaces on
  * every tick even though only the wrapper's transform had changed. Callers must
  * pass a stable `state` object for this to bite.
  */
-export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState }: ProgramSurfaceProps) {
+export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoLoadError, setVideoLoadError] = useState(false);
   const video = videoSource(state, assetBaseUrl);
+  const alertView = useAlertExit(state.activeAlert);
+  const shownAlert = alertView?.alert;
+  const alertLeaving = alertView?.leaving ?? false;
 
   const fsContainerRef = useRef<HTMLDivElement | null>(null);
   const fsInnerRef = useRef<HTMLDivElement | null>(null);
@@ -1105,34 +1157,38 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   ].filter(Boolean).join(' ') || undefined;
 
   const isHorizontalDual = (scene?.content?.dualLayout || state.dualLayout || activeTheme?.bibleOptions?.dualLayout) === 'horizontal';
-  /* Scripture is fitted to its box on both axes and there is no per-theme
-     switch for it: a verse that runs off the frame is one the room cannot
-     read. The old Bible "Shrink to Fit" toggle was the one thing that could
-     switch that off, and it did it in a way nobody wanted — the height was
-     held but a long word still ran off the sides. The row is gone, and any
-     saved theme still carrying bibleOptions.autoShrink is ignored. An explicit
-     'none' from display state or the theme's own Auto Resize select is the one
-     remaining way to turn the whole fit off. */
-  const autoResizeSetting = state.autoResize
-    || (mode === 'lowerThird' ? activeTheme?.lowerThird?.autoResize : activeTheme?.fullScreen?.autoResize)
-    || 'shrink';
+  /* Scripture is fitted to its box on both axes and there is no switch for it:
+     a verse that runs off the frame is one the room cannot read. Two controls
+     used to offer to turn that off, and neither described anything real. The
+     Bible "Shrink to Fit" toggle held the height but let a long word run off
+     the sides. The Auto Resize select's "Grow to Fit" did nothing at all, and
+     its "None" was the same sideways overflow by another name. Both are gone;
+     a saved theme still carrying autoResize or bibleOptions.autoShrink is
+     ignored, so nothing can put the text back outside the frame. */
   const dualTextAlign = state.dualVersionTextAlign || 'left';
+
+  /* The latest callback in a ref: a new identity from the host must not make
+     these effects measure again — the fit is eleven passes of reflow. */
+  const reportFitRef = useRef(onFitApplied);
+  useLayoutEffect(() => {
+    reportFitRef.current = onFitApplied;
+  });
 
   useLayoutEffect(() => {
     if (mode !== 'fullscreen') return;
     const container = fsContainerRef.current;
     const inner = fsInnerRef.current;
-    if (!container || !inner) return;
-
-    if (autoResizeSetting === 'none') {
-      setFsScale(1);
+    if (!container || !inner) {
+      reportFitRef.current?.(null);
       return;
     }
 
     /* A presentation slide is one fixed type specimen rather than a block of
        scripture, so it keeps the ratio fit it has always had: there is no
-       single font size in it to shrink. */
+       single font size in it to shrink. Its type is transformed, not sized,
+       so there is no verse size for the dock to judge either. */
     if (content?.html) {
+      reportFitRef.current?.(null);
       inner.style.transform = 'none';
       const availableHeight = container.clientHeight - 64;
       const availableWidth = container.clientWidth - 100;
@@ -1156,7 +1212,9 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     const referenceNodes = Array.from(
       inner.querySelectorAll<HTMLElement>('.program-ref-row span'),
     );
-    setFsScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx));
+    const scale = fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx);
+    setFsScale(scale);
+    reportFitRef.current?.({ mode: 'fullscreen', scale, textPx: textBasePx * scale });
   }, [
     content?.text,
     content?.html,
@@ -1168,7 +1226,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     mode,
     isCompare,
     isHorizontalDual,
-    autoResizeSetting,
     textBasePx,
     referenceBasePx,
     fsWidth,
@@ -1186,10 +1243,10 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     if (mode !== 'lowerThird') return;
     const container = ltRef.current;
     const inner = ltInnerRef.current;
-    if (!container || !inner) return;
-
-    if (autoResizeSetting === 'none') {
-      setLtScale(1);
+    /* A word-study card is not a fitted verse, and a surface with no band has
+       nothing whose size the dock should judge. */
+    if (!container || !inner) {
+      reportFitRef.current?.(null);
       return;
     }
 
@@ -1199,7 +1256,9 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     const referenceNodes = Array.from(
       inner.querySelectorAll<HTMLElement>('.program-lt-ref'),
     );
-    setLtScale(fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx));
+    const scale = fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx);
+    setLtScale(scale);
+    reportFitRef.current?.({ mode: 'lowerThird', scale, textPx: textBasePx * scale });
   }, [
     content?.text,
     content?.songCredit,
@@ -1210,7 +1269,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     mode,
     isCompare,
     isHorizontalDual,
-    autoResizeSetting,
     textBasePx,
     referenceBasePx,
     fontFamily,
@@ -1358,7 +1416,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             /* The band grows with its text; this ceiling is what gives auto-fit
                a finite height to measure against. Without it, a long verse just
                climbs past the top of the frame. */
-            maxHeight: autoResizeSetting === 'none' ? undefined : LOWER_THIRD_MAX_HEIGHT,
+            maxHeight: LOWER_THIRD_MAX_HEIGHT,
           }}
         >
           <div
@@ -1721,20 +1779,20 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
         </div>
       )}
 
-      {state.activeAlert && (
-        state.activeAlert.animation === 'crawl' ? (
+      {shownAlert && (
+        shownAlert.animation === 'crawl' ? (
           <div
-            className={`program-alert program-alert-ticker program-alert-${state.activeAlert.direction === 'vertical' ? 'vertical' : 'horizontal'} program-alert-${state.activeAlert.type} program-alert-${state.activeAlert.position || 'bottom'}`}
+            className={`program-alert program-alert-ticker program-alert-${shownAlert.direction === 'vertical' ? 'vertical' : 'horizontal'} program-alert-${shownAlert.type} program-alert-${shownAlert.position || 'bottom'}${alertLeaving ? ' program-alert--leaving' : ''}`}
           >
-            {state.activeAlert.direction === 'vertical' ? (
+            {shownAlert.direction === 'vertical' ? (
               <div className="program-alert-track-vertical">
                 <span
                   className="program-alert-text-vertical"
                   style={{
-                    animationDuration: `${tickerLoopSeconds(state.activeAlert)}s`,
+                    animationDuration: `${tickerLoopSeconds(shownAlert)}s`,
                   }}
                 >
-                  {state.activeAlert.text}
+                  {shownAlert.text}
                 </span>
               </div>
             ) : (
@@ -1742,16 +1800,16 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
                 <span
                   className="program-alert-text"
                   style={{
-                    animationDuration: `${tickerLoopSeconds(state.activeAlert)}s`,
+                    animationDuration: `${tickerLoopSeconds(shownAlert)}s`,
                   }}
                 >
-                  {state.activeAlert.text}
+                  {shownAlert.text}
                 </span>
               </div>
             )}
           </div>
         ) : (
-          <div className={`program-alert-badge program-alert-badge-${state.activeAlert.type} program-alert-badge-${state.activeAlert.position || 'top'}`}>
+          <div className={`program-alert-badge program-alert-badge-${shownAlert.type} program-alert-badge-${shownAlert.position || 'top'}${alertLeaving ? ' program-alert-badge--leaving' : ''}`}>
             <div className="program-alert-badge-icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -1760,10 +1818,10 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             </div>
             <div className="program-alert-badge-content">
               <div className="program-alert-badge-tag">
-                {state.activeAlert.type === 'warning' ? 'URGENT ALERT' : state.activeAlert.type === 'info' ? 'NOTICE' : 'ALERT'}
+                {shownAlert.type === 'warning' ? 'URGENT ALERT' : shownAlert.type === 'info' ? 'NOTICE' : 'ALERT'}
               </div>
               <div className="program-alert-badge-text">
-                {state.activeAlert.text}
+                {shownAlert.text}
               </div>
             </div>
           </div>

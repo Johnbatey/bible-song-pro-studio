@@ -558,6 +558,30 @@
   }
 }
 
+/* ── Taking down ──
+   The bar is the one thing leaving the screen that the audience is already
+   watching, so it is lowered out of the frame rather than switched off. A
+   bottom bar travels down, a top one mirrors it. ProgramSurface holds the
+   element for exactly this long (ALERT_EXIT_MS) before removing it — the same
+   0.3s, so the exit is never cut short and nothing lingers invisible. */
+.program-alert--leaving {
+  animation: bsp-alert-lower 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.program-alert-top.program-alert--leaving {
+  animation-name: bsp-alert-raise;
+}
+
+@keyframes bsp-alert-lower {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, 100%, 0); }
+}
+
+@keyframes bsp-alert-raise {
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(0, -100%, 0); }
+}
+
 /* ── Static Discreet Alert Badge ── */
 .program-alert-badge {
   position: absolute;
@@ -652,6 +676,22 @@
     opacity: 1;
     transform: translateY(0) scale(1);
   }
+}
+
+/* A badge has nowhere to travel to, so it leaves the way it arrived: backwards
+   through its own pop, at the speed the eye expects something to retreat. */
+.program-alert-badge--leaving {
+  animation: bsp-alert-dismiss 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes bsp-alert-dismiss {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to   { opacity: 0; transform: translateY(-6px) scale(0.98); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .program-alert--leaving,
+  .program-alert-badge--leaving { animation-duration: 1ms; }
 }
 
 .program-blackout {
