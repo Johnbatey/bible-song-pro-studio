@@ -6,11 +6,10 @@ import { useAssetBaseUrl } from '../hooks/useAssetBaseUrl';
 import { resolveBgVideoLoop } from '../utils/background';
 import { ensureTheme } from '../utils/defaultTheme';
 import { resolveEffectiveOutputMode } from '../utils/outputMode';
-import { ProgramSurface, READABLE_TEXT_PX, type VerseFit } from './display/ProgramSurface';
+import { ProgramSurface } from './display/ProgramSurface';
+import { ReadabilityPill, useFitReport } from './display/ReadabilityPill';
 import { Block, BlockButton, BlockSegment } from './Block';
 import { type, fontWeight } from '../styles/type';
-import { useI18n } from '../../i18n/useI18n';
-import { formatNumber } from '../../i18n';
 
 function getSceneDescription(scene: Scene | null | undefined): string {
   if (!scene) return '';
@@ -51,7 +50,6 @@ interface PreviewProgramViewProps {
 }
 
 export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = {}) {
-  const { t, locale } = useI18n();
   const currentScene = useAppStore((s) => s.display.currentScene);
   const previewScene = useAppStore((s) => s.display.previewScene);
   const takeToProgram = useAppStore((s) => s.takeToProgram);
@@ -106,18 +104,7 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
      1920×1080 is scaled into a pane a few hundred pixels wide, so a verse too
      small to read on the wall is indistinguishable here from a short one: the
      dock cannot judge that by looking, so it is told the number instead. */
-  const [programFit, setProgramFit] = useState<{ textPx: number; scale: number } | null>(null);
-  const reportProgramFit = useCallback((fit: VerseFit | null) => {
-    setProgramFit((current) => {
-      if (!fit) return current === null ? current : null;
-      /* Same measurement, same state object: this runs inside the surface's
-         layout effect, so an endless re-render would be a fit on every frame. */
-      if (current && Math.abs(current.textPx - fit.textPx) < 0.05 && Math.abs(current.scale - fit.scale) < 0.001) {
-        return current;
-      }
-      return { textPx: fit.textPx, scale: fit.scale };
-    });
-  }, []);
+  const [programFit, reportProgramFit] = useFitReport();
   /* These panes are always mounted, so they are the clock the transport reads:
      the audience window may not be open, and the browser and NDI clients are
      not ours to ask. Only the pane the transport is pointed at reports. */
@@ -136,15 +123,6 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
 
   const activeCategoryScene = previewScene || currentScene;
 
-  /* A verse the fit had to take below the size a room can read from the back.
-     The floor is the output's own, not the pane's: the projection is what the
-     congregation reads. */
-  const programMode = programSurfaceState.outputMode || programSurfaceState.mode || 'fullscreen';
-  const readableFloor = programMode === 'lowerThird' ? READABLE_TEXT_PX.lowerThird : READABLE_TEXT_PX.fullscreen;
-  const verseTooSmall = Boolean(programFit && programFit.textPx < readableFloor);
-  /* One wording for the pill, here and on the Theme Studio's stage: both are
-     the same claim about the same projection, so the text lives in the theme
-     catalog rather than in two hand-written sentences. */
 
   const activeEffectiveMode = useMemo(
     () => resolveEffectiveOutputMode(activeCategoryScene, { outputMode, bibleOutputMode, songOutputMode }),
@@ -453,17 +431,7 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
             <div style={styles.label}>
               <span style={{ ...styles.dot, background: 'var(--tally-program)' }} />
               <span>Program{!isStudio ? ' · live' : ''}</span>
-              {verseTooSmall && programFit && (
-                <span
-                  className="pv-hud-pill-warn"
-                  title={t('theme.previewTooSmallDetail', {
-                    px: formatNumber(programFit.textPx, locale, 1),
-                    floor: formatNumber(readableFloor, locale),
-                  })}
-                >
-                  {t('theme.previewTooSmall', { px: formatNumber(programFit.textPx, locale) })}
-                </span>
-              )}
+              <ReadabilityPill fit={programFit} />
               {currentScene && (
                 <span
                   className="pv-hud-pill-live"

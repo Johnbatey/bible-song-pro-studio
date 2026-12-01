@@ -7,8 +7,8 @@ import { useAssetBaseUrl } from '../hooks/useAssetBaseUrl';
 import { ThemeEditorForm, type ThemeSurface } from './ThemeEditorForm';
 import { createDefaultTheme, ensureTheme } from '../utils/defaultTheme';
 import { useI18n } from '../../i18n/useI18n';
-import { formatNumber } from '../../i18n';
-import { ProgramSurface, READABLE_TEXT_PX, type ProgramSurfaceState, type VerseFit } from './display/ProgramSurface';
+import { ProgramSurface, type ProgramSurfaceState } from './display/ProgramSurface';
+import { ReadabilityPill, useFitReport } from './display/ReadabilityPill';
 import './ThemeStudio.css';
 
 /* One surface rule for the checkerboard: the thumbnail and the canvas must
@@ -237,7 +237,7 @@ export const PRESET_THEMES: Theme[] = [
 ];
 
 export function ThemeStudioModal() {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const isThemeStudioOpen = useAppStore((s) => s.isThemeStudioOpen);
   const closeThemeStudio = useAppStore((s) => s.closeThemeStudio);
   const themes = useAppStore((s) => s.themes);
@@ -480,19 +480,8 @@ export function ThemeStudioModal() {
   /* What auto-fit applied to the stage preview, as the surface measured it.
      The canvas is scaled to fit the window and can be zoomed out to 20%, so a
      verse too small to read on the wall looks here exactly like a short one:
-     the studio cannot judge that by eye either, so it is told the number.
-     The floor is the output's, not the canvas's — the room reads the
-     projection, and both panes quote one set of thresholds. */
-  const [previewFit, setPreviewFit] = useState<VerseFit | null>(null);
-  const previewReadableFloor = canvasSurfaceState.mode === 'lowerThird'
-    ? READABLE_TEXT_PX.lowerThird
-    : READABLE_TEXT_PX.fullscreen;
-  const previewTooSmall = Boolean(previewFit && previewFit.textPx < previewReadableFloor);
-  /* No "auto-fit shrank this" case here, unlike the dock: the studio always
-     previews the same short sample, so a fit that has to shrink it is that
-     sample at a huge Font Size and still lands at roughly the size that fills
-     the 1080p box — far above the floor. Only a Font Size set too small can
-     warn on this canvas. */
+     the studio cannot judge that by eye either, so it is told the number. */
+  const [previewFit, reportPreviewFit] = useFitReport();
 
   // Undo / Redo history state
   interface ThemeStudioSnapshot {
@@ -1600,29 +1589,19 @@ export function ThemeStudioModal() {
           {/* The dock's warning, on the stage itself: designing a theme is
               where a verse gets shrunk past readable, and the scaled canvas
               cannot show that by looking. */}
-          {previewTooSmall && previewFit && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 14,
-                left: 16,
-                zIndex: 40,
-                pointerEvents: 'auto',
-                userSelect: 'none',
-                cursor: 'help',
-              }}
-            >
-              <span
-                className="pv-hud-pill-warn"
-                title={t('theme.previewTooSmallDetail', {
-                  px: formatNumber(previewFit.textPx, locale, 1),
-                  floor: formatNumber(previewReadableFloor, locale),
-                })}
-              >
-                {t('theme.previewTooSmall', { px: formatNumber(previewFit.textPx, locale) })}
-              </span>
-            </div>
-          )}
+          <div
+            style={{
+              position: 'absolute',
+              top: 14,
+              left: 16,
+              zIndex: 40,
+              pointerEvents: 'auto',
+              userSelect: 'none',
+              cursor: 'help',
+            }}
+          >
+            <ReadabilityPill fit={previewFit} />
+          </div>
 
           {/* Canvas Viewport Area */}
           <div
@@ -1671,7 +1650,7 @@ export function ThemeStudioModal() {
                       state={canvasSurfaceState}
                       preview={false}
                       assetBaseUrl={assetBaseUrl}
-                      onFitApplied={setPreviewFit}
+                      onFitApplied={reportPreviewFit}
                     />
                   </div>
 
