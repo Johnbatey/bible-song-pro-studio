@@ -1801,6 +1801,48 @@ body.light-theme {
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.10);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.12);
+
+  /* #22C55E is a screen colour, not a paper one: as text on white it reads at
+     2.3:1 and under a white label it washes out. Same green, one step down. */
+  --tally-preview: #15803D;
+
+  /* Switch tracks are drawn light-on-dark in the base sheet, which on paper is
+     a white knob on a white track. */
+  --toggle-off: rgba(12, 11, 11, 0.16);
+  --toggle-edge: rgba(12, 11, 11, 0.22);
+
+  /* The empty half of a filled slider: white-on-white is no track at all. */
+  --track-rest: rgba(12, 11, 11, 0.14);
+}
+
+/* Native form controls and scrollbars come from the dark-first base sheet, so
+   they need the same flip the panels get — a white caret on #F4F2EF is a
+   blank-looking field, and a white-painted scrollbar is no scrollbar at all. */
+[data-ui-theme="light"] select,
+body.light-theme select {
+  color: var(--text-primary);
+}
+
+[data-ui-theme="light"] ::-webkit-scrollbar-thumb,
+body.light-theme ::-webkit-scrollbar-thumb {
+  background: rgba(12, 11, 11, 0.18);
+}
+
+[data-ui-theme="light"] ::-webkit-scrollbar-thumb:hover,
+body.light-theme ::-webkit-scrollbar-thumb:hover {
+  background: rgba(12, 11, 11, 0.30);
+}
+
+[data-ui-theme="light"] .theme-slider,
+body.light-theme .theme-slider {
+  background: rgba(12, 11, 11, 0.18);
+}
+
+[data-ui-theme="light"] input[type='range'].slider-standard::-webkit-slider-runnable-track,
+[data-ui-theme="light"] .chrome-zoom-slider::-webkit-slider-runnable-track,
+body.light-theme input[type='range'].slider-standard::-webkit-slider-runnable-track,
+body.light-theme .chrome-zoom-slider::-webkit-slider-runnable-track {
+  background: rgba(12, 11, 11, 0.18);
 }
 
 [data-ui-theme="light"] .titlebar,

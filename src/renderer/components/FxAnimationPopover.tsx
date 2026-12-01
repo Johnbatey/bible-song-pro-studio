@@ -218,8 +218,8 @@ export function FxAnimationPopover({
             transition: 'all 0.15s ease',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-            e.currentTarget.style.color = '#ffffff';
+            e.currentTarget.style.background = 'var(--bg-hover)';
+            e.currentTarget.style.color = 'var(--text-primary, #ffffff)';
           }}
           onMouseLeave={(e) => {
             e.currentTarget.style.background = 'transparent';

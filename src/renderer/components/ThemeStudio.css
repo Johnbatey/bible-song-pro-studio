@@ -1298,6 +1298,52 @@ body.light-theme .studio-footer-btn.active {
   color: var(--text-primary, #171514);
 }
 
+/* The selected card, the LIVE tag, the linked-styles pill and the small icon
+   buttons each carry their own specificity or a dark-only green, so the block
+   above never reaches them. On paper that reads as white-on-white and mint. */
+[data-ui-theme="light"] .studio-theme-card.selected .studio-theme-card-title,
+body.light-theme .studio-theme-card.selected .studio-theme-card-title {
+  color: var(--text-primary, #171514);
+}
+
+/* The LIVE tag and the linked-styles pill are the same green chip. */
+[data-ui-theme="light"] .studio-active-tag,
+[data-ui-theme="light"] .studio-footer-link-btn.linked,
+body.light-theme .studio-active-tag,
+body.light-theme .studio-footer-link-btn.linked {
+  color: var(--tally-preview, #15803D);
+  background: rgba(21, 128, 61, 0.1);
+  border-color: rgba(21, 128, 61, 0.35);
+}
+
+[data-ui-theme="light"] .studio-active-dot,
+body.light-theme .studio-active-dot {
+  background: var(--tally-preview, #15803D);
+  box-shadow: none;
+}
+
+[data-ui-theme="light"] .studio-reset-btn,
+[data-ui-theme="light"] .studio-icon-btn,
+body.light-theme .studio-reset-btn,
+body.light-theme .studio-icon-btn {
+  color: var(--text-dim, #5E5854);
+}
+
+[data-ui-theme="light"] .studio-reset-btn:hover,
+[data-ui-theme="light"] .studio-icon-btn:hover,
+body.light-theme .studio-reset-btn:hover,
+body.light-theme .studio-icon-btn:hover {
+  background: rgba(12, 11, 11, 0.07);
+  color: var(--text-primary, #171514);
+}
+
+[data-ui-theme="light"] .studio-footer-link-btn.linked:hover,
+body.light-theme .studio-footer-link-btn.linked:hover {
+  color: #14532D;
+  background: rgba(21, 128, 61, 0.16);
+  border-color: rgba(21, 128, 61, 0.5);
+}
+
 [data-ui-theme="light"] .studio-gradient-box,
 body.light-theme .studio-gradient-box {
   border-color: var(--border-primary, rgba(12, 11, 11, 0.14));

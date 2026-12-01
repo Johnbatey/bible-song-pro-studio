@@ -1445,7 +1445,7 @@ export function QueuePanel() {
                 fontSize: 11,
                 fontWeight: 700,
                 color: 'var(--text-dim, #888)',
-                borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                borderBottom: '1px solid var(--border-primary)',
                 marginBottom: 2,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -1676,7 +1676,7 @@ export function QueuePanel() {
               </>
             )}
 
-            <div style={{ height: 1, backgroundColor: 'rgba(255, 255, 255, 0.08)', margin: '3px 0' }} />
+            <div style={{ height: 1, backgroundColor: 'var(--border-primary)', margin: '3px 0' }} />
 
             {/* Send to Preview / Take Live */}
             <button
@@ -1764,7 +1764,7 @@ export function QueuePanel() {
               <span>Take Live Directly</span>
             </button>
 
-            <div style={{ height: 1, backgroundColor: 'rgba(255, 255, 255, 0.08)', margin: '3px 0' }} />
+            <div style={{ height: 1, backgroundColor: 'var(--border-primary)', margin: '3px 0' }} />
 
             {/* Remove from Queue */}
             <button

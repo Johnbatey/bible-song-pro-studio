@@ -1180,18 +1180,18 @@ export function LiveScripturePanel() {
             {/* Left Channel */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 4.5 }}>
               <span style={{ fontSize: 7.5, fontWeight: 700, color: 'var(--text-dim)', width: 6, lineHeight: 1, userSelect: 'none' }}>L</span>
-              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'rgba(255, 255, 255, 0.06)', borderRadius: 2, overflow: 'hidden' }}>
+              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'var(--bg-elevated)', borderRadius: 2, overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${Math.round((live.meter.levelL ?? live.meter.level) * 100)}%`, background: 'linear-gradient(90deg, #22c55e 0%, #eab308 75%, #ef4444 100%)', borderRadius: 2, transition: 'width 80ms linear' }} />
-                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakL ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: '#ffffff', transition: 'left 120ms ease-out' }} />
+                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakL ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: 'var(--text-primary)', transition: 'left 120ms ease-out' }} />
               </div>
             </div>
 
             {/* Right Channel */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 4.5 }}>
               <span style={{ fontSize: 7.5, fontWeight: 700, color: 'var(--text-dim)', width: 6, lineHeight: 1, userSelect: 'none' }}>R</span>
-              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'rgba(255, 255, 255, 0.06)', borderRadius: 2, overflow: 'hidden' }}>
+              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'var(--bg-elevated)', borderRadius: 2, overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${Math.round((live.meter.levelR ?? live.meter.level) * 100)}%`, background: 'linear-gradient(90deg, #22c55e 0%, #eab308 75%, #ef4444 100%)', borderRadius: 2, transition: 'width 80ms linear' }} />
-                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakR ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: '#ffffff', transition: 'left 120ms ease-out' }} />
+                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakR ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: 'var(--text-primary)', transition: 'left 120ms ease-out' }} />
               </div>
             </div>
           </div>
@@ -2011,7 +2011,7 @@ const styles: Record<string, React.CSSProperties> = {
   candidateConfidence: { color: 'var(--green)', ...type.caption, ...numeric, fontWeight: fontWeight.bold },
   abbrevBadge: { fontSize: 9, fontWeight: 700, color: 'var(--text-dim)', background: 'var(--chrome-control)', border: '1px solid var(--border-primary)', padding: '1px 4px', borderRadius: 3, letterSpacing: '0.04em' },
   candidateVersionBadge: { fontSize: 9, fontWeight: 600, color: 'var(--text-secondary)', background: 'var(--chrome-control)', border: '1px solid var(--border-primary)', padding: '1px 4px', borderRadius: 3, letterSpacing: '0.04em' },
-  confidenceTrack: { display: 'block', height: 3, borderRadius: 999, background: 'rgba(255,255,255,.06)', overflow: 'hidden' },
+  confidenceTrack: { display: 'block', height: 3, borderRadius: 999, background: 'var(--bg-elevated)', overflow: 'hidden' },
   confidenceFill: { display: 'block', height: '100%', borderRadius: 999, background: 'linear-gradient(90deg,var(--blue),var(--green))' },
   notice: { flex: '0 0 auto', ...type.caption, color: 'var(--text-dim)', background: 'var(--bsp-raised)', border: '1px solid var(--border-primary)', borderRadius: 'var(--block-radius)', padding: '8px 10px' },
   noticeFault: { flex: '0 0 auto', ...type.caption, color: 'var(--tally-fault)', background: 'rgba(239, 68, 68, 0.10)', border: '1px solid rgba(239, 68, 68, 0.28)', borderRadius: 'var(--block-radius)', padding: '8px 10px' },

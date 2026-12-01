@@ -1397,7 +1397,7 @@ export function SettingsModal() {
                     </div>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button
-                        style={{ ...modalStyles.actionBtn, background: 'rgba(59, 130, 246, 0.15)', borderColor: 'rgba(59, 130, 246, 0.35)', color: '#60a5fa' }}
+                        style={{ ...modalStyles.actionBtn, background: 'rgba(59, 130, 246, 0.15)', borderColor: 'rgba(59, 130, 246, 0.35)', color: 'var(--tally-link, #60a5fa)' }}
                         onClick={() => addNdiFeed('lower_third')}
                         title="Add a dedicated Lower Third stream specifically for OBS / vMix camera overlays"
                       >
@@ -1735,7 +1735,7 @@ export function SettingsModal() {
                   </select>
                 </div>
 
-                <div style={{ marginTop: 8, marginBottom: 20, padding: '12px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: 6, border: '1px solid var(--settings-line)' }}>
+                <div style={{ marginTop: 8, marginBottom: 20, padding: '12px 14px', background: 'var(--settings-card)', borderRadius: 6, border: '1px solid var(--settings-line)' }}>
                   <div style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 6, fontWeight: 600 }}>
                     {t('settings.language.typingFontTest')}
                   </div>
@@ -2383,8 +2383,9 @@ function SettingsCopyButton({ textToCopy, label, style }: { textToCopy: string; 
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        color: copied ? "var(--tally-preview)" : undefined,
-        borderColor: copied ? "var(--tally-preview)" : undefined,
+        /* Undefined here would strip actionBtn's colour and border, leaving a
+           white label on the card. Only override once there is a copy state. */
+        ...(copied ? { color: "var(--tally-preview)", borderColor: "var(--tally-preview)" } : null),
         transition: "all 0.15s ease",
       }}
     >

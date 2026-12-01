@@ -1119,7 +1119,7 @@ export function ThemeStudioModal() {
               gap: 6,
               background: activeTheme?.id === selectedTheme.id ? 'rgba(34, 197, 94, 0.2)' : 'var(--bg-secondary)',
               borderColor: activeTheme?.id === selectedTheme.id ? 'rgba(34, 197, 94, 0.5)' : 'var(--border-primary)',
-              color: activeTheme?.id === selectedTheme.id ? '#4ade80' : 'var(--text-primary)',
+              color: activeTheme?.id === selectedTheme.id ? 'var(--tally-preview)' : 'var(--text-primary)',
             }}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

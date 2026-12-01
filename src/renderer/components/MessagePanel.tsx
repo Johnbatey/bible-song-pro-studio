@@ -832,7 +832,7 @@ export function MessagePanel() {
 
             {/* Overlay Parameters (Only visible in Ticker Mode) */}
             {mode === 'overlay' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8, background: 'rgba(255,255,255,0.02)', padding: '6px 8px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.06)', alignItems: 'center' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8, background: 'var(--bg-elevated)', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border-primary)', alignItems: 'center' }}>
                 <div>
                   <label style={{ ...type.caption, fontSize: 10, color: 'var(--text-dim)', display: 'block', marginBottom: 2 }}>Style</label>
                   <select
@@ -1594,8 +1594,8 @@ export function MessagePanel() {
                       padding: '0 6px',
                       fontSize: 10,
                       fontWeight: 600,
-                      background: isHistorySelectMode ? 'rgba(34, 197, 94, 0.2)' : 'rgba(255, 255, 255, 0.06)',
-                      border: `1px solid ${isHistorySelectMode ? 'var(--tally-preview)' : 'rgba(255, 255, 255, 0.12)'}`,
+                      background: isHistorySelectMode ? 'rgba(34, 197, 94, 0.2)' : 'var(--bg-elevated)',
+                      border: `1px solid ${isHistorySelectMode ? 'var(--tally-preview)' : 'var(--border-primary)'}`,
                       borderRadius: 3,
                       color: isHistorySelectMode ? 'var(--tally-preview)' : 'var(--text-secondary)',
                       cursor: 'pointer',
@@ -1632,7 +1632,7 @@ export function MessagePanel() {
                       padding: '2px 8px',
                       fontSize: 10,
                       fontWeight: 700,
-                      background: selectedHistoryIndices.size > 0 ? 'var(--tally-fault, #ef4444)' : 'rgba(255, 255, 255, 0.05)',
+                      background: selectedHistoryIndices.size > 0 ? 'var(--tally-fault, #ef4444)' : 'var(--bg-elevated)',
                       border: 'none',
                       borderRadius: 3,
                       color: '#ffffff',
@@ -1693,8 +1693,8 @@ export function MessagePanel() {
                       style={{
                         padding: '6px 8px',
                         borderRadius: 4,
-                        background: isChecked ? 'rgba(239, 68, 68, 0.08)' : isHovered ? 'var(--bg-hover)' : 'rgba(255,255,255,0.02)',
-                        border: `1px solid ${isChecked ? 'var(--tally-fault, #ef4444)' : 'rgba(255,255,255,0.06)'}`,
+                        background: isChecked ? 'rgba(239, 68, 68, 0.08)' : isHovered ? 'var(--bg-hover)' : 'var(--bg-elevated)',
+                        border: `1px solid ${isChecked ? 'var(--tally-fault, #ef4444)' : 'var(--border-primary)'}`,
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',

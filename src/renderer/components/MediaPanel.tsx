@@ -560,7 +560,7 @@ export function MediaPanel() {
                           }}
                           onMouseEnter={(e) => {
                             if (!isSelected) {
-                              e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
+                              e.currentTarget.style.background = 'var(--bg-hover)';
                               e.currentTarget.style.color = 'var(--text-primary, #fff)';
                             }
                           }}
@@ -579,7 +579,7 @@ export function MediaPanel() {
                             style={{
                               fontSize: 10,
                               color: isSelected ? 'var(--accent, #EB5E28)' : 'var(--text-dim, #717075)',
-                              background: isSelected ? 'rgba(235, 94, 40, 0.2)' : 'rgba(255,255,255,0.05)',
+                              background: isSelected ? 'rgba(235, 94, 40, 0.2)' : 'var(--bg-elevated)',
                               padding: '1px 5px',
                               borderRadius: 10,
                               minWidth: 16,
@@ -685,7 +685,7 @@ export function MediaPanel() {
             style={{
               textAlign: 'center',
               padding: '28px 16px',
-              background: 'rgba(255,255,255,0.02)',
+              background: 'var(--bg-elevated)',
               borderRadius: 6,
               border: '1px dashed var(--border-primary, #2A282A)',
               margin: '10px 0',

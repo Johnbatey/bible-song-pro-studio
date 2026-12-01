@@ -236,8 +236,8 @@ export function TitleBar() {
                 width: 220,
                 maxHeight: 'calc(100vh - 48px)',
                 overflowY: 'auto',
-                background: '#18181b',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                background: 'var(--bg-elevated, #18181b)',
+                border: '1px solid var(--border-primary, rgba(255, 255, 255, 0.12))',
                 borderRadius: 8,
                 boxShadow: '0 16px 36px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.4)',
                 padding: '6px 0',
@@ -248,7 +248,7 @@ export function TitleBar() {
               {DOCK_SECTIONS.map((section, sectionIdx) => (
                 <div key={section.id}>
                   {sectionIdx > 0 && (
-                    <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.08)', margin: '6px 0' }} />
+                    <div style={{ height: 1, background: 'var(--border-primary, rgba(255, 255, 255, 0.08))', margin: '6px 0' }} />
                   )}
                   {section.docks.map((dock) => {
                     const isPopped = poppedOutDockIds.includes(dock.id);
@@ -268,7 +268,7 @@ export function TitleBar() {
                           padding: '6px 12px',
                           background: 'transparent',
                           border: 'none',
-                          color: isOpen ? '#ffffff' : 'var(--text-secondary, #a1a1aa)',
+                          color: isOpen ? 'var(--text-primary, #ffffff)' : 'var(--text-secondary, #a1a1aa)',
                           fontSize: 12,
                           fontWeight: isOpen ? 600 : 400,
                           cursor: 'pointer',
@@ -276,12 +276,12 @@ export function TitleBar() {
                           transition: 'background 0.1s',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-                          e.currentTarget.style.color = '#ffffff';
+                          e.currentTarget.style.background = 'var(--bg-hover, rgba(255, 255, 255, 0.08))';
+                          e.currentTarget.style.color = 'var(--text-primary, #ffffff)';
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.background = 'transparent';
-                          e.currentTarget.style.color = isOpen ? '#ffffff' : 'var(--text-secondary, #a1a1aa)';
+                          e.currentTarget.style.color = isOpen ? 'var(--text-primary, #ffffff)' : 'var(--text-secondary, #a1a1aa)';
                         }}
                       >
                         <span>{getDockTitle(dock.id)}</span>
@@ -296,7 +296,7 @@ export function TitleBar() {
                 </div>
               ))}
 
-              <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.08)', margin: '6px 0' }} />
+              <div style={{ height: 1, background: 'var(--border-primary, rgba(255, 255, 255, 0.08))', margin: '6px 0' }} />
               <button
                 type="button"
                 onClick={() => {
@@ -318,8 +318,8 @@ export function TitleBar() {
                   transition: 'background 0.1s',
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#ffffff';
+                  e.currentTarget.style.background = 'var(--bg-hover, rgba(255, 255, 255, 0.08))';
+                  e.currentTarget.style.color = 'var(--text-primary, #ffffff)';
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.background = 'transparent';
@@ -980,7 +980,7 @@ const styles: Record<string, React.CSSProperties> = {
   divider: {
     width: 1,
     height: 16,
-    background: 'rgba(255, 255, 255, 0.12)',
+    background: 'var(--border-primary)',
     margin: '0 4px',
     flexShrink: 0,
   },

@@ -94,7 +94,7 @@ export function MediaGrid({ kind, selectedUrl, onSelect }: MediaGridProps) {
           padding: '12px 10px',
           border: '1px dashed var(--border-primary)',
           borderRadius: 6,
-          background: 'rgba(255,255,255,0.02)',
+          background: 'var(--bg-elevated)',
         }}
       >
         <div style={{ ...type.caption, color: 'var(--text-secondary)' }}>

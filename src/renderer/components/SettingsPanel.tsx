@@ -320,7 +320,7 @@ export function SettingsPanel() {
 
           {activeTab === 'ai' && (
             <Section title="AI Settings">
-              <div style={{ paddingBottom: 12, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ paddingBottom: 12, borderBottom: '1px solid var(--border-primary)' }}>
                 <div style={{ ...type.heading, marginBottom: 8 }}>Transcription</div>
 
                 <div style={styles.row}>
@@ -384,7 +384,7 @@ export function SettingsPanel() {
                 </div>
               </div>
 
-              <div style={{ padding: '12px 0', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ padding: '12px 0', borderTop: '1px solid var(--border-primary)' }}>
                 <div style={{ ...type.heading, marginBottom: 8 }}>Local Engines</div>
 
                 <div style={styles.row}>
@@ -498,7 +498,7 @@ export function SettingsPanel() {
 
               {obsStatus?.identified && (
                 <>
-                  <div style={{ padding: '10px 0', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                  <div style={{ padding: '10px 0', borderTop: '1px solid var(--border-primary)' }}>
                     <div style={{ ...type.heading, marginBottom: 8 }}>Scenes</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {obsStatus.scenes.map((scene) => (
@@ -579,7 +579,7 @@ const styles: Record<string, React.CSSProperties> = {
   controlGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 },
   field: { display: 'flex', flexDirection: 'column', gap: 4, ...type.caption, color: 'var(--text-dim)' },
   check: { display: 'flex', alignItems: 'center', gap: 8, ...type.body, color: 'var(--text-secondary)' },
-  meter: { height: 12, borderRadius: 999, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' },
+  meter: { height: 12, borderRadius: 999, background: 'var(--bg-elevated)', overflow: 'hidden' },
   meterFill: { height: '100%', background: 'linear-gradient(90deg,var(--tally-preview),var(--tally-preview),var(--tally-fault))' },
   providerRow: { display: 'grid', gridTemplateColumns: '220px minmax(0,1fr)', gap: 10, alignItems: 'center' },
   providerLabel: { display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', ...type.body },

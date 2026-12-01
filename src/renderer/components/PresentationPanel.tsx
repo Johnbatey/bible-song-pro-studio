@@ -1183,7 +1183,7 @@ export function PresentationPanel() {
                         width: 28,
                         height: 28,
                         borderRadius: 4,
-                        background: live ? '#FF5500' : cued ? '#22c55e' : 'rgba(255,255,255,0.06)',
+                        background: live ? '#FF5500' : cued ? '#22c55e' : 'var(--bg-hover, rgba(255,255,255,0.06))',
                         color: (live || cued) ? '#ffffff' : 'var(--text-secondary)',
                         fontSize: 12,
                         fontWeight: 700,

@@ -37,7 +37,7 @@ function SleekSlider({ min, max, step, value, onChange, accentColor = '#6366f1',
       className="bsp-sleek-slider"
       style={{
         ...style,
-        background: `linear-gradient(to right, ${accentColor} 0%, ${accentColor} ${pct}%, rgba(255, 255, 255, 0.12) ${pct}%, rgba(255, 255, 255, 0.12) 100%)`,
+        background: `linear-gradient(to right, ${accentColor} 0%, ${accentColor} ${pct}%, var(--track-rest, rgba(255, 255, 255, 0.12)) ${pct}%, var(--track-rest, rgba(255, 255, 255, 0.12)) 100%)`,
       }}
     />
   );
@@ -211,8 +211,8 @@ export function AudioDspPopover({ isOpen, onClose, dsp, onChangeDsp, anchorEl, m
             transition: 'all 0.15s ease',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-            e.currentTarget.style.color = '#ffffff';
+            e.currentTarget.style.background = 'var(--bg-hover, rgba(255, 255, 255, 0.08))';
+            e.currentTarget.style.color = 'var(--text-primary, #ffffff)';
           }}
           onMouseLeave={(e) => {
             e.currentTarget.style.background = 'transparent';

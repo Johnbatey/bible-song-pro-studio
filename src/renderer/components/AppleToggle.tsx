@@ -49,8 +49,8 @@ export function AppleToggle({
           width: 38,
           height: 22,
           borderRadius: 6,
-          background: checked ? '#FF5500' : 'var(--chrome-control, #2a2a2e)',
-          border: '1px solid var(--border-primary, rgba(255, 255, 255, 0.08))',
+          background: checked ? '#FF5500' : 'var(--toggle-off, #2a2a2e)',
+          border: '1px solid var(--toggle-edge, rgba(255, 255, 255, 0.08))',
           transition: 'background 0.2s ease, border-color 0.2s ease',
           flexShrink: 0,
         }}

@@ -143,7 +143,7 @@ export function ArrangementPopover({
               fontWeight: 500,
               padding: '1px 6px',
               borderRadius: 4,
-              background: 'rgba(255, 255, 255, 0.06)',
+              background: 'var(--bg-elevated)',
               color: 'var(--text-dim, #a1a1aa)',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -177,8 +177,8 @@ export function ArrangementPopover({
             transition: 'all 0.15s ease',
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-            e.currentTarget.style.color = '#ffffff';
+            e.currentTarget.style.background = 'var(--bg-hover)';
+            e.currentTarget.style.color = 'var(--text-primary)';
           }}
           onMouseLeave={(e) => {
             e.currentTarget.style.background = 'transparent';
@@ -205,8 +205,8 @@ export function ArrangementPopover({
                   gap: 2,
                   padding: '2px 4px 2px 6px',
                   borderRadius: 4,
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  background: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid var(--border-primary)',
+                  background: 'var(--bg-elevated)',
                   color: 'var(--text-primary)',
                   fontSize: 11,
                 }}

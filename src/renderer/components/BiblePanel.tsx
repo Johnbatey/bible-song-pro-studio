@@ -2619,7 +2619,7 @@ export function BiblePanel() {
                       <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
                         {ver.name}
                       </span>
-                      <span style={{ fontSize: 11, color: 'var(--text-dim)', background: 'rgba(255, 255, 255, 0.06)', padding: '1px 6px', borderRadius: 4 }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
                         {ver.id}
                       </span>
                       {ver.isUser ? (
@@ -2634,7 +2634,7 @@ export function BiblePanel() {
                           Imported copy hidden
                         </span>
                       ) : (
-                        <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'rgba(255, 255, 255, 0.04)', padding: '1px 6px', borderRadius: 4 }}>
+                        <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
                           Standard
                         </span>
                       )}
