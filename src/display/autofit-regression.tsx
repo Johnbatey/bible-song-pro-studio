@@ -1,6 +1,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ProgramSurface, type ProgramSurfaceState } from '../renderer/components/display/ProgramSurface';
+import { ProgramSurface, READABLE_TEXT_PX, type ProgramSurfaceState } from '../renderer/components/display/ProgramSurface';
+import {
+  ReadabilityPill,
+  readabilityWarning,
+  useFitReport,
+} from '../renderer/components/display/ReadabilityPill';
 import { createDefaultTheme } from '../renderer/utils/defaultTheme';
 import type { BibleDisplayOptions } from '../renderer/types';
 import { installFontFaces } from '../shared/display-fonts';
@@ -43,11 +48,34 @@ const LONG_PASSAGE = [KJV_ESTHER_8_5, KJV_ESTHER_8_9, KJV_ESTHER_8_5].join('\n\n
    is fitted by the same code, so it is covered here too rather than trusted to
    follow. Twelve lines of a public-domain hymn at the default 76px is taller
    than the frame. */
+/* Short enough that nothing has to shrink: the size the theme asks for is the
+   size on screen, so the pill's answer is entirely about that number. */
+const SHORT_VERSE = 'The LORD is my shepherd; I shall not want.';
+
+/* Long enough that a 140px theme cannot fit it, so the fit itself has to take
+   the verse under the floor. At this length the fitted size lands in the teens,
+   which is the case the warning calls the fit's doing. */
+const VERY_LONG_PASSAGE = Array.from({ length: 16 }, () => KJV_ESTHER_8_9).join('\n\n');
+
 const SONG_STANZAS = [
   'Amazing grace! how sweet the sound,\nThat saved a wretch like me!\nI once was lost, but now am found,\nWas blind, but now I see.',
   "'Twas grace that taught my heart to fear,\nAnd grace my fears relieved;\nHow precious did that grace appear\nThe hour I first believed!",
   "Through many dangers, toils and snares,\nI have already come;\n'Tis grace hath brought me safe thus far,\nAnd grace will lead me home.",
 ].join('\n\n');
+
+/* The readability warning is pinned here because its two branches are decided
+   from numbers the surface measures and nobody can check by eye: at the floor
+   exactly the pill must stay away, under it the copy says which of the two
+   causes it is. The verifier reads these from the page rather than duplicating
+   them, so moving READABLE_TEXT_PX or swapping a cause fails this harness. */
+interface ReadabilityBridge {
+  floors: typeof READABLE_TEXT_PX;
+  warning: typeof readabilityWarning;
+}
+(window as unknown as { __readability?: ReadabilityBridge }).__readability = {
+  floors: READABLE_TEXT_PX,
+  warning: readabilityWarning,
+};
 
 interface AutoFitCase {
   id: string;
@@ -245,23 +273,113 @@ export const autoFitCases: AutoFitCase[] = [
       },
     },
   },
+  /* The warning's floor, held from both sides in each mode: the size that is
+     exactly readable must produce no pill, the size a step below it must say
+     the theme is why. These are the cases that fail if the floor moves or the
+     comparison flips between >= and >. */
+  {
+    id: 'readable-at-floor-fullscreen',
+    label: 'Readable at the floor — fullscreen, 20px theme',
+    state: {
+      ...fullscreenBase,
+      fontSize: 20,
+      referenceFontSize: 14,
+      scene: {
+        id: 'readable-at-floor-fs',
+        name: 'Psalm 23:1',
+        type: 'bible',
+        content: { text: SHORT_VERSE, reference: 'Psalm 23:1', version: 'KJV' },
+      },
+    },
+  },
+  {
+    id: 'readable-under-floor-fullscreen',
+    label: 'Under the floor — fullscreen, 16px theme',
+    state: {
+      ...fullscreenBase,
+      fontSize: 16,
+      referenceFontSize: 12,
+      scene: {
+        id: 'readable-under-floor-fs',
+        name: 'Psalm 23:1',
+        type: 'bible',
+        content: { text: SHORT_VERSE, reference: 'Psalm 23:1', version: 'KJV' },
+      },
+    },
+  },
+  {
+    id: 'readable-at-floor-lower-third',
+    label: 'Readable at the floor — lower third, 14px theme',
+    state: {
+      ...lowerThirdBase,
+      fontSize: 14,
+      referenceFontSize: 12,
+      scene: {
+        id: 'readable-at-floor-lt',
+        name: 'Psalm 23:1',
+        type: 'bible',
+        content: { text: SHORT_VERSE, reference: 'Psalm 23:1', version: 'KJV' },
+      },
+    },
+  },
+  {
+    id: 'readable-under-floor-lower-third',
+    label: 'Under the floor — lower third, 12px theme',
+    state: {
+      ...lowerThirdBase,
+      fontSize: 12,
+      referenceFontSize: 10,
+      scene: {
+        id: 'readable-under-floor-lt',
+        name: 'Psalm 23:1',
+        type: 'bible',
+        content: { text: SHORT_VERSE, reference: 'Psalm 23:1', version: 'KJV' },
+      },
+    },
+  },
+  /* The other cause, from a real fit: a 140px theme that the passage itself
+     pulls under the floor. Nothing about the theme is wrong here. */
+  {
+    id: 'fit-under-floor-fullscreen',
+    label: 'Auto-fit under the floor — fullscreen, 140px theme',
+    state: {
+      ...fullscreenBase,
+      scene: {
+        id: 'fit-under-floor-fs',
+        name: 'Esther 8:9 ×16',
+        type: 'bible',
+        content: { text: VERY_LONG_PASSAGE, reference: 'Esther 8:9', version: 'KJV' },
+      },
+    },
+  },
 ];
+
+/* The pill is fed the fit this same surface reported — the path the dock takes
+   — so what the verifier reads is the judgement, not a handcrafted warning. */
+function AutoFitCaseSection({ item }: { item: AutoFitCase }) {
+  const [fit, reportFit] = useFitReport();
+  return (
+    <section
+      className="autofit-case"
+      data-case={item.id}
+      hidden={item.revealLater || undefined}
+    >
+      <div className="autofit-label">{item.label}</div>
+      <div className="autofit-hud">
+        <ReadabilityPill fit={fit} />
+      </div>
+      <div className="autofit-frame">
+        <ProgramSurface state={item.state} onFitApplied={reportFit} />
+      </div>
+    </section>
+  );
+}
 
 function AutoFitRegression() {
   return (
     <main>
       {autoFitCases.map((item) => (
-        <section
-          className="autofit-case"
-          data-case={item.id}
-          key={item.id}
-          hidden={item.revealLater || undefined}
-        >
-          <div className="autofit-label">{item.label}</div>
-          <div className="autofit-frame">
-            <ProgramSurface state={item.state} />
-          </div>
-        </section>
+        <AutoFitCaseSection item={item} key={item.id} />
       ))}
     </main>
   );

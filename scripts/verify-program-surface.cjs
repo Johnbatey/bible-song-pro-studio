@@ -142,7 +142,75 @@ const AUTOFIT_CASES = [
     refs: 1,
     probes: ['three and twentieth day'],
   },
+  /* The warning's floor and both of its causes. A short verse renders at
+     exactly the size the theme asks for, so these cases put the judgement on
+     that number alone: at the floor the pill must stay away, a step below it
+     must blame the theme, and a long passage under a large theme must blame
+     the fit. shrink is false on the small ones — there is nothing to shrink. */
+  {
+    id: 'readable-at-floor-fullscreen',
+    mode: 'fullscreen',
+    textPx: 20,
+    referencePx: 14,
+    minTextPx: 20,
+    shrink: false,
+    texts: 1,
+    refs: 1,
+    probes: ['shepherd'],
+  },
+  {
+    id: 'readable-under-floor-fullscreen',
+    mode: 'fullscreen',
+    textPx: 16,
+    referencePx: 12,
+    minTextPx: 16,
+    shrink: false,
+    texts: 1,
+    refs: 1,
+    probes: ['shepherd'],
+  },
+  {
+    id: 'readable-at-floor-lower-third',
+    mode: 'lowerThird',
+    textPx: 14,
+    referencePx: 12,
+    minTextPx: 14,
+    shrink: false,
+    texts: 1,
+    refs: 1,
+    probes: ['shepherd'],
+  },
+  {
+    id: 'readable-under-floor-lower-third',
+    mode: 'lowerThird',
+    textPx: 12,
+    referencePx: 10,
+    minTextPx: 12,
+    shrink: false,
+    texts: 1,
+    refs: 1,
+    probes: ['shepherd'],
+  },
+  {
+    id: 'fit-under-floor-fullscreen',
+    mode: 'fullscreen',
+    textPx: 140,
+    referencePx: 42,
+    minTextPx: 10,
+    /* The reference is 30% of the verse's size, so a verse the fit took under
+       the 20px floor has a reference under the usual 6px floor by arithmetic,
+       not by a fit that ate it. This case exists to produce that warning. */
+    minReferencePx: 1,
+    texts: 1,
+    refs: 1,
+    probes: ['three and twentieth day'],
+  },
 ];
+
+/* The readability floor, pinned. The harness publishes the app's own
+ * READABLE_TEXT_PX and is compared against this table, so moving the constant
+ * fails here until the expectation is deliberately restated. */
+const READABLE_TEXT_PX = { fullscreen: 20, lowerThird: 14 };
 
 function lumaAt(buffer, index) {
   return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
@@ -193,6 +261,9 @@ async function measureAutoFit(win) {
       const computed = getComputedStyle(container);
       const hPad = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
       const vPad = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0);
+      const pill = section.querySelector('.pv-hud-pill-warn');
+      const pillText = pill ? pill.querySelector('[aria-hidden="true"]') : null;
+      const pillSentence = pill ? pill.querySelector('.pv-hud-pill-warn-sr') : null;
       const textNodes = Array.from(surface.querySelectorAll(
         mode === 'lowerThird' ? '.program-lt-text' : '.program-main-text',
       ));
@@ -212,12 +283,21 @@ async function measureAutoFit(win) {
         textContent: textNodes.map((node) => node.textContent || '').join(' '),
         refs: refNodes.map(px),
         referenceContent: refNodes.map((node) => node.textContent || '').join(' '),
+        /* How the warning reached the DOM, so its floor, its cause and the
+           single copy a screen reader gets can all be asserted. */
+        pill: pill && {
+          cause: pill.getAttribute('data-cause'),
+          ownTitle: pill.getAttribute('title'),
+          tooltip: pillText ? pillText.getAttribute('title') : null,
+          sentence: pillSentence ? (pillSentence.textContent || '') : '',
+          visibleText: pillText ? (pillText.textContent || '') : '',
+        },
       };
     });
   })()`);
 }
 
-function assertAutoFit(measurements) {
+function assertAutoFit(measurements, readable) {
   const summary = [];
   /* A lower third is as tall as its content, and that height is fractional:
      scrollHeight rounds the box up by a few pixels while every text box still
@@ -226,6 +306,35 @@ function assertAutoFit(measurements) {
   const CONTENT_TOLERANCE = 4;
   /* ProgramSurface caps a lower third at 60% of the frame. */
   const LOWER_THIRD_MAX_BAND = 0.6005;
+
+  /* The judgement itself, before any layout: the floor the harness publishes
+     has to be the one this table pins, and the boundary has to fall where it
+     says. These four numbers cannot be explained away by a font or a wrap
+     change, so they fail loudly if the comparison or the floor moves. */
+  if (!readable) {
+    throw new Error('The auto-fit harness did not publish window.__readability — the warning cases were not pinned');
+  }
+  if (
+    readable.floors.fullscreen !== READABLE_TEXT_PX.fullscreen
+    || readable.floors.lowerThird !== READABLE_TEXT_PX.lowerThird
+  ) {
+    throw new Error(
+      `READABLE_TEXT_PX is ${readable.floors.fullscreen}/${readable.floors.lowerThird}px but this check pins ` +
+      `${READABLE_TEXT_PX.fullscreen}/${READABLE_TEXT_PX.lowerThird}px — restate the table if the floor really moved`,
+    );
+  }
+  if (readable.atFloor !== null) {
+    throw new Error('A verse exactly at the floor was judged too small — the comparison must be >=, not >');
+  }
+  if (readable.underFloor?.cause !== 'theme') {
+    throw new Error(`A theme size just under the floor was blamed on "${readable.underFloor && readable.underFloor.cause}" instead of the theme`);
+  }
+  if (readable.fitShrank?.cause !== 'fit') {
+    throw new Error(`A large theme size the passage pulled under the floor was blamed on "${readable.fitShrank && readable.fitShrank.cause}" instead of the fit`);
+  }
+  if (readable.noFit !== null) {
+    throw new Error('A surface with no fitted verse still produced a warning');
+  }
 
   for (const expected of AUTOFIT_CASES) {
     const measured = measurements.find((item) => item.id === expected.id);
@@ -250,7 +359,9 @@ function assertAutoFit(measurements) {
     }
 
     for (const size of measured.texts) {
-      if (size >= expected.textPx * 0.9) {
+      /* A case built to sit at its configured size states so; everything else
+         is a passage the theme's size cannot fit, so it has to come down. */
+      if (expected.shrink !== false && size >= expected.textPx * 0.9) {
         throw new Error(`${expected.id}: verse stayed at ${size.toFixed(2)}px against a configured ${expected.textPx}px — auto-fit did not shrink it`);
       }
       if (size < expected.minTextPx) {
@@ -258,7 +369,7 @@ function assertAutoFit(measurements) {
       }
     }
     for (const size of measured.refs) {
-      if (size < 6) {
+      if (size < (expected.minReferencePx ?? 6)) {
         throw new Error(`${expected.id}: reference shrank to ${size.toFixed(2)}px`);
       }
       if (size > expected.referencePx + 0.01) {
@@ -274,6 +385,41 @@ function assertAutoFit(measurements) {
     }
     if (expected.mode === 'lowerThird' && measured.bandHeight / measured.surfaceHeight > LOWER_THIRD_MAX_BAND) {
       throw new Error(`${expected.id}: lower third grew to ${(100 * measured.bandHeight / measured.surfaceHeight).toFixed(1)}% of the frame`);
+    }
+
+    /* The warning, from the size the surface actually painted: at or above the
+       floor there is no pill, under it the pill names the cause the configured
+       size implies. Read back from the DOM, so a pill that renders the wrong
+       branch, the wrong remedy, or the sentence twice all fail here. */
+    const floor = READABLE_TEXT_PX[expected.mode];
+    const fitted = Math.max(...measured.texts);
+    const expectedCause = fitted >= floor
+      ? null
+      : (expected.textPx < floor ? 'theme' : 'fit');
+    if (!expectedCause) {
+      if (measured.pill) {
+        throw new Error(`${expected.id}: verse is ${fitted.toFixed(2)}px at or above the ${floor}px floor, but the pill warned (${measured.pill.cause})`);
+      }
+    } else {
+      if (!measured.pill) {
+        throw new Error(`${expected.id}: verse is ${fitted.toFixed(2)}px, under the ${floor}px floor, but no warning was shown`);
+      }
+      if (measured.pill.cause !== expectedCause) {
+        throw new Error(`${expected.id}: at a ${expected.textPx}px theme size the cause is ${expectedCause}, the pill said ${measured.pill.cause}`);
+      }
+      if (measured.pill.ownTitle !== null) {
+        throw new Error(`${expected.id}: the pill carries its own title, so the sentence is exposed twice to a screen reader`);
+      }
+      if (measured.pill.tooltip !== measured.pill.sentence) {
+        throw new Error(`${expected.id}: the tooltip and the readable sentence say different things`);
+      }
+      const remedy = expectedCause === 'theme' ? 'Raise Font Size' : 'shorter passage';
+      if (!measured.pill.sentence.includes(remedy)) {
+        throw new Error(`${expected.id}: the ${expectedCause} warning does not offer "${remedy}" — got "${measured.pill.sentence}"`);
+      }
+      if (!measured.pill.sentence.includes(`${floor} px`)) {
+        throw new Error(`${expected.id}: the warning does not quote the ${floor}px floor — got "${measured.pill.sentence}"`);
+      }
     }
 
     summary.push(`${expected.id} ${Math.max(...measured.texts).toFixed(2)}px`);
@@ -360,9 +506,22 @@ async function main() {
   await win.loadURL(autofitUrl);
   await new Promise((resolve) => setTimeout(resolve, 600));
   const measurements = await measureAutoFit(win);
+  /* The app's own floor and judgement, asked directly — this is what makes the
+     pinning about the shipped numbers rather than this script's copy of them. */
+  const readable = await win.webContents.executeJavaScript(`(() => {
+    const bridge = window.__readability;
+    if (!bridge) return null;
+    return {
+      floors: bridge.floors,
+      atFloor: bridge.warning({ mode: 'fullscreen', scale: 1, textPx: 20 }),
+      underFloor: bridge.warning({ mode: 'fullscreen', scale: 1, textPx: 19.9 }),
+      fitShrank: bridge.warning({ mode: 'fullscreen', scale: 14 / 140, textPx: 14 }),
+      noFit: bridge.warning(null),
+    };
+  })()`);
   win.destroy();
 
-  const summary = assertAutoFit(measurements);
+  const summary = assertAutoFit(measurements, readable);
 
   /* The range spans a dark text-only fixture to the projected slide, whose own
      near-white design fills its frame, so the floor is the claim and the spread
@@ -372,6 +531,10 @@ async function main() {
     `(bright pixel share ${Math.min(...inks).toFixed(2)}–${Math.max(...inks).toFixed(2)}%), screenshot ${pngPath}`,
   );
   console.log(`Auto-fit verified on long verses: ${summary.join(', ')} — references rendered, nothing clipped`);
+  console.log(
+    `Readability warning verified: floor ${READABLE_TEXT_PX.fullscreen}/${READABLE_TEXT_PX.lowerThird}px, ` +
+    'silent at the floor, both causes named, one copy for a screen reader',
+  );
   app.exit(0);
 }
 
