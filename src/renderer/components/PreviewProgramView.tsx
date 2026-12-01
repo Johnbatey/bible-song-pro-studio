@@ -6,7 +6,7 @@ import { useAssetBaseUrl } from '../hooks/useAssetBaseUrl';
 import { resolveBgVideoLoop } from '../utils/background';
 import { ensureTheme } from '../utils/defaultTheme';
 import { resolveEffectiveOutputMode } from '../utils/outputMode';
-import { ProgramSurface } from './display/ProgramSurface';
+import { ProgramSurface, READABLE_TEXT_PX, type VerseFit } from './display/ProgramSurface';
 import { Block, BlockButton, BlockSegment } from './Block';
 import { type, fontWeight } from '../styles/type';
 
@@ -99,6 +99,22 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
   /* Shared with the stage display's program pane — both are claims about what
      the congregation is seeing, so neither derives it privately. */
   const programSurfaceState = useProgramSurfaceState();
+  /* What auto-fit applied to the live surface, as the surface measured it.
+     1920×1080 is scaled into a pane a few hundred pixels wide, so a verse too
+     small to read on the wall is indistinguishable here from a short one: the
+     dock cannot judge that by looking, so it is told the number instead. */
+  const [programFit, setProgramFit] = useState<{ textPx: number; scale: number } | null>(null);
+  const reportProgramFit = useCallback((fit: VerseFit | null) => {
+    setProgramFit((current) => {
+      if (!fit) return current === null ? current : null;
+      /* Same measurement, same state object: this runs inside the surface's
+         layout effect, so an endless re-render would be a fit on every frame. */
+      if (current && Math.abs(current.textPx - fit.textPx) < 0.05 && Math.abs(current.scale - fit.scale) < 0.001) {
+        return current;
+      }
+      return { textPx: fit.textPx, scale: fit.scale };
+    });
+  }, []);
   /* These panes are always mounted, so they are the clock the transport reads:
      the audience window may not be open, and the browser and NDI clients are
      not ours to ask. Only the pane the transport is pointed at reports. */
@@ -116,6 +132,19 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
   const outputScale = stageSize.itemWidth / 1920;
 
   const activeCategoryScene = previewScene || currentScene;
+
+  /* A verse the fit had to take below the size a room can read from the back.
+     The floor is the output's own, not the pane's: the projection is what the
+     congregation reads. */
+  const programMode = programSurfaceState.outputMode || programSurfaceState.mode || 'fullscreen';
+  const readableFloor = programMode === 'lowerThird' ? READABLE_TEXT_PX.lowerThird : READABLE_TEXT_PX.fullscreen;
+  const verseTooSmall = Boolean(programFit && programFit.textPx < readableFloor);
+  const verseTooSmallDetail = programFit
+    ? (programFit.scale < 0.999 && programFit.scale > 0
+      ? `Auto-fit shrank this verse to ${programFit.textPx.toFixed(1)} px on the 1920×1080 output, from ${Math.round(programFit.textPx / programFit.scale)} px. Below ${readableFloor} px it is not readable at the back of the room, and the dock is too small for you to judge that by eye. Raise Verse/Song Font, or project a shorter passage.`
+      : `This verse is set at ${programFit.textPx.toFixed(1)} px on the 1920×1080 output, below the ${readableFloor} px a room can read. Raise Verse/Song Font, or project a shorter passage.`)
+    : '';
+
   const activeEffectiveMode = useMemo(
     () => resolveEffectiveOutputMode(activeCategoryScene, { outputMode, bibleOutputMode, songOutputMode }),
     [activeCategoryScene, outputMode, bibleOutputMode, songOutputMode],
@@ -423,6 +452,11 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
             <div style={styles.label}>
               <span style={{ ...styles.dot, background: 'var(--tally-program)' }} />
               <span>Program{!isStudio ? ' · live' : ''}</span>
+              {verseTooSmall && programFit && (
+                <span className="pv-hud-pill-warn" title={verseTooSmallDetail}>
+                  Too small · {Math.round(programFit.textPx)} px
+                </span>
+              )}
               {currentScene && (
                 <span
                   className="pv-hud-pill-live"
@@ -448,6 +482,7 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
                   className="program-pane-surface"
                   preview={false}
                   state={programSurfaceState}
+                  onFitApplied={reportProgramFit}
                   assetBaseUrl={assetBaseUrl}
                   onVideoClock={videoTarget === 'program' ? reportVideoClock : undefined}
                   onVideoPlayState={videoTarget === 'program' ? setVideoPlaying : undefined}
@@ -555,6 +590,14 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: 6,
     ...type.label,
+    /* These words are the frame's name, not its content: in a narrow dock the
+       scene-name pill beside them ellipsises, but "Program · live" folding onto
+       two lines would shove the output box down for a label that is still
+       readable on one. */
+    whiteSpace: 'nowrap',
+    /* Past the point where even the scene pill is gone, the row trims at the
+       pane's edge instead of drawing over the pane beside it. */
+    overflow: 'hidden',
     color: 'var(--text-secondary)',
     marginBottom: 6,
   },

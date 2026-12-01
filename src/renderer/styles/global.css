@@ -2384,6 +2384,31 @@ body.light-theme .pv-hud-pill-live {
   font-weight: 750 !important;
 }
 
+/* The verse fits the frame, but not the room: auto-fit had to take it below
+   the size anyone at the back can read. Amber rather than the tally set —
+   nothing is wrong with the output, the passage is too long for one frame. */
+.pv-hud-pill-warn {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 4px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+
+[data-ui-theme="light"] .pv-hud-pill-warn,
+body.light-theme .pv-hud-pill-warn {
+  color: #b45309 !important;
+  background: rgba(217, 119, 6, 0.12) !important;
+  border-color: rgba(217, 119, 6, 0.35) !important;
+  font-weight: 750 !important;
+}
+
 .pv-hud-pill-next {
   font-size: 10px;
   font-weight: 700;

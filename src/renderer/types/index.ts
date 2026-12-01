@@ -332,7 +332,6 @@ export interface LowerThirdTheme {
   backgroundMediaType?: 'image' | 'video';
   backgroundFit?: 'cover' | 'contain' | 'fill';
   backgroundLoop?: boolean;
-  autoResize?: 'none' | 'shrink' | 'grow';
 }
 
 export interface FullScreenTheme {
@@ -371,7 +370,6 @@ export interface FullScreenTheme {
   referenceFontSize?: number;
   lineHeight?: number;
   verticalAlign?: 'top' | 'middle' | 'bottom';
-  autoResize?: 'none' | 'shrink' | 'grow';
   width?: number;
   offsetX?: number;
   offsetY?: number;

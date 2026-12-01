@@ -243,7 +243,6 @@ export function SettingsPanel() {
                 <ColorField label="Font Color" value={activeTheme?.fullScreen.fontColor || '#ffffff'} onChange={(v) => patchTheme('fullScreen', { fontColor: v })} />
                 <SelectField label="Text Align" value={activeTheme?.fullScreen.textAlign || 'center'} options={['left', 'center']} onChange={(v) => patchTheme('fullScreen', { textAlign: v })} />
                 <SelectField label="Y Align" value={activeTheme?.fullScreen.verticalAlign || 'middle'} options={['top', 'middle', 'bottom']} onChange={(v) => patchTheme('fullScreen', { verticalAlign: v })} />
-                <SelectField label="Auto Resize" value={activeTheme?.fullScreen.autoResize || 'shrink'} options={['none', 'shrink', 'grow']} onChange={(v) => patchTheme('fullScreen', { autoResize: v })} />
               </ControlGrid>
             </Section>
           )}
