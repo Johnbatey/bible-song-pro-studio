@@ -1094,4 +1094,6 @@ export const en: MessageCatalog = {
   'theme.sliderResetTitle': "Double-click to reset to default ({value})",
   'theme.sliderReset': "Double-click to reset",
   'theme.openColorPicker': "Click to open color picker",
+  'theme.previewTooSmall': "Too small · {px} px",
+  'theme.previewTooSmallDetail': "This verse is set at {px} px on the 1920×1080 output, below the {floor} px a room can read. Raise Font Size, or preview a shorter passage.",
 };

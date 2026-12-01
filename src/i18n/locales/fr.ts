@@ -1094,4 +1094,6 @@ export const fr: MessageCatalog = {
   'theme.sliderResetTitle': "Double-cliquez pour revenir à la valeur par défaut ({value})",
   'theme.sliderReset': "Double-cliquez pour réinitialiser",
   'theme.openColorPicker': "Cliquez pour ouvrir le sélecteur de couleur",
+  'theme.previewTooSmall': "Trop petit · {px} px",
+  'theme.previewTooSmallDetail': "Ce verset est réglé à {px} px sur la sortie 1920×1080, en dessous des {floor} px lisibles au fond de la salle. Augmentez la taille de police ou prévisualisez un passage plus court.",
 };

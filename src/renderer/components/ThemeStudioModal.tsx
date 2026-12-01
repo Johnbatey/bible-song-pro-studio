@@ -7,7 +7,7 @@ import { useAssetBaseUrl } from '../hooks/useAssetBaseUrl';
 import { ThemeEditorForm, type ThemeSurface } from './ThemeEditorForm';
 import { createDefaultTheme, ensureTheme } from '../utils/defaultTheme';
 import { useI18n } from '../../i18n/useI18n';
-import { ProgramSurface, type ProgramSurfaceState } from './display/ProgramSurface';
+import { ProgramSurface, READABLE_TEXT_PX, type ProgramSurfaceState, type VerseFit } from './display/ProgramSurface';
 import './ThemeStudio.css';
 
 /* One surface rule for the checkerboard: the thumbnail and the canvas must
@@ -346,7 +346,7 @@ export function ThemeStudioModal() {
 
   const onViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.button !== 1) return;
-    if ((e.target as HTMLElement).closest('button, input, select, .studio-canvas-footer, .zoombar-pill')) {
+    if ((e.target as HTMLElement).closest('button, input, select, .studio-canvas-footer, .zoombar-pill, .pv-hud-pill-warn')) {
       return;
     }
     dragRef.current = {
@@ -475,6 +475,23 @@ export function ThemeStudioModal() {
     outputMode: surfaceTab === 'full' ? 'fullscreen' : 'lowerThird',
     showReference: true,
   }), [canvasScene, effectivePreviewTheme, surfaceTab]);
+
+  /* What auto-fit applied to the stage preview, as the surface measured it.
+     The canvas is scaled to fit the window and can be zoomed out to 20%, so a
+     verse too small to read on the wall looks here exactly like a short one:
+     the studio cannot judge that by eye either, so it is told the number.
+     The floor is the output's, not the canvas's — the room reads the
+     projection, and both panes quote one set of thresholds. */
+  const [previewFit, setPreviewFit] = useState<VerseFit | null>(null);
+  const previewReadableFloor = canvasSurfaceState.mode === 'lowerThird'
+    ? READABLE_TEXT_PX.lowerThird
+    : READABLE_TEXT_PX.fullscreen;
+  const previewTooSmall = Boolean(previewFit && previewFit.textPx < previewReadableFloor);
+  /* No "auto-fit shrank this" case here, unlike the dock: the studio always
+     previews the same short sample, so a fit that has to shrink it is that
+     sample at a huge Font Size and still lands at roughly the size that fills
+     the 1080p box — far above the floor. Only a Font Size set too small can
+     warn on this canvas. */
 
   // Undo / Redo history state
   interface ThemeStudioSnapshot {
@@ -1579,6 +1596,33 @@ export function ThemeStudioModal() {
             </div>
           </div>
 
+          {/* The dock's warning, on the stage itself: designing a theme is
+              where a verse gets shrunk past readable, and the scaled canvas
+              cannot show that by looking. */}
+          {previewTooSmall && previewFit && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 14,
+                left: 16,
+                zIndex: 40,
+                pointerEvents: 'auto',
+                userSelect: 'none',
+                cursor: 'help',
+              }}
+            >
+              <span
+                className="pv-hud-pill-warn"
+                title={t('theme.previewTooSmallDetail', {
+                  px: previewFit.textPx.toFixed(1),
+                  floor: previewReadableFloor,
+                })}
+              >
+                {t('theme.previewTooSmall', { px: Math.round(previewFit.textPx) })}
+              </span>
+            </div>
+          )}
+
           {/* Canvas Viewport Area */}
           <div
             style={{
@@ -1626,6 +1670,7 @@ export function ThemeStudioModal() {
                       state={canvasSurfaceState}
                       preview={false}
                       assetBaseUrl={assetBaseUrl}
+                      onFitApplied={setPreviewFit}
                     />
                   </div>
 

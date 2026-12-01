@@ -1097,6 +1097,8 @@ export type MessageKey =
   | 'theme.sliderResetTitle'
   | 'theme.sliderReset'
   | 'theme.openColorPicker'
+  | 'theme.previewTooSmall'
+  | 'theme.previewTooSmallDetail'
   | 'menu.showLayoutsFolder';
 
 export type MessageCatalog = Record<MessageKey, string>;
