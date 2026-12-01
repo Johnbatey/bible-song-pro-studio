@@ -375,8 +375,9 @@ export function ThemeStudioModal() {
   }, []);
 
   useLayoutEffect(() => {
+    if (!isThemeStudioOpen) return;
     fitToViewport();
-  }, [fitToViewport]);
+  }, [isThemeStudioOpen, fitToViewport]);
 
   const onViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.button !== 1) return;
@@ -420,7 +421,12 @@ export function ThemeStudioModal() {
 
   /* Keyboard Cmd/Ctrl +/-/0/1 zoom (Photoshop & Illustrator standard) */
   useEffect(() => {
+    if (!isThemeStudioOpen) return;
     function handleThemeCanvasZoomKeys(e: KeyboardEvent) {
+      const target = e.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) {
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         const key = e.key;
         const code = e.code;
@@ -459,7 +465,7 @@ export function ThemeStudioModal() {
     }
     window.addEventListener('keydown', handleThemeCanvasZoomKeys, { capture: true });
     return () => window.removeEventListener('keydown', handleThemeCanvasZoomKeys, { capture: true });
-  }, [fitToViewport]);
+  }, [isThemeStudioOpen, fitToViewport]);
 
   const sampleVerseText = 'For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.';
   const sampleVerseRef = 'John 3:16 (KJV)';
@@ -514,7 +520,6 @@ export function ThemeStudioModal() {
   }
   const [past, setPast] = useState<ThemeStudioSnapshot[]>([]);
   const [future, setFuture] = useState<ThemeStudioSnapshot[]>([]);
-  const [appliedTemplateId, setAppliedTemplateId] = useState<string | null>(null);
   const lastRecordTimeRef = useRef<number>(0);
 
   const recordSnapshot = useCallback(() => {
@@ -623,7 +628,6 @@ export function ThemeStudioModal() {
 
   const toggleLinkBibleSong = () => {
     recordSnapshot();
-    setAppliedTemplateId(null);
     if (isLinked) {
       // Unlink: duplicate current fullScreen & lowerThird into bible and song specific properties
       const updated: Theme = {
@@ -673,7 +677,6 @@ export function ThemeStudioModal() {
   };
 
   const handleSelectTheme = (targetTheme: Theme) => {
-    setAppliedTemplateId(targetTheme.id);
     if (isLinked) {
       setSelectedThemeId(targetTheme.id);
       return;
@@ -704,8 +707,6 @@ export function ThemeStudioModal() {
       const updated: Theme = {
         ...selectedTheme,
         linkBibleSong: false,
-        fullScreen: { ...targetFs },
-        lowerThird: { ...targetLt },
         bibleFullScreen: { ...targetFs },
         bibleLowerThird: { ...targetLt },
       };
@@ -779,13 +780,15 @@ export function ThemeStudioModal() {
 
     recordSnapshot();
     removeTheme(idToDelete);
+
+    /* A deleted theme must not stay on air: the active theme is what the
+       program output renders, so hand it to the next theme in the list. */
+    const nextTheme = ensureTheme(allThemes.find((t) => t.id !== idToDelete) || PRESET_THEMES[0]);
     if (selectedThemeId === idToDelete) {
-      if (allThemes.length > 1) {
-        const remaining = allThemes.filter((t) => t.id !== idToDelete);
-        setSelectedThemeId(remaining[0].id);
-      } else {
-        setSelectedThemeId(PRESET_THEMES[0].id);
-      }
+      setSelectedThemeId(nextTheme.id);
+    }
+    if (activeTheme?.id === idToDelete) {
+      setActiveTheme(nextTheme);
     }
     pushNotice({
       id: `theme-del-${Date.now()}`,
@@ -833,7 +836,6 @@ export function ThemeStudioModal() {
         });
       } else {
         const targetKey = isSurfaceFull ? 'bibleFullScreen' : 'bibleLowerThird';
-        const masterKey = isSurfaceFull ? 'fullScreen' : 'lowerThird';
         const currentSurfaceObj = isSurfaceFull
           ? (selectedTheme.bibleFullScreen || selectedTheme.fullScreen)
           : (selectedTheme.bibleLowerThird || selectedTheme.lowerThird);
@@ -842,7 +844,6 @@ export function ThemeStudioModal() {
         updateTheme(selectedTheme.id, {
           ...selectedTheme,
           [targetKey]: updatedSurfaceObj,
-          [masterKey]: updatedSurfaceObj,
         });
       }
     }
@@ -1245,9 +1246,7 @@ export function ThemeStudioModal() {
               </div>
             ) : (
               filteredThemes.map((theme) => {
-                const isSelected = isLinked
-                  ? theme.id === selectedTheme.id
-                  : (appliedTemplateId ? theme.id === appliedTemplateId : theme.id === selectedTheme.id);
+                const isSelected = theme.id === selectedTheme.id;
                 const isActive = activeTheme?.id === theme.id;
                 const isCustomItem = themes.some((th) => th.id === theme.id && !PRESET_THEMES.some((p) => p.id === th.id));
 
@@ -1631,11 +1630,12 @@ export function ThemeStudioModal() {
           >
             {/* The 16:9 Presentation Stage Card with Scaled 1920x1080 ProgramSurface */}
             {(() => {
+              const previewFullScreen = effectivePreviewTheme.fullScreen;
               const isFsTransparent =
-                selectedTheme.fullScreen.backgroundType === 'transparent' ||
-                selectedTheme.fullScreen.background === 'transparent' ||
-                selectedTheme.fullScreen.backgroundColor === 'transparent' ||
-                selectedTheme.fullScreen.backgroundOpacity === 0;
+                previewFullScreen.backgroundType === 'transparent' ||
+                previewFullScreen.background === 'transparent' ||
+                previewFullScreen.backgroundColor === 'transparent' ||
+                previewFullScreen.backgroundOpacity === 0;
               const showCheckerboard = surfaceTab === 'lt' || isFsTransparent;
               return (
                 <div
