@@ -920,9 +920,10 @@
 }
 
 /* Narrow windows: keep the whole bar on one row by dropping the captions.
-   The widest captions (Spanish) need 739 px of content, which the canvas
-   only offers from a 1430 px window up, so 1429 and below would wrap. */
-@media (max-width: 1429px) {
+   After the short Spanish captions (Vista / Texto) the widest locale still
+   needs 680 px of content — a 1370 px window — so leave a little slack and
+   drop the captions at 1379 and below rather than let the bar wrap. */
+@media (max-width: 1379px) {
   .studio-footer-label {
     display: none;
   }
