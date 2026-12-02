@@ -2,6 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
+const { inkShare } = require('./lib/ink.cjs');
+
 const targetUrl = process.argv[2] || 'http://127.0.0.1:5173/program-surface-harness.html';
 const outDir = path.join(process.cwd(), 'artifacts', 'program-surface');
 const autofitUrl = new URL('/autofit-regression.html', targetUrl).toString();
@@ -212,26 +214,11 @@ const AUTOFIT_CASES = [
  * fails here until the expectation is deliberately restated. */
 const READABLE_TEXT_PX = { fullscreen: 20, lowerThird: 14 };
 
-function lumaAt(buffer, index) {
-  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
-}
-
 /* A glyph, not a plate. Every fixture paints white verse text — including the
    transparent one, whose transparency is in the background. So each frame can be
    asked whether it drew its verse, which is what the harness exists to show and
    what a frame-wide average could not distinguish from a lit page. */
-const GLYPH_LUMA = 200;
 const MIN_FRAME_INK = 0.005;
-
-function inkShare(buffer) {
-  let ink = 0;
-  let pixels = 0;
-  for (let i = 0; i < buffer.length; i += 4) {
-    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
-    pixels += 1;
-  }
-  return ink / Math.max(1, pixels);
-}
 
 /**
  * Read back what auto-fit actually did: the font size applied to each verse and

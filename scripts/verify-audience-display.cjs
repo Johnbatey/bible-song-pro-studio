@@ -2,6 +2,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
+const { inkShare, lumaAt } = require('./lib/ink.cjs');
+
 /* Pinned by name, not by position. The fixture page falls back to
    programSurfaceFixtures[2] when no ?fixture is given, so this check quietly
    changed which state it rendered whenever the array was reordered — and its
@@ -12,10 +14,9 @@ const targetUrl = process.argv[2]
 const outDir = path.join(process.cwd(), 'artifacts', 'audience-display');
 
 /* A glyph, not a plate. The band is white verse text on a dark panel: the panel
-   and the keyed-out ground both sit far below this, so counting pixels at this
-   threshold measures the verse being drawn rather than "something in the window
-   is lit" — which is all a frame-wide average could ever say. */
-const GLYPH_LUMA = 200;
+   and the keyed-out ground both sit far below the glyph threshold, so counting
+   pixels at it measures the verse being drawn rather than "something in the
+   window is lit" — which is all a frame-wide average could ever say. */
 /* Text on a plate: a sliver of glyph pixels is a painted verse, a mostly lit
    band is a white rectangle with nothing legible on it. */
 const MIN_BAND_INK = 0.005;
@@ -23,20 +24,6 @@ const MAX_BAND_INK = 0.85;
 /* The ground is the window's transparent surface composited onto black, so any
    real brightness there is paint that would project as a filled frame. */
 const MAX_GROUND_LUMA = 4;
-
-function lumaAt(buffer, index) {
-  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
-}
-
-function inkShare(buffer) {
-  let ink = 0;
-  let pixels = 0;
-  for (let i = 0; i < buffer.length; i += 4) {
-    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
-    pixels += 1;
-  }
-  return ink / Math.max(1, pixels);
-}
 
 function meanLuma(buffer) {
   let total = 0;

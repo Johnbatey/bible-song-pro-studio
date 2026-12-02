@@ -3,6 +3,8 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow } = require('electron');
 
+const { inkShare } = require('./lib/ink.cjs');
+
 const htmlPath = path.join(process.cwd(), 'dist', 'audience-display-fixture.html');
 const outDir = path.join(process.cwd(), 'artifacts', 'dist-audience-display');
 
@@ -10,23 +12,8 @@ const outDir = path.join(process.cwd(), 'artifacts', 'dist-audience-display');
    gradient, so counting bright pixels says the built bundle drew the verse:
    an empty page reads 0%, and a page whose stylesheet never loaded reads ~100%
    white. A frame-wide luma floor could only say "not black". */
-const GLYPH_LUMA = 200;
 const MIN_SURFACE_INK = 0.005;
 const MAX_SURFACE_INK = 0.85;
-
-function lumaAt(buffer, index) {
-  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
-}
-
-function inkShare(buffer) {
-  let ink = 0;
-  let pixels = 0;
-  for (let i = 0; i < buffer.length; i += 4) {
-    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
-    pixels += 1;
-  }
-  return ink / Math.max(1, pixels);
-}
 
 async function main() {
   if (!fs.existsSync(htmlPath)) {

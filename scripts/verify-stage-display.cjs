@@ -18,6 +18,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain } = require('electron');
 
+const { inkShare } = require('./lib/ink.cjs');
+
 const distEntry = path.resolve(__dirname, '../dist/stage-display.html');
 const outDir = path.resolve(__dirname, '../artifacts/stage-display');
 
@@ -61,31 +63,12 @@ const PROGRAM = {
 
    Pixels cannot say the verse is *this* verse — the document assertions above
    do — only that the region composited a painted stage: visible, not covered,
-   not a white page.
-
-   toBitmap's channel order is not part of Electron's contract, so byte 0 is
-   read as red. On white-on-black text every channel order gives the same luma;
-   a strongly coloured frame would need the real order and fresh measurements. */
-const GLYPH_LUMA = 200;
+   not a white page. */
 /* 3x below what the stage measures with the live verse on it, and above the
    zero a blank one paints; a substituted font would have to lose two thirds of
    its coverage to trip it. */
 const MIN_STAGE_INK = 0.001;
 const MAX_STAGE_INK = 0.85;
-
-function lumaAt(buffer, index) {
-  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
-}
-
-function inkShare(buffer) {
-  let ink = 0;
-  let pixels = 0;
-  for (let i = 0; i < buffer.length; i += 4) {
-    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
-    pixels += 1;
-  }
-  return ink / Math.max(1, pixels);
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);

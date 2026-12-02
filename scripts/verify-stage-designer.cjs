@@ -27,6 +27,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, ipcMain } = require('electron');
 
+const { inkShare } = require('./lib/ink.cjs');
+
 const distEntry = path.resolve(__dirname, '../dist/stage-designer.html');
 const outDir = path.join(process.cwd(), 'artifacts', 'stage-designer');
 
@@ -65,26 +67,11 @@ const SNAPSHOT = {
    presence is step 2's job (liveText). This step says the region actually
    composited a painted stage — visible, not covered, not a white page — which
    is what the old 64x64 average of the whole window could never say. */
-const GLYPH_LUMA = 200;
 /* Between a blank stage's chrome (0.082%) and its drawn verse (0.58%): 2.4x
    above the one, 2.9x below the other. The old 0.5% left a substituted or
    thinner font only 15% of headroom before it failed a canvas that painted. */
 const MIN_STAGE_INK = 0.002;
 const MAX_STAGE_INK = 0.85;
-
-function lumaAt(buffer, index) {
-  return (buffer[index] * 0.2126) + (buffer[index + 1] * 0.7152) + (buffer[index + 2] * 0.0722);
-}
-
-function inkShare(buffer) {
-  let ink = 0;
-  let pixels = 0;
-  for (let i = 0; i < buffer.length; i += 4) {
-    if (lumaAt(buffer, i) >= GLYPH_LUMA) ink += 1;
-    pixels += 1;
-  }
-  return ink / Math.max(1, pixels);
-}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
