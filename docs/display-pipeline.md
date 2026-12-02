@@ -203,8 +203,11 @@ It runs, in order:
 - `verify:fonts-render`
 
 For the broader pre-merge pass, `npm run verify:all` runs the Bible, import,
-NDI (`verify:ndi` for bundling and `verify:ndi-feed-clean` for the clean-feed
-switch), font, media, slide-parity, song-arrange and live-scripture checks plus
+NDI (`verify:ndi` for bundling, `verify:ndi-feed-clean` for the clean-feed
+switch, `verify:ndi-feed-blank` for the burst, and `verify:ndi-quit`, which
+starts a feed, closes the main window and quits, and requires the app's own
+teardown line to show that live feed blanked on a real quit), font, media,
+slide-parity, song-arrange and live-scripture checks plus
 `verify:remote-architecture`, `verify:remote-auth`, `verify:remote-books`,
 `verify:audience-close` and `verify:shutdown`, and finishes with
 `verify:display-all`.
