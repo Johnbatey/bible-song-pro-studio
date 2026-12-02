@@ -218,7 +218,7 @@ export function StageSettingsPopover({ theme, layout, onChange, onClose, anchorR
                     ...styles.chip,
                     background: active ? 'rgba(255, 85, 0, 0.18)' : 'var(--bg-elevated)',
                     borderColor: active ? '#FF5500' : 'var(--border-primary)',
-                    color: active ? '#ffffff' : 'var(--text-secondary)',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
                 >
                   {label} {active ? '✓' : ''}
@@ -239,7 +239,7 @@ export function StageSettingsPopover({ theme, layout, onChange, onClose, anchorR
                 ...styles.chip,
                 background: fxSettings?.stageDisplayFxEnabled !== false ? 'rgba(255, 85, 0, 0.18)' : 'var(--bg-elevated)',
                 borderColor: fxSettings?.stageDisplayFxEnabled !== false ? '#FF5500' : 'var(--border-primary)',
-                color: fxSettings?.stageDisplayFxEnabled !== false ? '#ffffff' : 'var(--text-secondary)',
+                color: fxSettings?.stageDisplayFxEnabled !== false ? 'var(--text-primary)' : 'var(--text-secondary)',
                 width: '100%',
                 justifyContent: 'center',
               }}
