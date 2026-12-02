@@ -59,11 +59,6 @@ function addAppListener(event, fn) {
   appListeners.set(event, list);
 }
 
-function removeAppListener(event, fn) {
-  const list = appListeners.get(event) || [];
-  appListeners.set(event, list.filter((entry) => entry !== fn));
-}
-
 function emitApp(event, ...args) {
   let prevented = false;
   const eventObject = { preventDefault() { prevented = true; } };
@@ -79,13 +74,6 @@ const app = {
   requestSingleInstanceLock: () => true,
   whenReady: () => Promise.resolve(),
   on: addAppListener,
-  once: (event, fn) => {
-    const wrapped = (...args) => { removeAppListener(event, wrapped); fn(...args); };
-    addAppListener(event, wrapped);
-  },
-  off: removeAppListener,
-  removeListener: removeAppListener,
-  removeAllListeners: (event) => { if (event) appListeners.delete(event); else appListeners.clear(); },
   exit: noop,
   getVersion: () => '0.0.0-test',
   getPath: () => userData,
@@ -307,22 +295,19 @@ async function run() {
   assert.equal(designer.isVisible(), false, 'the designer should be hidden after closing');
 
   main.close();
-  await waitFor(() => app.quitCalls > 0, { timeout: 2000 });
+  const quitCalled = await waitFor(() => app.quitCalls > 0, { timeout: 2000 });
   /* The NDI flush lives on will-quit and holds the quit: it prevents the first
      one, then quits again on a later task. Waiting for that second visit is what
      makes this a check of the hand-off rather than of quit() having been called
      at all — the hang this guards against is a held quit that never resumes. */
-  await waitFor(() => app.eventCounts['will-quit'] >= 2, { timeout: 3000 });
+  const quitReturned = await waitFor(() => app.eventCounts['will-quit'] >= 2, { timeout: 3000 });
   await wait(150);
 
   assert.equal(app.isQuitting, true, 'app.isQuitting must be set before the teardown chain');
-  assert.ok(app.quitCalls > 0, 'app.quit() was never called');
-  assert.ok(app.eventCounts['will-quit'] >= 1,
-    'will-quit never ran: the handler the NDI flush lives on was never reached');
+  assert.ok(quitCalled, 'app.quit() was never called');
   assert.equal(app.quitPrevented, 1,
     `the first quit must be held for the NDI flush (prevented ${app.quitPrevented} time(s))`);
-  assert.ok(app.eventCounts['will-quit'] >= 2,
-    'the held quit never came back: will-quit prevented it and nothing quit again');
+  assert.ok(quitReturned, `the quit held for the NDI flush never came back (will-quit reached ${app.eventCounts['will-quit'] || 0} time(s))`);
   assert.equal(designer.isDestroyed(), true, 'the hidden prewarmed designer was left open');
   const survivors = windows.filter((win) => !win.isDestroyed());
   assert.equal(survivors.length, 0, 'windows survived shutdown: ' + survivors.map((win) => win.url).join(', '));

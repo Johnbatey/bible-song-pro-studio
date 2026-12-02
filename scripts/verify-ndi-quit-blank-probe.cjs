@@ -63,7 +63,6 @@ async function run() {
   /* Let frames reach the sender, so the feed is genuinely live when the quit
      starts rather than starting and stopping inside one tick. */
   await wait(1500);
-  console.log('[CI] feed live');
 
   console.log('[CI] closing main window with the feed live');
   main.close();
@@ -71,13 +70,6 @@ async function run() {
      quit its Windows handler sends itself. Where the app is already quitting,
      the extra quit is ignored — as it is in Electron. */
   setTimeout(() => { try { app.quit(); } catch (_) {} }, 600);
-
-  /* If the process is still here later, say so with the window count: a held
-     quit that never resumes looks exactly like this line. */
-  setTimeout(() => {
-    const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
-    console.log(`[CI] still running 5s after the quit; ${open.length} window(s) open`);
-  }, 5000).unref();
 }
 
 run().catch((err) => {

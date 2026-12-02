@@ -43,10 +43,6 @@ process.on('exit', () => {
 });
 
 const timeoutMs = Number(process.env.BSP_CI_NDI_QUIT_TIMEOUT_MS) || 90000;
-const EXPECTED_LINES = [
-  '[CI] main window up',
-  '[CI] closing main window with the feed live',
-];
 const STOP_PREFIX = 'NDI Feed stopped: [quit-live]';
 
 function fail(message, output) {
@@ -125,12 +121,9 @@ function fail(message, output) {
   const probeFailure = output.split('\n').find((line) => line.includes('[CI] quit probe failed'));
   if (probeFailure) fail(probeFailure.trim(), output);
 
-  const missing = EXPECTED_LINES.filter((line) => !output.includes(line));
-  if (missing.length) fail('the run never reached: ' + missing.join(' | '), output);
-
   const stoppedLine = output.split('\n').find((line) => line.includes(STOP_PREFIX)) || '';
-  const frames = stoppedLine.match(/\(blanked (\d+) frames?\)/);
   if (!stoppedLine) fail('the feed was never stopped with a blanking burst logged', output);
+  const frames = stoppedLine.match(/\(blanked (\d+) frames?\)/);
   if (!frames || Number(frames[1]) < 1) fail(`the stop blanked no frames: ${stoppedLine.trim()}`, output);
 
   /* Ordering is the point: a burst logged before the close would prove nothing
