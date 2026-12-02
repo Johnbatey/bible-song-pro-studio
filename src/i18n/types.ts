@@ -206,6 +206,8 @@ export type MessageKey =
   | 'settings.output.ndiTitle'
   | 'settings.output.ndiSub'
   | 'settings.output.ndiRuntimeMissing'
+  | 'settings.output.ndiSuppressTitle'
+  | 'settings.output.ndiSuppressSub'
   | 'settings.output.ndiSourceName'
   | 'settings.output.ndiFps'
   | 'settings.output.ndiFps15'

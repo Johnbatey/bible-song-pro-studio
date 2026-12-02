@@ -197,6 +197,8 @@ export const en: MessageCatalog = {
   'settings.output.ndiTitle': 'NDI® Network Video Output',
   'settings.output.ndiSub': 'Publish program output live over local network for OBS, vMix, and NDI receivers',
   'settings.output.ndiRuntimeMissing': 'The NDI runtime is not installed on this computer, so there is nothing to publish to.',
+  'settings.output.ndiSuppressTitle': 'Keep Standby, Logo and Blackout off the NDI Feed',
+  'settings.output.ndiSuppressSub': 'Standby, the logo on it and blackout clear the NDI feed instead of showing on it, so the feed stays clean and transparent under an OBS lower third. Live verses and songs still go out.',
   'settings.output.ndiSourceName': 'NDI Source Name',
   'settings.output.ndiFps': 'Target Frame Rate',
   'settings.output.ndiFps15': '15 FPS (Standard)',

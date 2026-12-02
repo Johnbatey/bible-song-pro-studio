@@ -197,6 +197,8 @@ export const es: MessageCatalog = {
   'settings.output.ndiTitle': 'Salida de vídeo en red NDI®',
   'settings.output.ndiSub': 'Publicar salida Program en vivo por red local para OBS, vMix y receptores NDI',
   'settings.output.ndiRuntimeMissing': 'El runtime NDI no está instalado en este equipo, no hay nada que publicar.',
+  'settings.output.ndiSuppressTitle': 'Mantener la espera, el logo y el blackout fuera del flujo NDI',
+  'settings.output.ndiSuppressSub': 'La tarjeta de espera, su logo y el blackout limpian el flujo NDI en lugar de mostrarse en él, así que el flujo queda limpio y transparente bajo un lower third de OBS. Los versículos y canciones en directo siguen saliendo.',
   'settings.output.ndiSourceName': 'Nombre de fuente NDI',
   'settings.output.ndiFps': 'Framerate objetivo',
   'settings.output.ndiFps15': '15 FPS (Estándar)',

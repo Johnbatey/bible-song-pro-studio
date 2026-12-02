@@ -99,6 +99,7 @@ const bibleService = require('./bible-service.cjs');
 const { createTranscriptionService } = require('./transcription-service.cjs');
 const { createVerseDetectionService } = require('./verse-detection-service.cjs');
 const { createNdiService, DEFAULT_NDI_NAME } = require('./ndi-service.cjs');
+const { applyStreamCleanliness, SUPPRESS_SETTING } = require('./ndi-stream-state.cjs');
 const { createSessionHistoryService } = require('./session-history-service.cjs');
 const { createSongImportService } = require('./song-import-service.cjs');
 const { createAppStoreService } = require('./app-store-service.cjs');
@@ -565,6 +566,13 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
   const cloned = { ...baseState };
   const contentFilter = feedConfig.contentFilter || 'all';
   const renderMode = feedConfig.renderMode || 'follow_program';
+  /* The clean-feed rule itself lives in ndi-stream-state.cjs so its branches can
+     be pinned without booting Electron; this is only where it is applied. */
+  const suppressBranding = settingsService?.get(SUPPRESS_SETTING) === true;
+  const finish = (state) => applyStreamCleanliness(state, {
+    suppressBranding,
+    wasBlackedOut: baseState.blackout === true,
+  });
 
   // Content filtering logic
   const sceneType = cloned.scene?.type || (cloned.displayVerse || cloned.verse ? 'bible' : (cloned.lyrics ? 'song' : ''));
@@ -584,7 +592,7 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
   }
 
   if (!allowContent && cloned.scene) {
-    return {
+    return finish({
       ...cloned,
       scene: null,
       verse: null,
@@ -598,7 +606,7 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
       bgCustomImage: null,
       bgVideo: null,
       bgMotion: null,
-    };
+    });
   }
 
   // Render Mode Overrides
@@ -628,7 +636,10 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
     Object.assign(cloned, bgFields);
   }
 
-  return cloned;
+  /* Last, so it outranks the forced-mode ground above: when the switch is on and
+     there is nothing for the stream to show, this is what leaves the frame
+     empty rather than themed. */
+  return finish(cloned);
 }
 
 function createNdiFeedWindow(feed) {
@@ -2672,7 +2683,16 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('ndi:getFeeds', async () => {
     const feeds = settingsService?.get('ndiFeeds') || [];
-    return { ok: true, feeds };
+    return { ok: true, feeds, suppressBranding: settingsService?.get('ndiSuppressBranding') === true };
+  });
+
+  ipcMain.handle('ndi:setSuppressBranding', async (_, suppress) => {
+    settingsService?.set({ ndiSuppressBranding: Boolean(suppress) });
+    /* Feed windows repaint only when state is pushed, and this switch changes how
+       state is transformed rather than the state itself. Push once so an open
+       feed drops its standby card the moment the operator flips the switch. */
+    broadcastDisplayState();
+    return { ok: true, suppressBranding: Boolean(suppress) };
   });
 
   ipcMain.handle('desktop:get-sources', async (_e, opts = { types: ['window', 'screen'] }) => {

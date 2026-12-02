@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('BSP', {
     stopFeed: (feedId) => ipcRenderer.invoke('ndi:stopFeed', feedId),
     saveFeeds: (feeds) => ipcRenderer.invoke('ndi:saveFeeds', feeds),
     getFeeds: () => ipcRenderer.invoke('ndi:getFeeds'),
+    setSuppressBranding: (suppress) => ipcRenderer.invoke('ndi:setSuppressBranding', suppress),
   },
 
   session: {

@@ -500,6 +500,8 @@ export interface AppSettings {
   audioMonoMixdown?: boolean;
   /** Configured NDI output streams (e.g. Lower-Third OBS, Main Program). */
   ndiFeeds?: NdiOutputFeed[];
+  /** Keep standby, its logo and blackout off the NDI feed so an overlay stays clean. */
+  ndiSuppressBranding?: boolean;
 }
 
 /** 'auto' lets Whisper detect the language per utterance. */
@@ -520,6 +522,7 @@ export interface AppSettingsPatch {
   audioMasterVolume?: number;
   audioMonoMixdown?: boolean;
   ndiFeeds?: NdiOutputFeed[];
+  ndiSuppressBranding?: boolean;
 }
 
 export interface ObsStatus {
@@ -896,7 +899,9 @@ declare global {
         startFeed: (feed: NdiOutputFeed) => Promise<{ ok: boolean; error?: string; status?: NdiFeedStatus }>;
         stopFeed: (feedId: string) => Promise<{ ok: boolean; status?: NdiFeedStatus }>;
         saveFeeds: (feeds: NdiOutputFeed[]) => Promise<{ ok: boolean }>;
-        getFeeds: () => Promise<{ ok: boolean; feeds: NdiOutputFeed[] }>;
+        getFeeds: () => Promise<{ ok: boolean; feeds: NdiOutputFeed[]; suppressBranding?: boolean }>;
+        /** Standby, its logo and blackout clear the NDI feed instead of painting it. */
+        setSuppressBranding: (suppress: boolean) => Promise<{ ok: boolean; suppressBranding: boolean }>;
       };
       session: {
         start: (payload?: { name?: string }) => Promise<any>;

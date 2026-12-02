@@ -41,6 +41,12 @@ const DEFAULTS = {
       transparentBg: false,
     },
   ],
+  /* Keep the room's own furniture off the NDI wire: on by default, because the
+     common way this feed is used is keyed over camera in OBS, where a waiting
+     card or a black fill covers the production. Standby, the standby logo and
+     blackout clear the feed instead of painting it; everything that is actually
+     program content still goes out. The switch is in Settings → Output. */
+  ndiSuppressBranding: true,
 };
 
 /**

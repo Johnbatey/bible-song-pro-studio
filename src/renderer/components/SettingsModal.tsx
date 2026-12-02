@@ -374,6 +374,9 @@ export function SettingsModal() {
     },
   ]);
   const [ndiLoadingFeeds, setNdiLoadingFeeds] = useState<Record<string, boolean>>({});
+  /* Global to every feed, read from main because main is what applies it when it
+     transforms state for a feed window. */
+  const [ndiSuppressBranding, setNdiSuppressBranding] = useState(false);
 
   const refreshNdiStatus = useCallback(() => {
     window.BSP?.ndi?.status?.().then((st) => setNdiStatus(st)).catch(() => {});
@@ -381,11 +384,16 @@ export function SettingsModal() {
 
   useEffect(() => {
     window.BSP?.ndi?.getFeeds?.().then((res) => {
-      if (res?.ok && Array.isArray(res.feeds) && res.feeds.length > 0) {
-        setNdiFeeds(res.feeds);
-      }
+      if (!res?.ok) return;
+      if (Array.isArray(res.feeds) && res.feeds.length > 0) setNdiFeeds(res.feeds);
+      if (typeof res.suppressBranding === 'boolean') setNdiSuppressBranding(res.suppressBranding);
     }).catch(() => {});
   }, []);
+
+  const toggleNdiSuppressBranding = async (suppress: boolean) => {
+    setNdiSuppressBranding(suppress);
+    await window.BSP?.ndi?.setSuppressBranding?.(suppress).catch(() => {});
+  };
 
   useEffect(() => {
     refreshNdiStatus();
@@ -1398,6 +1406,25 @@ export function SettingsModal() {
                         + Add Custom NDI Stream
                       </button>
                     </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '10px 12px',
+                      background: 'rgba(56, 189, 248, 0.06)',
+                      border: '1px solid rgba(56, 189, 248, 0.22)',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={modalStyles.rowTitle}>{t('settings.output.ndiSuppressTitle')}</div>
+                      <div style={modalStyles.rowSub}>{t('settings.output.ndiSuppressSub')}</div>
+                    </div>
+                    <AppleToggle checked={ndiSuppressBranding} onChange={toggleNdiSuppressBranding} />
                   </div>
 
                   {ndiStatus?.available === false && (

@@ -1,83 +1,83 @@
 # Issue #25 — standby branding reaches the NDI/OBS feed
 
-Not a defect: the console cannot currently express "logo on the projector, nothing on
-the stream". This note records why, and two ways out, for a decision before any code
-changes.
+**Resolved.** A single switch keeps standby, the standby logo and blackout off
+the NDI feed, and it is on by default. This note keeps the diagnosis, records
+what shipped, and says what was deliberately not built.
 
-## What happens today
+## The problem
 
-- `standbyMedia` is a single value in the renderer store (`src/renderer/stores/appStore.ts`,
-  `showStandbyBrand` and `standbyMedia`), not per output.
-- `App.tsx` sends it in one state payload (`showStandbyBrand`, `standbyMedia`) with the
-  rest of the display state; main broadcasts that same payload to the projector window,
-  the stage displays and every NDI feed.
-- `ProgramSurface.tsx` (~1164) paints `standbyMedia` full-bleed whenever no scene is live.
-  That component is what both the audience display and the NDI output render, so any
-  standby treatment is, by construction, the same on both.
-- `showStandbyBrand: false` gives black rather than the logo — still opaque, so an OBS
-  browser source sees a black rectangle over any video it is layered onto.
-- The seam that already exists: `transformDisplayStateForFeed()` in `main.cjs` rewrites
-  the display state per NDI feed (it is how `contentFilter` works), so a per-feed answer
-  has somewhere to live without forking the renderer.
+- `standbyMedia` is one value in the renderer store (`showStandbyBrand` and
+  `standbyMedia`), not per output.
+- `App.tsx` sends both in the display payload; main broadcasts that payload to
+  the projector, the stage displays and every NDI feed.
+- `ProgramSurface.tsx` paints `standbyMedia` full-bleed whenever no scene is
+  live, and `{state.blackout && <div className="program-blackout" />}` over
+  whatever is. The audience display and the NDI output render that component,
+  so any standby or blackout treatment was, by construction, identical on both.
+- A church keying the NDI feed over a camera in OBS therefore got a waiting card
+  or a black rectangle on top of its production — the one thing an overlay must
+  never do. `showStandbyBrand: false` did not help: plain black is still opaque.
 
-## Design 1 — per-output standby state
+## What shipped
 
-Give standby branding its own small state model with one entry per output class:
+One global setting, `ndiSuppressBranding` in `src/electron/settings-service.cjs`
+(**on by default**), surfaced in Settings → Output at the top of the NDI block
+and named "Keep Standby, Logo and Blackout off the NDI Feed" in en/fr/es/pt.
 
-```ts
-standbyBranding: { audience: boolean; ndi: boolean }   // or per feed id
-```
+It is applied where feeds are already rewritten rather than by forking the
+renderer: `transformDisplayStateForFeed()` in `main.cjs` ends with
+`applyStreamCleanliness()` from `src/electron/ndi-stream-state.cjs`, on **both**
+of its exits (the content-filtered one and the normal one) and after the forced
+`renderMode` ground, so a forced mode cannot paint a background back on.
 
-- `ProgramSurface` takes the flag for the output it is rendering (a prop, or an output
-  kind already present in state).
-- `App.tsx` keeps sending both flags; `transformDisplayStateForFeed()` resolves the feed's
-  value — feed override first, then the global setting — before the feed window paints.
-- Settings gains two switches where the single "standby branding" switch is today: what
-  the room sees, and what the stream sees.
+With the switch on:
 
-**Pros.** Says exactly what operators ask for: brand the room, leave the stream clean. The
-projector keeps its card, OBS keeps only its own lower thirds. Survives independent of
-whether the browser source is transparent. The per-feed transform already exists.
+| State on the room's screens | What the NDI feed sends |
+| --- | --- |
+| Standby card, with or without the logo | nothing — no card, no ground; the window is transparent, so the frame is alpha |
+| Blackout | nothing — blackout is stripped **and** the scene it was hiding is cleared, because a feed still carrying the verse would put on air what the operator just took down |
+| Nothing live, no branding set | nothing |
+| Live verse, song, slide or alert | unchanged, backgrounds included; standby and blackout fields are still cleared |
 
-**Cons.** A real state-model change: store shape, the sendState payload, the state type in
-`ProgramSurface`, the feed transform, and the settings UI all move together. Feed-level
-overrides invite a precedence question (feed overrides global, or replaces it?). More
-settings for something most churches set once. NDI output itself is a captured surface, so
-"the NDI feed is clean" still needs the feed's renderer to paint nothing — the flag has to
-reach the window, not just the state.
+With the switch off, `applyStreamCleanliness()` returns the state it was given —
+the same object, not a copy — so an install that never touches the switch behaves
+exactly as before.
 
-## Design 2 — transparent when idle
+Flipping it takes effect immediately: `ndi:setSuppressBranding` persists the key
+and calls `broadcastDisplayState()`, so an open feed drops its card at once.
 
-Render nothing (no card, no black fill) when no scene is live, relying on the display
-window's existing `transparent: true`.
+## Consequences to know
 
-- `ProgramSurface` drops the idle background entirely when `showStandbyBrand` is off.
-- The audience display's own `body`/root background must become transparent for the window,
-  and `backgroundColor` in the display `BrowserWindow` options must allow alpha.
+- The default suits the common NDI use — an overlay keyed over camera. A church
+  using the feed as its **full-frame program** source into OBS loses the black
+  during standby and blackout (its source goes transparent); those users turn
+  the switch off. That is why it is a switch and not unconditional behaviour.
+- Blackout on the feed means *empty*, not *black*. That is the same thing as
+  "nothing on air" for an overlay, and the opposite of what a program-mirroring
+  feed wants, which is the trade-off the switch names.
+- The projector is untouched: the room keeps its card and its black.
 
-**Pros.** Tiny: one component and one stylesheet, no state-model change, no new settings,
-no per-output precedence to explain. Gives OBS a genuinely keyable source — anything under
-the browser source shows through between items, which is what a "no branding on stream"
-user actually wants.
+## What was considered and not built
 
-**Cons.** The projector is the same window type, so the room also loses its black — on a
-window with alpha, "nothing" can mean the desktop showing through the projector, which is
-worse than black. It changes behaviour for everyone currently relying on the idle card, and
-it only helps outputs that can composite alpha; an NDI feed without alpha support would
-still be black on the receiving side. It also conflates two settings ("show the logo" and
-"be transparent") that operators may want independently.
+- **Design 2 — transparent when idle everywhere.** `ProgramSurface` would drop
+  its idle fill and the display window would have to allow alpha for the room
+  too. The projector is the same window type, so the sanctuary would show the
+  desktop through it — worse than black — and every install relying on the idle
+  card would change behaviour at once.
+- **Per-feed override.** The reported case is one feed; feed-level precedence
+  (override or replace?) is more UI and more explanation for a setting most
+  churches set once. The transform already has a per-feed seam if that changes.
 
-## What to decide
+## Verification
 
-1. Is the request "the stream should carry no branding" (Design 1) or "the stream should be
-   see-through between items" (Design 2)? They are different features and a church may want
-   both.
-2. If Design 1: is the choice global (audience vs NDI) or per feed? Global is much less code
-   and covers the reported case.
-3. If Design 2: what should the projector show when the browser source is transparent — a
-   forced black fill for the projector window only, or the same transparency (and therefore
-   the desktop)?
-
-Either way the change lands in the renderer plus the display state payload, not in the NDI
-capture path, so it can be tested on a normal projector window before touching a real OBS
-session.
+- `npm run verify:ndi-feed-clean` (`scripts/verify-ndi-feed-clean.cjs`) pins the
+  branches in plain Node, with no Electron: switch off keeps standby and blackout
+  intact and returns the same object; switch on empties standby, empties blackout
+  over a live verse, and still carries a live verse or song with its backgrounds;
+  no case mutates its input. It also reads `settings-service.cjs`, `main.cjs` and
+  the renderer types, so a default flipped back to off, a transform exit that
+  stops cleaning, or a second copy of the rule in main all fail the run.
+- Checked by hand on a real feed window: with the switch off the feed painted the
+  standby logo; with it on the same state left the window empty
+  (`rgba(0,0,0,0)`); blackout over a live verse sent neither text nor a black
+  layer; a live verse with no blackout still painted its lower third.

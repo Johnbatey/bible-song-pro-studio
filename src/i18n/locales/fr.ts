@@ -197,6 +197,8 @@ export const fr: MessageCatalog = {
   'settings.output.ndiTitle': 'Sortie vidéo réseau NDI®',
   'settings.output.ndiSub': 'Publier la sortie Program en live sur le réseau local pour OBS, vMix et récepteurs NDI',
   'settings.output.ndiRuntimeMissing': 'Le runtime NDI n’est pas installé sur cet ordinateur, rien à publier.',
+  'settings.output.ndiSuppressTitle': 'Garder la veille, le logo et le blackout hors du flux NDI',
+  'settings.output.ndiSuppressSub': 'La carte veille, son logo et le blackout effacent le flux NDI au lieu de s’y afficher : le flux reste net et transparent sous un bandeau OBS. Les versets et chants en direct continuent d’être diffusés.',
   'settings.output.ndiSourceName': 'Nom de source NDI',
   'settings.output.ndiFps': 'Fréquence d’images cible',
   'settings.output.ndiFps15': '15 FPS (Standard)',
