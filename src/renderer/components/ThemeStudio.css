@@ -919,8 +919,10 @@
   white-space: nowrap;
 }
 
-/* Narrow windows: keep the whole bar on one row by dropping the captions. */
-@media (max-width: 1360px) {
+/* Narrow windows: keep the whole bar on one row by dropping the captions.
+   The widest captions (Spanish) need 739 px of content, which the canvas
+   only offers from a 1430 px window up, so 1429 and below would wrap. */
+@media (max-width: 1429px) {
   .studio-footer-label {
     display: none;
   }
