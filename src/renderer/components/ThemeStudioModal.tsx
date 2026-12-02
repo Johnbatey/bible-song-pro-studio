@@ -1743,7 +1743,7 @@ export function ThemeStudioModal() {
             })()}
           </div>
 
-          {/* 3. BOTTOM CANVAS BAR: DOUBLE HEIGHT WITH PRO STROKE SWITCHERS */}
+          {/* 3. BOTTOM CANVAS BAR: SURFACE AND CONTENT SWITCHERS */}
           <div
             className="studio-canvas-footer"
             onPointerDown={(e) => e.stopPropagation()}
@@ -1751,9 +1751,6 @@ export function ThemeStudioModal() {
           >
             {/* Mode Switcher: Full Screen vs Lower Third */}
             <div className="studio-footer-group">
-              <span className="studio-footer-label">
-                {t('theme.displayMode')}
-              </span>
               <div className="studio-footer-pill">
                 <button
                   type="button"
@@ -1788,9 +1785,6 @@ export function ThemeStudioModal() {
 
             {/* Sample Content Switcher: Bible vs Song Lyrics */}
             <div className="studio-footer-group">
-              <span className="studio-footer-label">
-                {t('theme.contentMode')}
-              </span>
               <div className="studio-footer-pill">
                 <button
                   type="button"
@@ -1827,6 +1821,8 @@ export function ThemeStudioModal() {
                 onClick={toggleLinkBibleSong}
                 className={`studio-footer-link-btn ${isLinked ? 'linked' : 'unlinked'}`}
                 title={isLinked ? t('theme.linkTitleLinked') : t('theme.linkTitleIndependent')}
+                aria-label={isLinked ? t('theme.linkTitleLinked') : t('theme.linkTitleIndependent')}
+                aria-pressed={isLinked}
               >
                 {isLinked ? (
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -1840,7 +1836,6 @@ export function ThemeStudioModal() {
                     <line x1="2" y1="2" x2="22" y2="22" />
                   </svg>
                 )}
-                <span>{isLinked ? t('theme.linked') : t('theme.independent')}</span>
               </button>
             </div>
           </div>
