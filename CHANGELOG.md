@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.5.0] - 2026-12-02
+
+### Added
+- **Bible Book-Name Autocomplete**: The desk and phone remote suggest book names while a reference is typed, and the remote lists the books a part-typed name could become.
+- **Horizontal Dual Bible Layout**: Two translations can be shown side by side horizontally on the program surface.
+- **Scripture Auto-Shrink and Readability Warning**: Verses fit both the width and height of the frame, and the Theme Studio and dock warn when the fit shrinks past a readable size, naming the cause and the resulting px value.
+- **System Font Detection and Global Typing Font**: Installed fonts are detected for the font pickers, and one global setting governs the typing font for lyrics and inputs.
+- **Vertical Roll Ticker**: The ticker gains a vertical roll mode alongside its 60fps smooth rendering and speed slider, and a continuous ticker stays on air until it is stopped.
+- **Translation Management**: Bible translations can be managed in place, and SQLite Bible translations import correctly.
+
+### Changed
+- **Shared Service Naming**: Service naming, renaming and the End confirmation now behave the same on the phone remote and the desktop.
+- **Light Mode on Theme Tokens**: Light mode is drawn from the theme's own tokens instead of white washes.
+- **Theme Studio Chrome**: Labels remain readable in every locale, the studio bottom bar fits on one row, and stage style chips are written in theme ink.
+- **Alert Crawl Speed**: Crawling alerts run at one reading speed and ease off screen instead of being cut.
+- **Multilingual Localization Update**: Readability pill wording is shared across English (`en`), Spanish (`es`), French (`fr`) and Portuguese (`pt`), and the new 3.5.0 controls are translated.
+- **Verification & CI Hardening**: `verify:all` now runs the Bible import check; CI runs the real app on Windows and requires the process to exit (#24); `npm install` no longer fails on the unpublished CUDA tarball, with the CUDA provider staying an explicit opt-in; and display checks report a headless runner from one shared helper instead of passing a failed setup as a headless pass.
+
+### Fixed
+- **Fixed Bible Import Edge Cases**: XML book names are read as names rather than numbers, and imported Bible files are no longer orphaned.
+- **Fixed Remote Book Shelf**: Book chips repaint when the translation changes and stay open after a name is picked.
+- **Fixed Scripture Overflow**: Scripture is kept inside the frame when auto-shrink is off.
+- **Fixed Media Playback**: Video playback and the volume slider were repaired, and PowerPoint decks now reveal line by line.
+- **Fixed Window Shutdown**: Closing the main window closes every window and quits the app, including a prewarmed designer window that could survive as a second instance.
+- **Fixed Windows 11 Exit Cleanup**: The app now exits cleanly on Windows 11.
+
+---
+
 ## [3.4.0] - 2026-09-26
 
 ### Added

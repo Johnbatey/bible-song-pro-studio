@@ -89,7 +89,7 @@ const electronStub = {
     whenReady: () => Promise.resolve(),
     quit() {},
     on() {},
-    getVersion: () => '3.4.0-test',
+    getVersion: () => '3.5.0-test',
     getPath: () => userData,
     getAppPath: () => process.cwd(),
   },
