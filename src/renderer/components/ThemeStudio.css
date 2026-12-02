@@ -910,6 +910,15 @@
   gap: 8px;
 }
 
+.studio-footer-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .studio-footer-pill {
   display: flex;
   align-items: center;

@@ -1751,6 +1751,9 @@ export function ThemeStudioModal() {
           >
             {/* Mode Switcher: Full Screen vs Lower Third */}
             <div className="studio-footer-group">
+              <span className="studio-footer-label">
+                {t('theme.displayMode')}
+              </span>
               <div className="studio-footer-pill">
                 <button
                   type="button"
@@ -1785,6 +1788,9 @@ export function ThemeStudioModal() {
 
             {/* Sample Content Switcher: Bible vs Song Lyrics */}
             <div className="studio-footer-group">
+              <span className="studio-footer-label">
+                {t('theme.contentMode')}
+              </span>
               <div className="studio-footer-pill">
                 <button
                   type="button"
