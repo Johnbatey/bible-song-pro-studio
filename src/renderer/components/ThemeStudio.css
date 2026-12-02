@@ -919,6 +919,13 @@
   white-space: nowrap;
 }
 
+/* Narrow windows: keep the whole bar on one row by dropping the captions. */
+@media (max-width: 1360px) {
+  .studio-footer-label {
+    display: none;
+  }
+}
+
 .studio-footer-pill {
   display: flex;
   align-items: center;
