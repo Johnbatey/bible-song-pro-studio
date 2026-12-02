@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { flushBlankFrames } = require('./ndi-blank-frame.cjs');
 
 let koffiModule = null;
 let koffiLoadError = null;
@@ -498,7 +499,17 @@ function createNdiService() {
     return true;
   }
 
-  function stopFeed(feedId) {
+  /**
+   * Stops a feed, but not before blanking the wire.
+   *
+   * A receiver that loses its sender keeps the last frame and holds it: stopping
+   * the feed used to leave the verse on OBS with nothing behind it. So the last
+   * thing sent is a burst of transparent frames at the feed's own rate, and only
+   * then is the sender destroyed. Async for exactly that reason — the frames
+   * have to be paced for the receiver to take one, so callers await this before
+   * treating the feed as gone (and before quitting the app).
+   */
+  async function stopFeed(feedId) {
     const feed = activeFeeds.get(feedId);
     if (!feed) return { ok: true, status: status() };
 
@@ -506,20 +517,30 @@ function createNdiService() {
       clearInterval(feed.captureTimer);
       feed.captureTimer = null;
     }
+    let blankedFrames = 0;
     if (feed.sendInstance && api) {
+      try {
+        blankedFrames = await flushBlankFrames({
+          width: feed.width,
+          height: feed.height,
+          fps: feed.fps,
+          send: (buffer) => sendVideoFrame(feed.sendInstance, buffer, feed.width, feed.height, feed.fps),
+        });
+      } catch { /* the sender may already be gone */ }
       try { api.sendDestroy(feed.sendInstance); } catch { /* ignore */ }
     }
     feed.sendInstance = null;
     feed.displayWindow = null;
     activeFeeds.delete(feedId);
-    console.log(`NDI Feed stopped: [${feedId}] "${feed.name}"`);
-    return { ok: true, status: status() };
+    console.log(`NDI Feed stopped: [${feedId}] "${feed.name}" (blanked ${blankedFrames} frame${blankedFrames === 1 ? '' : 's'})`);
+    return { ok: true, blankedFrames, status: status() };
   }
 
-  function stopAll() {
-    for (const feedId of Array.from(activeFeeds.keys())) {
-      stopFeed(feedId);
-    }
+  async function stopAll() {
+    /* Parallel, not one after another: each feed blanks for the same beat and
+       quitting must not take that beat once per feed. The quit path budgets
+       one flush, not one per stream. */
+    await Promise.all(Array.from(activeFeeds.keys()).map((feedId) => stopFeed(feedId)));
     return { ok: true, status: status() };
   }
 
@@ -562,8 +583,8 @@ function createNdiService() {
     return stopAll();
   }
 
-  function destroy() {
-    stopAll();
+  async function destroy() {
+    await stopAll();
     if (api) {
       try { api.destroy(); } catch { /* already gone */ }
     }

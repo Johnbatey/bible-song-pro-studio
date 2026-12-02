@@ -100,6 +100,7 @@ const { createTranscriptionService } = require('./transcription-service.cjs');
 const { createVerseDetectionService } = require('./verse-detection-service.cjs');
 const { createNdiService, DEFAULT_NDI_NAME } = require('./ndi-service.cjs');
 const { applyStreamCleanliness, SUPPRESS_SETTING } = require('./ndi-stream-state.cjs');
+const { DEFAULT_BLANK_FLUSH_MS } = require('./ndi-blank-frame.cjs');
 const { createSessionHistoryService } = require('./session-history-service.cjs');
 const { createSongImportService } = require('./song-import-service.cjs');
 const { createAppStoreService } = require('./app-store-service.cjs');
@@ -2645,8 +2646,10 @@ app.whenReady().then(async () => {
     return r || { ok: false, error: 'NDI service unavailable' };
   });
 
-  ipcMain.handle('ndi:stop', () => {
-    const r = ndiService?.stopAll() || { ok: true };
+  ipcMain.handle('ndi:stop', async () => {
+    /* Awaited: stopping blanks the wire first (see ndi-service.stopFeed), and the
+       windows must not go away before that has had its beat. */
+    const r = (await ndiService?.stopAll()) || { ok: true };
     for (const win of ndiFeedWindows.values()) {
       if (win && !win.isDestroyed()) win.close();
     }
@@ -2664,7 +2667,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('ndi:stopFeed', async (_, feedId) => {
-    const r = ndiService?.stopFeed(feedId);
+    const r = (await ndiService?.stopFeed(feedId)) || { ok: true };
     const win = ndiFeedWindows.get(feedId);
     if (win && !win.isDestroyed()) {
       win.close();
@@ -3482,7 +3485,8 @@ app.on('window-all-closed', () => {
      will-quit. */
   if (process.platform === 'darwin') return;
   deepgramService?.destroy();
-  ndiService?.destroy();
+  /* NDI teardown is will-quit's, not this handler's: it has to blank the wire
+     before the sender dies, which takes longer than a quit may be held here. */
   for (const win of ndiFeedWindows.values()) {
     if (win && !win.isDestroyed()) win.close();
   }
@@ -3493,15 +3497,20 @@ app.on('window-all-closed', () => {
     httpServer?.close();
   } catch (_) {}
   app.quit();
+  /* Long enough for will-quit's NDI flush; a receiver that loses a sender keeps
+     the last frame, so cutting this short is what left a verse on OBS. */
   setTimeout(() => {
     try { process.exit(0); } catch (_) {}
-  }, 350).unref();
+  }, DEFAULT_BLANK_FLUSH_MS + 900).unref();
 });
-app.on('will-quit', () => {
+/* A sender that vanishes leaves its last frame on every receiver, so the NDI
+   teardown gets one short stay of execution: enough for the blank frames to
+   reach OBS, not enough to notice on quit. */
+let ndiQuitFlushed = false;
+app.on('will-quit', (event) => {
   appStoreService?.flush();
   deepgramService?.destroy();
   globalShortcut.unregisterAll();
-  ndiService?.destroy();
   for (const win of ndiFeedWindows.values()) {
     if (win && !win.isDestroyed()) win.close();
   }
@@ -3511,6 +3520,29 @@ app.on('will-quit', () => {
     wss?.close();
     httpServer?.close();
   } catch (_) {}
+
+  if (!ndiQuitFlushed && ndiService) {
+    ndiQuitFlushed = true;
+    event.preventDefault();
+    const cap = new Promise((resolve) => setTimeout(resolve, DEFAULT_BLANK_FLUSH_MS + 400));
+    Promise.race([Promise.resolve(ndiService.destroy()).catch(() => {}), cap])
+      .finally(() => {
+        /* On a later task, never in this one: the flush usually resolves in a
+           microtask, and a quit() issued while the prevented quit is still
+           unwinding is ignored — which left the process running with no window
+           on screen, the exact hang this check exists to catch. */
+        setTimeout(() => {
+          try { app.quit(); } catch (_) {}
+          /* If even that quit is swallowed, leave anyway: a quit that hangs is
+             worse for the operator than one that skips the last teardown. */
+          setTimeout(() => {
+            try { app.exit(0); } catch (_) {}
+          }, 1500).unref();
+        }, 0);
+      });
+    return;
+  }
+
   if (process.platform !== 'darwin') {
     setTimeout(() => {
       try { process.exit(0); } catch (_) {}

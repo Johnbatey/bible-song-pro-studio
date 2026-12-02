@@ -76,7 +76,18 @@ status bar.
   3. every window from `liveStageWindows()` over the same event — the stage
      renders the program with the same component the projector does,
   4. each NDI feed window through `transformDisplayStateForFeed(state, feed)`,
-     which applies the feed's `contentFilter` and `renderMode`.
+     which applies the feed's `contentFilter` and `renderMode`, then the
+     clean-feed rule with `ndiSuppressBranding` on (the default): standby, the
+     standby logo and blackout are stripped from every feed, and when nothing
+     is live — or blackout is up — the scene, its text and every background
+     field go too. The feed window is created transparent, so an emptied state
+     sends alpha instead of a card or a black fill. Both exits of the transform
+     are cleaned, and the rule runs after the forced-mode ground so a forced
+     `renderMode` cannot paint a background back on. The rule itself is
+     `src/electron/ndi-stream-state.cjs`, kept pure so
+     `verify:ndi-feed-clean` can pin it without Electron; with the switch off
+     it returns the state object untouched, so the default-off install and a
+     switchless one behave identically.
 - IPC: `display:sendState` → `setDisplayState`, `display:getState` → the
   retained copy. `ipcMain.on('display:message')` writes a `display:update`
   envelope and relays anything else (genlock) without retaining it.
@@ -151,7 +162,19 @@ skipping the sender.
   that adoption the next full push would take the phone's verse down again.
 - **NDI.** `createNdiFeedWindow()` loads the same `audience-display.html` and
   receives the per-feed transformed state; it is the only transport that does
-  not get the untransformed snapshot.
+  not get the untransformed snapshot. It is also the only transport that can be
+  told to leave standby, the standby logo and blackout out (see
+  `docs/issue-25-standby-outputs.md`): with `ndiSuppressBranding` on — on by
+  default — blackout empties the feed rather than blacking it, so an overlay in
+  OBS disappears instead of covering the production. The switch is
+  `ndi:setSuppressBranding`, which persists the key and rebroadcasts, because a
+  feed window repaints only when state is pushed. Stopping a feed — or quitting
+  the app — sends transparent frames first (`ndi-blank-frame.cjs`, ~600 ms at
+  the feed's rate) and only then destroys the sender, because an NDI receiver
+  holds the last frame it was given: without the burst, OBS kept the last verse
+  with nothing behind it. `stopFeed` is async for that reason, the IPCs await
+  it, and `will-quit` holds the quit on `ndiService.destroy()` so the burst is
+  not cut off.
 
 ## Verification
 
@@ -180,7 +203,8 @@ It runs, in order:
 - `verify:fonts-render`
 
 For the broader pre-merge pass, `npm run verify:all` runs the Bible, import,
-NDI, font, media, slide-parity, song-arrange and live-scripture checks plus
+NDI (`verify:ndi` for bundling and `verify:ndi-feed-clean` for the clean-feed
+switch), font, media, slide-parity, song-arrange and live-scripture checks plus
 `verify:remote-architecture`, `verify:remote-auth`, `verify:remote-books`,
 `verify:audience-close` and `verify:shutdown`, and finishes with
 `verify:display-all`.
