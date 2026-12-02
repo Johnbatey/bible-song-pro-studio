@@ -15,6 +15,17 @@
  *
  * The Windows path is the one that used to leak, so the harness presents as
  * win32 wherever it runs; macOS keeps its hide-to-reopen behaviour deliberately.
+ *
+ * The stub's app is not deaf to quit events: quit() emits before-quit and then
+ * will-quit, both stoppable, and the last window closing emits window-all-closed
+ * the way Electron does. So the app's real handlers run here — including the
+ * will-quit that holds the quit for the NDI blanking burst and quits again — and
+ * the assertions below check that hand-off happened instead of assuming it.
+ *
+ * What this still cannot cover: there is no real Electron, no window on screen,
+ * no NDI sender and no real process to leave. verify:app-exit proves the process
+ * exits on a desktop, and verify:ndi-quit-blank proves a live sender is blanked
+ * on the way out.
  * ────────────────────────────────────────────────────────────────────────── */
 'use strict';
 
@@ -36,15 +47,45 @@ const ipcHandlers = new Map();
 const windows = [];
 const logged = [];
 
+/* main.cjs does its teardown from app event handlers, so the stub has to keep
+   them and fire them. Electron passes an event object whose preventDefault()
+   stops the quit; that is how will-quit holds the quit for the NDI flush. */
+const appListeners = new Map();
+const appEventCounts = Object.create(null);
+
+function addAppListener(event, fn) {
+  const list = appListeners.get(event) || [];
+  list.push(fn);
+  appListeners.set(event, list);
+}
+
+function removeAppListener(event, fn) {
+  const list = appListeners.get(event) || [];
+  appListeners.set(event, list.filter((entry) => entry !== fn));
+}
+
+function emitApp(event, ...args) {
+  let prevented = false;
+  const eventObject = { preventDefault() { prevented = true; } };
+  appEventCounts[event] = (appEventCounts[event] || 0) + 1;
+  for (const fn of (appListeners.get(event) || []).slice()) fn(eventObject, ...args);
+  return prevented;
+}
+
 const app = {
   name: 'Bible Song Pro Studio',
   isPackaged: false,
   commandLine: { appendSwitch: noop, appendArgument: noop },
   requestSingleInstanceLock: () => true,
   whenReady: () => Promise.resolve(),
-  on: noop,
-  once: noop,
-  off: noop,
+  on: addAppListener,
+  once: (event, fn) => {
+    const wrapped = (...args) => { removeAppListener(event, wrapped); fn(...args); };
+    addAppListener(event, wrapped);
+  },
+  off: removeAppListener,
+  removeListener: removeAppListener,
+  removeAllListeners: (event) => { if (event) appListeners.delete(event); else appListeners.clear(); },
   exit: noop,
   getVersion: () => '0.0.0-test',
   getPath: () => userData,
@@ -57,11 +98,30 @@ const app = {
   isReady: () => true,
   dock: { hide: noop, show: noop, setBadge: noop },
   quitCalls: 0,
-  /* Electron's quit() closes every remaining window; the stub has to do the
-     same or a splash still in hand-over would look like a leak. */
+  quitPrevented: 0,
+  quitting: false,
+  eventCounts: appEventCounts,
+  /* Electron's quit() asks before-quit, closes every remaining window, then asks
+     will-quit; the stub has to do the same or a splash still in hand-over would
+     look like a leak, and a prevented will-quit would look like a quit that
+     never happened. A quit() issued while one is already unwinding (the
+     window-all-closed handler quits from inside it) is ignored, as Electron
+     ignores it — otherwise the stub would recurse. */
   quit() {
     app.quitCalls += 1;
-    windows.filter((win) => !win.isDestroyed()).forEach((win) => win.close());
+    if (app.quitting) return;
+    app.quitting = true;
+    let prevented = false;
+    try {
+      prevented = emitApp('before-quit');
+      if (!prevented) {
+        windows.filter((win) => !win.isDestroyed()).forEach((win) => win.close());
+        prevented = emitApp('will-quit');
+      }
+    } finally {
+      app.quitting = false;
+    }
+    if (prevented) app.quitPrevented += 1;
   },
 };
 
@@ -107,6 +167,12 @@ class BrowserWindow {
     if (!prevented) {
       this.destroyed = true;
       this.emit('closed');
+      /* Electron emits window-all-closed when the last window goes. Deferred by
+         a tick so the closing window's own 'closed' handler runs first, which is
+         the order main.cjs sees: that handler is what starts the quit. */
+      if (!windows.some((win) => !win.isDestroyed())) {
+        setImmediate(() => { emitApp('window-all-closed'); });
+      }
     }
     return !prevented;
   }
@@ -242,16 +308,28 @@ async function run() {
 
   main.close();
   await waitFor(() => app.quitCalls > 0, { timeout: 2000 });
+  /* The NDI flush lives on will-quit and holds the quit: it prevents the first
+     one, then quits again on a later task. Waiting for that second visit is what
+     makes this a check of the hand-off rather than of quit() having been called
+     at all — the hang this guards against is a held quit that never resumes. */
+  await waitFor(() => app.eventCounts['will-quit'] >= 2, { timeout: 3000 });
   await wait(150);
 
   assert.equal(app.isQuitting, true, 'app.isQuitting must be set before the teardown chain');
   assert.ok(app.quitCalls > 0, 'app.quit() was never called');
+  assert.ok(app.eventCounts['will-quit'] >= 1,
+    'will-quit never ran: the handler the NDI flush lives on was never reached');
+  assert.equal(app.quitPrevented, 1,
+    `the first quit must be held for the NDI flush (prevented ${app.quitPrevented} time(s))`);
+  assert.ok(app.eventCounts['will-quit'] >= 2,
+    'the held quit never came back: will-quit prevented it and nothing quit again');
   assert.equal(designer.isDestroyed(), true, 'the hidden prewarmed designer was left open');
   const survivors = windows.filter((win) => !win.isDestroyed());
   assert.equal(survivors.length, 0, 'windows survived shutdown: ' + survivors.map((win) => win.url).join(', '));
   assert.ok(!logged.some((line) => line.includes('[Shutdown]')), 'teardown logged an error: ' + logged.join(' | '));
 
-  realError('✓ Closing the main window closes every window, including the hidden prewarmed designer, and quits 100%.');
+  realError('✓ Closing the main window closes every window, including the hidden prewarmed designer, quits 100%,');
+  realError('  and the quit held for the NDI flush is repeated afterwards.');
 }
 
 run().then(
