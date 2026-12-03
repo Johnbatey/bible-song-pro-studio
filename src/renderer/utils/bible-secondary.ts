@@ -23,17 +23,7 @@ export function toSuperscript(num: number): string {
 
 const COMPARISON_CACHE_LIMIT = 64;
 const comparisonCache = new Map<string, SecondaryVerse>();
-const inFlight = new Map<string, Promise<SecondaryVerse | undefined>>();
-
-const comparisonKey = (versionId: string, reference: string) => `${versionId}|${reference}`;
-
-function rememberComparison(key: string, verse: SecondaryVerse) {
-  if (comparisonCache.size >= COMPARISON_CACHE_LIMIT) {
-    const oldest = comparisonCache.keys().next().value;
-    if (oldest) comparisonCache.delete(oldest);
-  }
-  comparisonCache.set(key, verse);
-}
+const pendingComparisons = new Map<string, Promise<SecondaryVerse | undefined>>();
 
 /**
  * A comparison already looked up this session.
@@ -43,7 +33,7 @@ function rememberComparison(key: string, verse: SecondaryVerse) {
  * second column afterwards.
  */
 export function cachedSecondaryVerse(versionId: string, reference: string): SecondaryVerse | undefined {
-  return comparisonCache.get(comparisonKey(versionId, reference));
+  return comparisonCache.get(`${versionId}|${reference}`);
 }
 
 /**
@@ -57,31 +47,33 @@ export function cachedSecondaryVerse(versionId: string, reference: string): Seco
  */
 export async function fetchSecondaryVerse(versionId: string, reference: string): Promise<SecondaryVerse | undefined> {
   if (!versionId || !reference) return undefined;
-  const key = comparisonKey(versionId, reference);
+  const key = `${versionId}|${reference}`;
   const cached = comparisonCache.get(key);
   if (cached) return cached;
-  const pending = inFlight.get(key);
+  /* Detection updates re-run the prefetch with fresh arrays, so a lookup that
+     is still in flight must be shared rather than started again. */
+  const pending = pendingComparisons.get(key);
   if (pending) return pending;
 
-  const request = (async () => {
+  const lookup = (async (): Promise<SecondaryVerse | undefined> => {
     const found = await window.BSP?.bible?.search({ versionId, query: reference, limit: 1 }).catch(() => []);
     const secondary = found?.[0];
     if (!secondary) return undefined;
+    if (comparisonCache.size >= COMPARISON_CACHE_LIMIT) {
+      const oldest = comparisonCache.keys().next().value;
+      if (oldest) comparisonCache.delete(oldest);
+    }
     const verse: SecondaryVerse = {
       text: secondary.text,
       reference: secondary.reference || reference,
       version: versionId,
     };
-    rememberComparison(key, verse);
+    comparisonCache.set(key, verse);
     return verse;
-  })();
+  })().finally(() => pendingComparisons.delete(key));
 
-  inFlight.set(key, request);
-  void request.then(
-    () => inFlight.delete(key),
-    () => inFlight.delete(key),
-  );
-  return request;
+  pendingComparisons.set(key, lookup);
+  return lookup;
 }
 
 /**
