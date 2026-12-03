@@ -84,6 +84,9 @@ export function CrewChatCard() {
   const [pendingFile, setPendingFile] = useState<{ path: string; name: string; size: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pushNotice = useAppStore((s) => s.notify);
+  /* The Crew dock shows the same thread, and the button would land on its
+     reply composer. While that dock is open, the dock is the way in. */
+  const crewDockOpen = useAppStore((s) => s.openDockIds.includes('crew'));
   const [seenAt, setSeenAt] = useState(() => {
     const stored = Number(localStorage.getItem(SEEN_KEY) || 0);
     return Number.isFinite(stored) ? stored : 0;
@@ -332,7 +335,7 @@ export function CrewChatCard() {
     <>
       <style>{CHAT_CSS}</style>
 
-      {!open && (
+      {!open && !crewDockOpen && (
         <button
           type="button"
           className="crewcard-fab"
