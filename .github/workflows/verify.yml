@@ -96,5 +96,13 @@ jobs:
       - name: Shutdown closes every window (#24)
         run: npm run verify:shutdown
 
+      # The release workflow's guard is what decides whether a tag may publish,
+      # and it runs on Windows and Linux runners that a pull request never
+      # touches. Its Windows path once demanded a size that an NSIS latest.yml
+      # does not contain, which would have blocked every tag; these fixtures pin
+      # the verdicts without needing a build.
+      - name: Updater metadata guard
+        run: npm run verify:release-guard
+
       - name: Renderer build
         run: npm run build:renderer
