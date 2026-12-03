@@ -44,6 +44,7 @@
     "verify:remote-architecture": "node scripts/verify-remote-architecture.cjs",
     "verify:remote-auth": "node scripts/verify-remote-auth.cjs",
     "verify:remote-books": "npm run build:renderer && unset ELECTRON_RUN_AS_NODE && electron scripts/verify-remote-books.cjs",
+    "verify:crew-voice": "npm run build:renderer && unset ELECTRON_RUN_AS_NODE && electron scripts/verify-crew-voice.cjs",
     "verify:audience-close": "npm run build:renderer && unset ELECTRON_RUN_AS_NODE && electron scripts/verify-audience-close.cjs",
     "verify:audience-close-branches": "npm run build:renderer && node scripts/verify-audience-close-branches.cjs",
     "verify:shutdown": "node scripts/verify-shutdown.cjs",
