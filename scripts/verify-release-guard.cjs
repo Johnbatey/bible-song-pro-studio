@@ -6,11 +6,11 @@
    ships an app that can never update itself. This pins its verdicts against the
    shapes real builds write:
 
-     - a Windows build must carry what a differential update needs: a size in
-       latest.yml and a <installer>.blockmap. v3.4.0 shipped without either, so
-       its updates were full downloads; while nsis.differentialPackage is off,
-       neither is required, and one case runs the guard against a copy with the
-       option disabled to keep that branch honest;
+     - a Windows build should carry what a differential update needs: a size in
+       latest.yml and a <installer>.blockmap. That only warns unless
+       --require-blockmaps is passed, which release.yml and the dry-run's real NSIS
+       build both do; two cases run each side of that flag, and another runs the
+       guard against a copy with the option disabled to keep that branch honest;
      - latest-linux.yml lists the AppImage and the .deb, and only the .deb
        target writes app-update.yml into linux-unpacked, so an AppImage-only
        build must warn rather than fail;
@@ -145,16 +145,22 @@ const buildFixtures = (tmp) => {
   const builtEmpty = path.join(tmp, 'built-empty');
   fs.mkdirSync(builtEmpty, { recursive: true });
 
-  /* A copy of the repository with nsis.differentialPackage off, so the branch the
-     guard takes when the option is disabled is pinned too: turning differential
-     off must not start failing Windows tags over a size and a blockmap that are
-     then not expected. */
-  const offRepo = path.join(tmp, 'off-repo');
-  const offPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  offPkg.build.nsis = { ...(offPkg.build.nsis || {}), differentialPackage: false };
-  text(path.join(offRepo, 'package.json'), `${JSON.stringify(offPkg, null, 2)}\n`);
-  const offGuard = path.join(offRepo, 'scripts', 'verify-release-updater-metadata.cjs');
-  text(offGuard, fs.readFileSync(GUARD, 'utf8'));
+  /* The guard reads package.json, so a copy of the repository pins the branch where
+     nsis.differentialPackage is off: turning differential off must not start failing
+     Windows tags over a size and a blockmap that are then not expected. */
+  const repoCopy = (name, patchPkg) => {
+    const dir = path.join(tmp, name);
+    const copied = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    patchPkg(copied);
+    text(path.join(dir, 'package.json'), `${JSON.stringify(copied, null, 2)}\n`);
+    const guard = path.join(dir, 'scripts', 'verify-release-updater-metadata.cjs');
+    text(guard, fs.readFileSync(GUARD, 'utf8'));
+    return guard;
+  };
+
+  const offGuard = repoCopy('off-repo', (copied) => {
+    copied.build.nsis = { ...(copied.build.nsis || {}), differentialPackage: false };
+  });
 
   return {
     win,
@@ -268,8 +274,12 @@ function main() {
       { name: 'macOS build output with its dmg feed', args: dist(fixtures.mac, 'mac'), exit: 0 },
       { name: 'macOS feed naming no .dmg', args: dist(fixtures.macZipOnly, 'mac'), exit: 1 },
       { name: 'Windows build with its size and blockmap', args: dist(fixtures.win, 'win'), exit: 0 },
-      { name: 'Windows feed without a size', args: dist(fixtures.winNoSize, 'win'), exit: 1 },
-      { name: 'Windows build without its .blockmap', args: dist(fixtures.winNoBlockmap, 'win'), exit: 1 },
+      /* The flag decides this, and release.yml passes it; without it the same
+         build only warns, which is what lets a fixture or a local run look at it. */
+      { name: 'Windows feed without a size warns without the flag', args: dist(fixtures.winNoSize, 'win'), exit: 0 },
+      { name: 'Windows build without its .blockmap warns without the flag', args: dist(fixtures.winNoBlockmap, 'win'), exit: 0 },
+      { name: 'Windows feed without a size fails with --require-blockmaps', args: [...dist(fixtures.winNoSize, 'win'), '--require-blockmaps'], exit: 1 },
+      { name: 'Windows build without its .blockmap fails with --require-blockmaps', args: [...dist(fixtures.winNoBlockmap, 'win'), '--require-blockmaps'], exit: 1 },
       /* With differential off the old shape is what is expected. */
       {
         name: 'Windows feed without a size, differential off',
@@ -294,7 +304,8 @@ function main() {
         { name: 'remote release consistent with its metadata', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.good },
         { name: 'remote release carrying a macOS feed', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.withMacFeed },
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
-        { name: 'remote release missing the installer blockmap', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingBlockmap },
+        { name: 'remote release missing the installer blockmap warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.missingBlockmap },
+        { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
         { name: 'released feeds match the copies the build kept', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.good },
         { name: 'released feed replaced by another upload', args: ['--tag', TAG, '--remote', '--built', fixtures.builtChanged], exit: 1, release: remote.good },
         { name: '--built directory with no feeds in it', args: ['--tag', TAG, '--remote', '--built', fixtures.builtEmpty], exit: 1, release: remote.good },
@@ -315,10 +326,10 @@ function main() {
     }
 
     console.log(
-      `\nRelease guard verified: ${cases.length} cases — a Windows size and blockmap are required ` +
-        'exactly while nsis.differentialPackage is on, and a macOS feed, a released feed that ' +
-        'differs from the build, missing feeds, bad sha512, unknown installers, a wrong owner ' +
-        'and version drift fail.',
+      `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size fails ` +
+        'with --require-blockmaps and warns without it, nothing is expected while differential ' +
+        'is off, and a macOS feed, a released feed that differs from the build, missing feeds, ' +
+        'bad sha512, unknown installers, a wrong owner and version drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

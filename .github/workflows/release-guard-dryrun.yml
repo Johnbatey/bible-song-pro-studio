@@ -10,6 +10,14 @@
 #
 # Manual only. It proves the guard and its fixtures, not the app, so it must not
 # run on a push or a pull request.
+#
+# The second job is the evidence for one specific rule. The guard fails, under
+# --require-blockmaps as release.yml passes it, when a Windows build does not write
+# <installer>.blockmap and a size into latest.yml — the pair that makes a Windows
+# update a block download instead of another ~250 MB. Without the flag it warns,
+# which the fixture job exercises. This job builds the NSIS installer for real and
+# passes the flag, so the rule is proven against a real build here rather than
+# assumed from electron-builder's source.
 
 name: release guard dry run
 
@@ -86,3 +94,52 @@ jobs:
       # command, no new code.
       - name: The guard's pinned verdicts
         run: node scripts/verify-release-guard.cjs
+
+  windows-build:
+    name: NSIS build, blockmap and size (windows x64)
+    runs-on: windows-latest
+
+    # release.yml's steps are bash, so rehearse them under the same shell.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build renderer
+        run: npm run build:renderer
+
+      # --publish never: this proves what the build writes, it does not upload.
+      - name: Build and package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --publish never
+
+      - name: Read the packaged version
+        run: |
+          node -e "const fs = require('node:fs'); fs.appendFileSync(process.env.GITHUB_ENV, 'TAG=v' + require('./package.json').version + '\n')"
+
+      # The point of this job. electron-builder writes the blockmap only when
+      # nsis.differentialPackage is not false, and the size comes with it; if either
+      # is missing, every Windows update is a full installer download and nothing
+      # says so.
+      - name: The blockmap and the size are written
+        run: |
+          set -euo pipefail
+          installer=$(ls release/*.exe | head -1)
+          echo "installer: $installer"
+          ls -l "$installer.blockmap"
+          grep -qE '^[[:space:]]+size: [0-9]+' release/latest.yml
+          echo "latest.yml declares a size: $(grep -E '^[[:space:]]+size:' release/latest.yml | head -1)"
+
+      # The flag release.yml passes, so this run proves the strict verdict too.
+      - name: Updater metadata is complete
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform win --require-blockmaps

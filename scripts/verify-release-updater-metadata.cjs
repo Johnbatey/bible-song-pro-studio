@@ -36,6 +36,9 @@
  *     <installer>.blockmap beside/with it. electron-updater lays the block plan out
  *     from that size and diffs against the blockmap, so without either it silently
  *     falls back to fetching the whole ~250 MB installer, and nothing looks wrong.
+ *     --require-blockmaps makes that a failure; the release workflow passes it, so
+ *     a tag cannot keep silently warning. Without the flag it warns, which is what
+ *     the fixture rehearsal and local runs do.
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
  * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
@@ -79,6 +82,15 @@ const PLATFORMS = {
    the guard against the plain shape it used to accept. */
 const DIFFERENTIAL = pkg.build?.nsis?.differentialPackage !== false;
 
+/* Whether an NSIS build writes <installer>.blockmap and a size into latest.yml can
+   only be measured, not assumed, so --require-blockmaps is what decides whether a
+   missing one fails. release.yml passes it, so a tag build enforces the rule rather
+   than warning forever; release-guard-dryrun.yml builds an NSIS installer and passes
+   it too, which is how the rule is proven on a runner before a tag leans on it.
+   Without the flag — the fixture rehearsal, local runs — a missing one warns. */
+const differentialComplaint = (required) => (message) =>
+  required ? fail(message) : warn(`${message} (pass --require-blockmaps to make this a failure)`);
+
 const failures = [];
 const warnings = [];
 const notes = [];
@@ -88,10 +100,19 @@ const warn = (message) => warnings.push(message);
 const note = (message) => notes.push(message);
 
 function parseArgs(argv) {
-  const options = { tag: null, dist: null, platform: null, remote: false, built: null, help: false };
+  const options = {
+    tag: null,
+    dist: null,
+    platform: null,
+    remote: false,
+    built: null,
+    requireBlockmaps: false,
+    help: false,
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--remote') options.remote = true;
+    else if (arg === '--require-blockmaps') options.requireBlockmaps = true;
     else if (arg === '--built') options.built = argv[(i += 1)] ?? null;
     else if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--tag') options.tag = argv[(i += 1)] ?? null;
@@ -288,7 +309,8 @@ function checkPackagedFeed(distDir, platform) {
   }
 }
 
-function checkDist(distDir, platform) {
+function checkDist(distDir, platform, requireBlockmaps) {
+  const complain = differentialComplaint(requireBlockmaps);
   const spec = PLATFORMS[platform];
   if (!spec) {
     fail(`--platform ${platform} is not one of ${Object.keys(PLATFORMS).join(', ')}`);
@@ -338,14 +360,14 @@ function checkDist(distDir, platform) {
 
     if (DIFFERENTIAL && platform === 'win') {
       if (!(Number(entry.size) > 0)) {
-        fail(
+        complain(
           `${spec.metadata} has no size for ${name}, and nsis.differentialPackage is on: ` +
             'electron-updater lays the block download out from that size, so every update would ' +
             'fetch the whole installer.',
         );
       }
       if (!index.get(`${name.toLowerCase()}.blockmap`)) {
-        fail(
+        complain(
           `${name} has no .blockmap beside it. nsis.differentialPackage is on, so this build ` +
             'should have written one; without it every update fetches the whole installer.',
         );
@@ -380,7 +402,8 @@ function firstLine(error) {
 
 /* The draft release is what the app's /releases/latest check will resolve to, so
    the guard reads the release itself rather than trusting the build logs. */
-function checkRemote(tag) {
+function checkRemote(tag, requireBlockmaps) {
+  const complain = differentialComplaint(requireBlockmaps);
   /* Feed text as GitHub serves it, keyed by asset name, so --built can compare
      it with the copy the build wrote. */
   const served = new Map();
@@ -476,13 +499,13 @@ function checkRemote(tag) {
 
       if (DIFFERENTIAL && platform === 'win') {
         if (!(Number(entry.size) > 0)) {
-          fail(
+          complain(
             `${spec.metadata} on ${tag} says no size for ${wanted}, so electron-updater cannot ` +
               'lay out a differential download and every install fetches the whole installer.',
           );
         }
         if (!assets.get(`${wanted}.blockmap`)) {
-          fail(
+          complain(
             `${wanted} has no .blockmap on ${tag}, so electron-updater cannot diff against the ` +
               'installed version and every Windows update downloads the whole installer.',
           );
@@ -579,14 +602,16 @@ function main(argv) {
         '  --remote    check the uploaded release instead of a local directory',
         '  --built     directory of the latest*.yml copies the build jobs kept; each must',
         '              match what --remote serves',
+        '  --require-blockmaps  fail, not warn, when a Windows build or release lacks the',
+        '              installer size or its .blockmap',
       ].join('\n'),
     );
     return 0;
   }
 
   checkVersion(options.tag);
-  if (options.dist) checkDist(path.resolve(ROOT, options.dist), options.platform);
-  const served = options.remote ? checkRemote(options.tag) : null;
+  if (options.dist) checkDist(path.resolve(ROOT, options.dist), options.platform, options.requireBlockmaps);
+  const served = options.remote ? checkRemote(options.tag, options.requireBlockmaps) : null;
   if (options.built) {
     if (!served) fail('--built compares the released feeds with the build, so it needs --remote');
     else checkBuiltCopy(options.built, options.tag, served);
