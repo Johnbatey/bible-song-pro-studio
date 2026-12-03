@@ -3092,6 +3092,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
         const previousFill = previous.querySelector('.voice__fill');
         if (previousBtn) previousBtn.innerHTML = VOICE_PLAY;
         if (previousFill) previousFill.style.width = '0%';
+        /* The clock goes back to the clip's own length with the bar: a note
+           left behind was not paused at the time it was scrubbed to. */
+        const previousTime = previous.querySelector('.voice__time');
+        if (previousTime) previousTime.textContent = crewClock(Number(previous.dataset.duration) || 0);
       }
       crewVoice.id = message.id;
       crewVoice.box = box;
@@ -3139,6 +3143,8 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     const box = document.createElement('div');
     box.className = 'voice';
     box.dataset.id = message.id;
+    /* Its own length, for the clock to go back to when the player moves on. */
+    box.dataset.duration = String(attachment.duration || 0);
     /* The bubble behind answers a tap with a reply: what belongs to the player
        must not be read as a tap on the bubble. */
     box.addEventListener('click', (event) => event.stopPropagation());
