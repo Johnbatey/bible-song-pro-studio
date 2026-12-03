@@ -45,6 +45,7 @@ const { spawnSync } = require('node:child_process');
 const {
   APPIMAGE,
   DIFFERENTIAL,
+  windowsBlockmap,
   FEEDS,
   FEED,
   FILES,
@@ -105,6 +106,15 @@ const buildFixtures = (tmp) => {
   for (const name of produced('win').filter((file) => file.endsWith('.blockmap'))) {
     fs.rmSync(path.join(winNoBlockmap, name));
   }
+
+  /* A .blockmap that is present and valid gzip but describes one byte less than
+     the installer: exactly what a stale or truncated upload looks like, and what
+     an existence check alone would wave through. */
+  const winBlockmapShort = copy(win, 'win-blockmap-short');
+  fs.writeFileSync(
+    path.join(winBlockmapShort, `${onDisk('win-x64.exe')}.blockmap`),
+    windowsBlockmap(SIZE - 1),
+  );
 
   const winNoFeed = copy(win, 'win-no-feed');
   fs.rmSync(path.join(winNoFeed, RESOURCES.win, 'app-update.yml'));
@@ -207,6 +217,7 @@ const buildFixtures = (tmp) => {
     winBadUrl,
     winNoSize,
     winNoBlockmap,
+    winBlockmapShort,
     winNoFeed,
     winWrongOwner,
     winNoUnpacked,
@@ -238,9 +249,12 @@ const buildFakeGh = (tmp) => {
       FILES.linux[1],
     ]),
   );
-  /* The uploaded AppImage itself, so the range request has real bytes to slice. */
+  /* The uploaded artifacts the guard reads: the AppImage (by range) and the two
+     Windows blockmaps, one of which describes an installer one byte shorter. */
   fs.mkdirSync(assets, { recursive: true });
   fs.writeFileSync(path.join(assets, 'appimage.bin'), APPIMAGE.buffer);
+  fs.writeFileSync(path.join(assets, 'win.blockmap'), windowsBlockmap(SIZE));
+  fs.writeFileSync(path.join(assets, 'win-bad.blockmap'), windowsBlockmap(SIZE - 1));
 
   /* What a good tag has uploaded: the two feeds, every artifact they name, the
      Windows blockmap, and the two Mac DMGs the app downloads itself. */
@@ -254,7 +268,7 @@ const buildFakeGh = (tmp) => {
       size: file.size,
       id: file.suffix.endsWith('.AppImage') ? 77 : 20 + index,
     })),
-    ...(DIFFERENTIAL ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE }] : []),
+    ...(DIFFERENTIAL ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE, id: 78 }] : []),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
   ];
@@ -274,6 +288,13 @@ const buildFakeGh = (tmp) => {
   text(
     path.join(tmp, 'remote/missing-blockmap.json'),
     release(released.filter((asset) => !asset.name.endsWith('.blockmap'))),
+  );
+  /* The blockmap is there, but the upload is the one covering one byte less. */
+  text(
+    path.join(tmp, 'remote/win-blockmap-short.json'),
+    release(
+      released.map((asset) => (asset.name.endsWith('.blockmap') ? { ...asset, id: 79 } : asset)),
+    ),
   );
   /* Same assets, but the Linux feed the app downloads is the one without a
      blockMapSize. */
@@ -306,6 +327,8 @@ const buildFakeGh = (tmp) => {
       '    ;;',
       `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
       `  *releases/assets/4*) cat "${assets}/4.yml" ;;`,
+      `  *releases/assets/78*) cat "${assets}/win.blockmap" ;;`,
+      `  *releases/assets/79*) cat "${assets}/win-bad.blockmap" ;;`,
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
       `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
       `  *releases/tags/*) cat "\${BSP_RELEASE_JSON}" ;;`,
@@ -321,6 +344,7 @@ const buildFakeGh = (tmp) => {
     withMacFeed: path.join(tmp, 'remote/with-mac-feed.json'),
     missingInstaller: path.join(tmp, 'remote/missing-installer.json'),
     missingBlockmap: path.join(tmp, 'remote/missing-blockmap.json'),
+    winBlockmapShort: path.join(tmp, 'remote/win-blockmap-short.json'),
     linuxNoBlockMapSize: path.join(tmp, 'remote/linux-no-blocksize.json'),
     linuxWrongBlockMapSize: path.join(tmp, 'remote/linux-wrong-blocksize.json'),
     bin: path.join(tmp, 'bin'),
@@ -380,6 +404,8 @@ function main() {
       { name: 'Windows build without its .blockmap warns without the flag', args: dist(fixtures.winNoBlockmap, 'win'), exit: 0 },
       { name: 'Windows feed without a size fails with --require-blockmaps', args: [...dist(fixtures.winNoSize, 'win'), '--require-blockmaps'], exit: 1 },
       { name: 'Windows build without its .blockmap fails with --require-blockmaps', args: [...dist(fixtures.winNoBlockmap, 'win'), '--require-blockmaps'], exit: 1 },
+      { name: 'Windows blockmap that does not cover the installer warns without the flag', args: dist(fixtures.winBlockmapShort, 'win'), exit: 0 },
+      { name: 'Windows blockmap that does not cover the installer fails with --require-blockmaps', args: [...dist(fixtures.winBlockmapShort, 'win'), '--require-blockmaps'], exit: 1, expect: /covers 4095 bytes but the installer is 4096/ },
       /* With differential off the old shape is what is expected. */
       {
         name: 'Windows feed without a size, differential off',
@@ -412,6 +438,8 @@ function main() {
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
         { name: 'remote release missing the installer blockmap warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.missingBlockmap },
         { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
+        { name: 'remote blockmap that does not cover the installer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.winBlockmapShort },
+        { name: 'remote blockmap that does not cover the installer fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /covers 4095 bytes but the installer is 4096/, release: remote.winBlockmapShort },
         { name: 'remote Linux feed without a blockMapSize warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxNoBlockMapSize },
         { name: 'remote Linux feed without a blockMapSize fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /blockMapSize/, release: remote.linuxNoBlockMapSize },
         { name: 'remote Linux feed whose blockMapSize misses the upload trailer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxWrongBlockMapSize },
@@ -438,7 +466,8 @@ function main() {
     console.log(
       `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size, or an ` +
         'AppImage without a blockMapSize or with one that misses the trailer of the build or of ' +
-        'the upload fails with --require-blockmaps and warns without it, ' +
+        'the upload, or a Windows blockmap that does not cover its installer, fails with ' +
+        '--require-blockmaps and warns without it, ' +
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
         'macOS feed, a released feed that differs from the build, missing feeds, bad sha512, ' +
         'unknown installers, a wrong owner and version drift fail.',

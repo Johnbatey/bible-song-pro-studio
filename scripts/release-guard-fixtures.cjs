@@ -61,6 +61,21 @@ const buildAppImage = (payloadSize = SIZE - 1024) => {
 
 const APPIMAGE = buildAppImage();
 
+/* The Windows .exe.blockmap: the same blockmap JSON, gzipped, covering the whole
+   installer. The guard gunzips it and checks the block sizes add up, so a sparse
+   placeholder would fail every Windows fixture rather than stand in for one. */
+const windowsBlockmap = (coveredSize = SIZE) =>
+  zlib.gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        version: '2',
+        files: [{ name: 'file', offset: 0, checksums: ['0'.repeat(24)], sizes: [coveredSize] }],
+      }),
+    ),
+  );
+
+const WINDOWS_BLOCKMAP = windowsBlockmap(SIZE);
+
 /* 88 characters of base64, the length electron-builder writes. */
 const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).digest('base64');
 
@@ -147,6 +162,9 @@ const writeArtifacts = (dir, platform) => {
     if (name.endsWith('.AppImage')) {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, name), APPIMAGE.buffer);
+    } else if (name.endsWith('.blockmap')) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), WINDOWS_BLOCKMAP);
     } else {
       sparse(path.join(dir, name), SIZE);
     }
@@ -159,6 +177,7 @@ module.exports = {
   PUBLISH,
   SIZE,
   APPIMAGE,
+  windowsBlockmap,
   FEEDS,
   FILES,
   RESOURCES,

@@ -36,6 +36,10 @@
  *     <installer>.blockmap beside/with it. electron-updater lays the block plan out
  *     from that size and diffs against the blockmap, so without either it silently
  *     falls back to fetching the whole ~250 MB installer, and nothing looks wrong.
+ *     The blockmap is read rather than counted: it is gzipped JSON whose block
+ *     sizes must add up to the installer, since one that is truncated, stale or
+ *     for another build is worse than a missing one — it exists, so nothing
+ *     complains until every Windows update is a full download again.
  *     --require-blockmaps makes that a failure; the release workflow passes it, so
  *     a tag cannot keep silently warning. Without the flag it warns, which is what
  *     the fixture rehearsal and local runs do.
@@ -368,21 +372,42 @@ function blockmapTailProblem(buffer, fileSize, blockMapSize) {
     return `those bytes are not a deflated blockmap (${error.message})`;
   }
 
-  const entry = Array.isArray(blockmap.files) ? blockmap.files[0] : null;
+  return blockmapCoverageProblem(blockmap, fileSize - span, 'payload before it');
+}
+
+/* Both targets write the same blockmap JSON — one file, a size and a checksum per
+   block — and the block sizes must add up to the artifact the map describes. A
+   blockmap for a different or older build still looks fine by every other measure,
+   so this is the only check that catches it. */
+function blockmapCoverageProblem(blockmap, expectedSize, what) {
+  const entry = Array.isArray(blockmap?.files) ? blockmap.files[0] : null;
   if (!entry || !Array.isArray(entry.sizes) || !entry.sizes.length) {
-    return 'the bytes inflate, but not to a blockmap with a file and its block sizes';
+    return 'it does not hold a blockmap with a file and its block sizes';
   }
   if (!Array.isArray(entry.checksums) || entry.checksums.length !== entry.sizes.length) {
-    return `its blockmap lists ${entry.sizes.length} block size(s) and ` +
-      `${Array.isArray(entry.checksums) ? entry.checksums.length : 0} checksum(s)`;
+    return (
+      `it lists ${entry.sizes.length} block size(s) and ` +
+      `${Array.isArray(entry.checksums) ? entry.checksums.length : 0} checksum(s)`
+    );
   }
 
   const covered = entry.sizes.reduce((total, size) => total + size, 0);
-  const payload = fileSize - span;
-  if (covered !== payload) {
-    return `its blockmap covers ${covered} bytes but the payload before it is ${payload}`;
+  if (covered !== expectedSize) {
+    return `its blockmap covers ${covered} bytes but the ${what} is ${expectedSize}`;
   }
   return null;
+}
+
+/* A Windows .exe.blockmap is that JSON, gzipped, covering the whole installer:
+   electron-updater gunzips it and asks for the blocks that changed. */
+function windowsBlockmapProblem(data, installerSize) {
+  let blockmap;
+  try {
+    blockmap = JSON.parse(zlib.gunzipSync(data).toString());
+  } catch (error) {
+    return `it is not a gzipped blockmap (${error.message})`;
+  }
+  return blockmapCoverageProblem(blockmap, installerSize, 'installer');
 }
 
 /* The uploaded AppImage, read the way the updater reads it and the way --dist
@@ -421,6 +446,25 @@ function uploadedBlockmapProblem(slug, asset, fileSize, blockMapSize) {
     return `GitHub returned ${buffer.length} bytes for that range instead of ${span}`;
   }
   return blockmapTailProblem(buffer, fileSize, blockMapSize);
+}
+
+/* The uploaded .exe.blockmap, read whole: a few hundred KB, and the only way to
+   know it belongs to the installer next to it. */
+function uploadedWindowsBlockmapProblem(slug, asset, installerSize) {
+  if (!Number.isFinite(installerSize) || installerSize <= 0) {
+    return 'GitHub does not report the installer size, so its blockmap cannot be checked';
+  }
+
+  let data;
+  try {
+    data = ghApi(
+      ['-H', 'Accept: application/octet-stream', `repos/${slug}/releases/assets/${asset.id}`],
+      { encoding: 'buffer' },
+    );
+  } catch (error) {
+    return `GitHub could not return it (${firstLine(error)})`;
+  }
+  return windowsBlockmapProblem(data, installerSize);
 }
 
 function checkDist(distDir, platform, requireBlockmaps) {
@@ -480,11 +524,23 @@ function checkDist(distDir, platform, requireBlockmaps) {
             'fetch the whole installer.',
         );
       }
-      if (!index.get(`${name.toLowerCase()}.blockmap`)) {
+      const blockmapFile = index.get(`${name.toLowerCase()}.blockmap`);
+      if (!blockmapFile) {
         complain(
           `${name} has no .blockmap beside it. nsis.differentialPackage is on, so this build ` +
             'should have written one; without it every update fetches the whole installer.',
         );
+      } else {
+        const problem = windowsBlockmapProblem(
+          fs.readFileSync(blockmapFile),
+          fs.statSync(artifact).size,
+        );
+        if (problem) {
+          complain(
+            `the .blockmap beside ${name} does not describe it: ${problem}. electron-updater ` +
+              'diffs against that map, so every Windows update would fetch the whole installer.',
+          );
+        }
       }
     }
 
@@ -648,11 +704,21 @@ function checkRemote(tag, requireBlockmaps) {
               'lay out a differential download and every install fetches the whole installer.',
           );
         }
-        if (!assets.get(`${wanted}.blockmap`)) {
+        const blockmapAsset = assets.get(`${wanted}.blockmap`);
+        if (!blockmapAsset) {
           complain(
             `${wanted} has no .blockmap on ${tag}, so electron-updater cannot diff against the ` +
               'installed version and every Windows update downloads the whole installer.',
           );
+        } else {
+          const problem = uploadedWindowsBlockmapProblem(slug, blockmapAsset, Number(uploaded.size));
+          if (problem) {
+            complain(
+              `${wanted}.blockmap on ${tag} does not describe it: ${problem}. electron-updater ` +
+                'diffs against that map, so every Windows update would download the whole ' +
+                'installer.',
+            );
+          }
         }
       }
 
