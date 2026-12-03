@@ -515,11 +515,18 @@ export function SettingsModal() {
         }));
       setAudioDevices(inputs);
 
+      /* No invented ids. Chromium leaves `deviceId` blank until a capture
+         permission has been granted, and a synthesized "output-2" addresses
+         nothing: every consumer enumerates the real ids, so a saved
+         placeholder can never match one and the route either falls back
+         silently (Program) or the note is refused (chat). A device with no id
+         cannot be selected at all; Show names grants the permission that
+         fills the ids and labels in for both lists. */
       const outputs = (devices || [])
         .filter((device) => device.kind === 'audiooutput')
-        .filter((device) => device.deviceId !== 'default')
+        .filter((device) => device.deviceId && device.deviceId !== 'default')
         .map((device, index) => ({
-          deviceId: device.deviceId || `output-${index}`,
+          deviceId: device.deviceId,
           label: device.label || t('settings.audio.fallbackOutput', { n: index + 1 }),
         }));
       setOutputAudioDevices(outputs);

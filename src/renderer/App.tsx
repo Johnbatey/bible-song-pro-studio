@@ -12,10 +12,12 @@ import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { NoticeStack } from './components/NoticeStack';
 import { WorkspaceBridge } from './components/dock/WorkspaceBridge';
 import { StatusBar } from './components/StatusBar';
+import { CrewChatCard } from './components/CrewChatCard';
 import { ThemeTransitionOverlay } from './components/ThemeTransitionOverlay';
 import { useBroadcastSync } from './hooks/useBroadcastSync';
 import { useStageSync } from './hooks/useStageSync';
 import { useStoreSync } from './hooks/useStoreSync';
+import { refreshMediaLibrary } from './hooks/useMediaLibrary';
 /* Flattening for the browser display lives in its own module: it is pure, it
    is the only description of what that page shows, and a check can call it
    there without pulling the store and the component tree in behind it. */
@@ -81,6 +83,28 @@ export function App() {
       useAppStore.getState().setCurrentScene(scene);
     });
     return unsubscribe;
+  }, []);
+
+  /* A note or a file from the media team's phones. The inbox itself lives in
+     the Crew dock; this is the part an operator sees without opening it, and
+     a file the phone sent has to appear in the Media dock's list without a
+     remount. Nothing here projects — the message is a notification, and the
+     operator decides what to do with it. */
+  useEffect(() => {
+    const off = window.BSP?.crew?.onMessage?.((message) => {
+      const who = message.fromName || 'The crew';
+      useAppStore.getState().notify({
+        id: `crew-${message.id}`,
+        text: message.attachment
+          ? `${who} sent ${message.attachment.type === 'video' ? 'a video' : 'a photo'} — now in the Media dock`
+          : `${who}: ${(message.text || '').slice(0, 90)}`,
+        type: 'info',
+        duration: 5,
+        animation: 'slideDown',
+      });
+      if (message.attachment) void refreshMediaLibrary();
+    });
+    return off;
   }, []);
 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -397,6 +421,8 @@ export function App() {
         </div>
       </div>
       <StatusBar />
+      {/* The crew's line to the desk, from a button that is always there. */}
+      <CrewChatCard />
       <SettingsModal />
       <SlideEditorModal />
       <ThemeStudioModal />

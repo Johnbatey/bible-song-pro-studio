@@ -474,6 +474,8 @@ export interface SongImportResult {
 export interface AudioOutputDevice {
   deviceId: string;
   label: string;
+  /** The physical hardware: `default` and the interface it names share one. */
+  groupId?: string;
 }
 
 export interface AppSettings {
@@ -802,6 +804,57 @@ export interface WordStudyEntry {
   triggers: string[];
 }
 
+/** One file a phone sent with a message. Pictures and clips are already in the
+    media library; a voice note is a file of the chat and is served from there. */
+export interface CrewAttachment {
+  name: string;
+  type: 'image' | 'video' | 'audio';
+  /** Absent on a voice note: the library only carries what a screen can show. */
+  mediaId?: string;
+  url: string;
+  size: number;
+  /** Length of a recording, in seconds, so its bubble can say it before it loads. */
+  duration?: number;
+}
+
+/** The message a reply is answering, snapshotted so the quote still reads
+    after the original has been dismissed. */
+export interface CrewReply {
+  id: string;
+  fromName: string;
+  text: string;
+  attachmentName: string;
+}
+
+export interface CrewMessage {
+  id: string;
+  at: number;
+  /** in: a phone speaking to the desk. out: the desk answering. */
+  direction: 'in' | 'out';
+  fromKey: string;
+  fromName: string;
+  to: 'desk' | 'all' | 'device' | 'selected';
+  toKey: string;
+  /** On a desk message addressed to several phones, the keys it names. */
+  toKeys?: string[];
+  toName: string;
+  text: string;
+  attachment: CrewAttachment | null;
+  attachmentError?: string;
+  /** Present when this message answers another one. */
+  replyTo?: CrewReply | null;
+  read?: boolean;
+  /** When the author last changed the words. 0 or absent means never. */
+  editedAt?: number;
+}
+
+/** A phone currently connected to the remote page. */
+export interface CrewDevice {
+  key: string;
+  name: string;
+  connectedAt: number;
+}
+
 declare global {
   interface Window {
     BSP: {
@@ -986,6 +1039,23 @@ declare global {
         reveal: (path: string) => Promise<{ ok: boolean; error?: string }>;
         baseUrl: () => Promise<string>;
         pathForFile: (file: File) => string;
+      };
+      /** The media team's messages to the desk, and the desk's answers. A
+          message never goes to air by itself — the operator decides. */
+      crew?: {
+        list: () => Promise<{ ok: boolean; messages: CrewMessage[]; devices: CrewDevice[] }>;
+        /** `toKeys` empty (or absent) means everyone connected; one key is that
+            phone; several keys are exactly those phones. `attachmentPath` is a
+            local file the desk picks — it is imported into the media library
+            and travels as the message's attachment. */
+        send: (payload: { toKey?: string; toKeys?: string[]; text: string; replyTo?: CrewReply | null; attachmentPath?: string }) => Promise<{ ok: boolean; error?: string; message?: CrewMessage; messages?: CrewMessage[]; devices?: CrewDevice[] }>;
+        /** Rewrites one of the desk's own replies. Phones hear about it on the socket. */
+        edit: (id: string, text: string) => Promise<{ ok: boolean; error?: string; message?: CrewMessage; messages?: CrewMessage[]; devices?: CrewDevice[] }>;
+        remove: (id: string) => Promise<{ ok: boolean; messages: CrewMessage[] }>;
+    saveAttachment: (id: string, name?: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+        clear: () => Promise<{ ok: boolean; messages: CrewMessage[] }>;
+        onChanged: (cb: (payload: { messages: CrewMessage[]; devices: CrewDevice[] }) => void) => () => void;
+        onMessage: (cb: (message: CrewMessage) => void) => () => void;
       };
       openStageDisplay: (target?: { displayId?: string } | string | number) => Promise<boolean>;
       closeStageDisplay: () => Promise<{ ok: boolean; open: boolean }>;
