@@ -1363,22 +1363,19 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     return choices.length === 1 ? String(choices[0].name || '') : null;
   }
 
-  /* The letters the box would add after the caret: the desk's own faint
-     preview. Nothing is previewed unless the typed text is a plain prefix of
-     the name — "ps" shares no letters with "Psalms", so previewing it would
-     read as a rewrite of what the operator typed. */
-  function bookSuffixFor(value, name) {
-    const typed = String(value || '');
-    let i = 0;
-    while (i < typed.length && i < name.length && name[i].toLowerCase() === typed[i].toLowerCase()) i += 1;
-    return i === typed.length ? name.slice(i) : '';
-  }
-
+  /* The desk's faint preview of the letters the box would add after the caret.
+     Shown only when those letters are already the name's own beginning, so a
+     space that has ended the word, or a spelling the fold smoothed over,
+     previews nothing rather than reading as a rewrite of what was typed. */
   function paintBookGhost() {
-    const name = bookCompletionFor(qEl.value, bookShelf || []);
-    qGhostTyped.textContent = qEl.value;
-    qGhostRest.textContent = name ? bookSuffixFor(qEl.value, name) : '';
-    qGhostEl.hidden = !qGhostRest.textContent;
+    const typed = qEl.value;
+    const name = bookCompletionFor(typed, bookShelf || []);
+    const rest = name && name.slice(0, typed.length).toLowerCase() === typed.toLowerCase()
+      ? name.slice(typed.length)
+      : '';
+    qGhostTyped.textContent = typed;
+    qGhostRest.textContent = rest;
+    qGhostEl.hidden = !rest;
   }
 
   function takeBookName(name) {
