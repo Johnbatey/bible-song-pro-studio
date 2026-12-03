@@ -1,9 +1,24 @@
 const { spawn } = require('node:child_process');
 const http = require('node:http');
+const net = require('node:net');
 
 const host = '127.0.0.1';
-const port = 5173;
-const baseUrl = `http://${host}:${port}`;
+
+/* The stack used to hardcode 5173, so any other dev server on that port — another
+   clone, a `npm run dev` someone left running — took the whole suite down before
+   a single check ran. Ask the OS for a port nothing holds, then pin Vite to it:
+   strictPort matters here because the children are handed this exact origin, so
+   a silent fallback to a different port would point them at someone else's app. */
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.on('error', reject);
+    probe.listen(0, host, () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
 
 function run(command, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -21,7 +36,7 @@ function run(command, args, options = {}) {
   });
 }
 
-function waitForServer(deadlineMs = 15000) {
+function waitForServer(baseUrl, deadlineMs = 15000) {
   const startedAt = Date.now();
   return new Promise((resolve, reject) => {
     const tick = () => {
@@ -44,8 +59,8 @@ function waitForServer(deadlineMs = 15000) {
   });
 }
 
-function startViteServer() {
-  const server = spawn('npm', ['run', 'dev', '--', '--host', host], {
+function startViteServer(port, baseUrl) {
+  const server = spawn('npm', ['run', 'dev', '--', '--host', host, '--port', String(port), '--strictPort'], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: process.env,
   });
@@ -82,7 +97,7 @@ function startViteServer() {
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    await waitForServer(3000);
+    await waitForServer(baseUrl, 3000);
   };
 
   const stop = () => {
@@ -93,15 +108,19 @@ function startViteServer() {
 }
 
 async function main() {
-  const server = startViteServer();
+  const port = await findFreePort();
+  const baseUrl = `http://${host}:${port}`;
+  const server = startViteServer(port, baseUrl);
 
   try {
     await server.waitUntilReady();
-    await run('npm', ['run', 'verify:program-surface']);
-    await run('npm', ['run', 'verify:audience-display']);
-    await run('npm', ['run', 'verify:display-parity']);
-    await run('npm', ['run', 'verify:operator-layout']);
-    await run('npm', ['run', 'verify:mode-switch']);
+    await run('npm', ['run', 'verify:program-surface', '--', `${baseUrl}/program-surface-harness.html`]);
+    /* The fixture is named here because the page's own fallback is a different
+       one; it must stay in step with FIXTURE in verify-audience-display. */
+    await run('npm', ['run', 'verify:audience-display', '--', `${baseUrl}/audience-display-fixture.html?fixture=${encodeURIComponent('Lower Third')}`]);
+    await run('npm', ['run', 'verify:display-parity', '--', baseUrl]);
+    await run('npm', ['run', 'verify:operator-layout', '--', `${baseUrl}/`]);
+    await run('npm', ['run', 'verify:mode-switch', '--', `${baseUrl}/`]);
   } finally {
     server.stop();
   }
