@@ -54,6 +54,7 @@
     "verify:display-parity": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-display-parity.cjs",
     "verify:display-fields": "node scripts/verify-display-fields.cjs",
     "verify:operator-layout": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-operator-layout.cjs",
+    "verify:operator-layout-probe": "node scripts/verify-operator-layout-probe.cjs",
     "verify:mode-switch": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-mode-switch.cjs",
     "verify:display-stack": "node scripts/verify-display-stack.cjs",
     "verify:deck-read": "node scripts/verify-deck-read.cjs",
