@@ -20,7 +20,7 @@
  *     that copy; the one an AppImage reads is inside its squashfs, out of reach
  *     here. Its absence warns; a copy naming the wrong repository still fails.
  *
- * Two things are failures on purpose:
+ * Three things are failures on purpose:
  *   - a macOS update feed on the release. The macOS build does write
  *     latest-mac.yml — the DMG target writes one, listing the .dmg, without any
  *     zip target involved — and both macOS jobs write that same filename into
@@ -31,6 +31,11 @@
  *     what the build wrote.
  *   - a released feed that differs from the copy the build kept. --built is what
  *     catches an overwrite or a stale upload; see checkBuiltCopy().
+ *   - a Windows build or release without what a differential update needs, while
+ *     nsis.differentialPackage is on: a size in latest.yml for the installer and a
+ *     <installer>.blockmap beside/with it. electron-updater lays the block plan out
+ *     from that size and diffs against the blockmap, so without either it silently
+ *     falls back to fetching the whole ~250 MB installer, and nothing looks wrong.
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
  * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
@@ -66,6 +71,13 @@ const PLATFORMS = {
   linux: { metadata: 'latest-linux.yml', installer: '.appimage' },
   mac: { metadata: 'latest-mac.yml', installer: '.dmg', publishNever: true },
 };
+
+/* The NSIS target writes <installer>.blockmap and a size into latest.yml only when
+   nsis.differentialPackage is not false (NsisTarget.createBlockmap). Both are what
+   electron-updater needs to download blocks instead of the whole installer, so
+   they are required exactly when that option is on — turning it off must not turn
+   the guard against the plain shape it used to accept. */
+const DIFFERENTIAL = pkg.build?.nsis?.differentialPackage !== false;
 
 const failures = [];
 const warnings = [];
@@ -324,6 +336,22 @@ function checkDist(distDir, platform) {
       continue;
     }
 
+    if (DIFFERENTIAL && platform === 'win') {
+      if (!(Number(entry.size) > 0)) {
+        fail(
+          `${spec.metadata} has no size for ${name}, and nsis.differentialPackage is on: ` +
+            'electron-updater lays the block download out from that size, so every update would ' +
+            'fetch the whole installer.',
+        );
+      }
+      if (!index.get(`${name.toLowerCase()}.blockmap`)) {
+        fail(
+          `${name} has no .blockmap beside it. nsis.differentialPackage is on, so this build ` +
+            'should have written one; without it every update fetches the whole installer.',
+        );
+      }
+    }
+
     const declared = Number(entry.size);
     const actual = fs.statSync(artifact).size;
     if (Number.isFinite(declared) && declared > 0 && declared !== actual) {
@@ -444,6 +472,21 @@ function checkRemote(tag) {
       const declared = Number(entry.size);
       if (Number.isFinite(declared) && declared > 0 && uploaded.size !== declared) {
         fail(`${wanted} is ${uploaded.size} bytes on GitHub but ${spec.metadata} says ${declared}, so the upload is incomplete`);
+      }
+
+      if (DIFFERENTIAL && platform === 'win') {
+        if (!(Number(entry.size) > 0)) {
+          fail(
+            `${spec.metadata} on ${tag} says no size for ${wanted}, so electron-updater cannot ` +
+              'lay out a differential download and every install fetches the whole installer.',
+          );
+        }
+        if (!assets.get(`${wanted}.blockmap`)) {
+          fail(
+            `${wanted} has no .blockmap on ${tag}, so electron-updater cannot diff against the ` +
+              'installed version and every Windows update downloads the whole installer.',
+          );
+        }
       }
     }
 

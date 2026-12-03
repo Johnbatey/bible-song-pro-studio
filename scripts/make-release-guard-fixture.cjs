@@ -7,7 +7,8 @@
  * so artifact naming and the publish target are read from package.json once.
  *
  * macOS is included because its DMG target writes a latest-mac.yml too, so
- * --dist mac has a real shape to check.
+ * --dist mac has a real shape to check. Windows gets the .blockmap files that
+ * nsis.differentialPackage makes the build write.
  *
  * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac
  */
@@ -23,7 +24,7 @@ const {
   ROOT,
   SIZE,
   metadata,
-  onDisk,
+  produced,
   sparse,
   text,
 } = require('./release-guard-fixtures.cjs');
@@ -37,9 +38,9 @@ if (!dir || !FILES[platform]) {
 const out = path.resolve(ROOT, dir);
 text(path.join(out, FEEDS[platform]), metadata(FILES[platform]));
 text(path.join(out, RESOURCES[platform], 'app-update.yml'), FEED);
-for (const file of FILES[platform]) sparse(path.join(out, onDisk(file.suffix)), SIZE);
+for (const name of produced(platform)) sparse(path.join(out, name), SIZE);
 
 console.log(
   `Fixture for ${platform} in ${path.relative(ROOT, out) || '.'}: ` +
-    `${FEEDS[platform]}, ${FILES[platform].length} artifact(s), ${RESOURCES[platform]}`,
+    `${FEEDS[platform]}, ${produced(platform).length} artifact(s), ${RESOURCES[platform]}`,
 );

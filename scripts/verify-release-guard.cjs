@@ -6,9 +6,11 @@
    ships an app that can never update itself. This pins its verdicts against the
    shapes real builds write:
 
-     - an NSIS latest.yml carries url and sha512 and NO size (this repository's
-       v3.4.0 release), so a missing size must pass. It used to fail, which
-       would have blocked every Windows tag;
+     - a Windows build must carry what a differential update needs: a size in
+       latest.yml and a <installer>.blockmap. v3.4.0 shipped without either, so
+       its updates were full downloads; while nsis.differentialPackage is off,
+       neither is required, and one case runs the guard against a copy with the
+       option disabled to keep that branch honest;
      - latest-linux.yml lists the AppImage and the .deb, and only the .deb
        target writes app-update.yml into linux-unpacked, so an AppImage-only
        build must warn rather than fail;
@@ -20,8 +22,9 @@
 
    The shapes themselves come from scripts/release-guard-fixtures.cjs, which the
    dry-run workflow's fixture writer uses as well: one place reads the version,
-   product name, artifact naming and publish target out of package.json. Nothing
-   here needs a prior build, and a version bump cannot break the fixtures.
+   product name, artifact naming, publish target and differential setting out of
+   package.json. Nothing here needs a prior build, and a version bump cannot
+   break the fixtures.
 
    The guard runs as a child process because its exit code is what the workflow
    reads.
@@ -36,15 +39,18 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const {
+  DIFFERENTIAL,
   FEEDS,
   FEED,
   FILES,
   PUBLISH,
   RESOURCES,
+  ROOT,
   SIZE,
   TAG,
   metadata,
   onDisk,
+  produced,
   safeName,
   sparse,
   text,
@@ -57,19 +63,19 @@ const buildFixtures = (tmp) => {
   const win = path.join(tmp, 'win');
   text(path.join(win, FEEDS.win), metadata(FILES.win));
   text(path.join(win, RESOURCES.win, 'app-update.yml'), FEED);
-  for (const file of FILES.win) sparse(path.join(win, onDisk(file.suffix)), SIZE);
+  for (const name of produced('win')) sparse(path.join(win, name), SIZE);
 
   const linux = path.join(tmp, 'linux');
   text(path.join(linux, FEEDS.linux), metadata(FILES.linux));
   text(path.join(linux, RESOURCES.linux, 'app-update.yml'), FEED);
-  for (const file of FILES.linux) sparse(path.join(linux, onDisk(file.suffix)), SIZE);
+  for (const name of produced('linux')) sparse(path.join(linux, name), SIZE);
 
   /* A macOS build as electron-builder really produces it (checked against a
      dmg-only build): a packaged app and a feed listing the .dmg. */
   const mac = path.join(tmp, 'mac');
   text(path.join(mac, FEEDS.mac), metadata(FILES.mac));
   text(path.join(mac, RESOURCES.mac, 'app-update.yml'), FEED);
-  for (const file of FILES.mac) sparse(path.join(mac, onDisk(file.suffix)), SIZE);
+  for (const name of produced('mac')) sparse(path.join(mac, name), SIZE);
 
   const copy = (from, name) => {
     const to = path.join(tmp, name);
@@ -84,7 +90,16 @@ const buildFixtures = (tmp) => {
   text(path.join(winBadSize, FEEDS.win), metadata([{ suffix: 'win-x64.exe', size: SIZE - 1 }]));
 
   const winBadUrl = copy(win, 'win-bad-url');
-  text(path.join(winBadUrl, FEEDS.win), metadata([{ suffix: 'win-arm64.exe' }]));
+  text(path.join(winBadUrl, FEEDS.win), metadata([{ suffix: 'win-arm64.exe', size: SIZE }]));
+
+  /* The pre-differential shape: a feed with url and sha512 only. */
+  const winNoSize = copy(win, 'win-no-size');
+  text(path.join(winNoSize, FEEDS.win), metadata([{ suffix: 'win-x64.exe' }]));
+
+  const winNoBlockmap = copy(win, 'win-no-blockmap');
+  for (const name of produced('win').filter((file) => file.endsWith('.blockmap'))) {
+    fs.rmSync(path.join(winNoBlockmap, name));
+  }
 
   const winNoFeed = copy(win, 'win-no-feed');
   fs.rmSync(path.join(winNoFeed, RESOURCES.win, 'app-update.yml'));
@@ -130,7 +145,37 @@ const buildFixtures = (tmp) => {
   const builtEmpty = path.join(tmp, 'built-empty');
   fs.mkdirSync(builtEmpty, { recursive: true });
 
-  return { win, linux, mac, built, builtChanged, builtEmpty, winNoMetadata, winBadSize, winBadUrl, winNoFeed, winWrongOwner, winNoUnpacked, linuxAppImageOnly, linuxBadSha, macZipOnly };
+  /* A copy of the repository with nsis.differentialPackage off, so the branch the
+     guard takes when the option is disabled is pinned too: turning differential
+     off must not start failing Windows tags over a size and a blockmap that are
+     then not expected. */
+  const offRepo = path.join(tmp, 'off-repo');
+  const offPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  offPkg.build.nsis = { ...(offPkg.build.nsis || {}), differentialPackage: false };
+  text(path.join(offRepo, 'package.json'), `${JSON.stringify(offPkg, null, 2)}\n`);
+  const offGuard = path.join(offRepo, 'scripts', 'verify-release-updater-metadata.cjs');
+  text(offGuard, fs.readFileSync(GUARD, 'utf8'));
+
+  return {
+    win,
+    linux,
+    mac,
+    built,
+    builtChanged,
+    builtEmpty,
+    offGuard,
+    winNoMetadata,
+    winBadSize,
+    winBadUrl,
+    winNoSize,
+    winNoBlockmap,
+    winNoFeed,
+    winWrongOwner,
+    winNoUnpacked,
+    linuxAppImageOnly,
+    linuxBadSha,
+    macZipOnly,
+  };
 };
 
 /* --- fake GitHub, so the --remote path is exercised without a release ----- */
@@ -139,12 +184,13 @@ const buildFakeGh = (tmp) => {
   text(path.join(assets, '1.yml'), metadata(FILES.win));
   text(path.join(assets, '2.yml'), metadata(FILES.linux));
 
-  /* What a good tag has uploaded: the two feeds, every artifact they name, and
-     the two Mac DMGs the app downloads itself. No macOS feed. */
+  /* What a good tag has uploaded: the two feeds, every artifact they name, the
+     Windows blockmap, and the two Mac DMGs the app downloads itself. */
   const released = [
     { name: FEEDS.win, id: 1 },
     { name: FEEDS.linux, id: 2 },
     ...[...FILES.win, ...FILES.linux].map((file) => ({ name: safeName(file.suffix), size: SIZE })),
+    ...(DIFFERENTIAL ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE }] : []),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
   ];
@@ -160,6 +206,10 @@ const buildFakeGh = (tmp) => {
   text(
     path.join(tmp, 'remote/missing-installer.json'),
     release(released.filter((asset) => asset.name !== safeName('win-x64.exe'))),
+  );
+  text(
+    path.join(tmp, 'remote/missing-blockmap.json'),
+    release(released.filter((asset) => !asset.name.endsWith('.blockmap'))),
   );
 
   text(
@@ -182,6 +232,7 @@ const buildFakeGh = (tmp) => {
     good: path.join(tmp, 'remote/good.json'),
     withMacFeed: path.join(tmp, 'remote/with-mac-feed.json'),
     missingInstaller: path.join(tmp, 'remote/missing-installer.json'),
+    missingBlockmap: path.join(tmp, 'remote/missing-blockmap.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -193,7 +244,8 @@ function runCase(testCase, remote) {
     env.PATH = `${remote.bin}${path.delimiter}${process.env.PATH}`;
     env.BSP_RELEASE_JSON = testCase.release;
   }
-  const result = spawnSync(process.execPath, [GUARD, ...testCase.args], { encoding: 'utf8', env });
+  const guard = testCase.guard || GUARD;
+  const result = spawnSync(process.execPath, [guard, ...testCase.args], { encoding: 'utf8', env });
   const complaints = `${result.stdout || ''}${result.stderr || ''}`
     .split('\n')
     .filter((line) => /^FAIL /.test(line))
@@ -215,8 +267,16 @@ function main() {
     const cases = [
       { name: 'macOS build output with its dmg feed', args: dist(fixtures.mac, 'mac'), exit: 0 },
       { name: 'macOS feed naming no .dmg', args: dist(fixtures.macZipOnly, 'mac'), exit: 1 },
-      /* The regression this script exists for: an NSIS latest.yml has no size. */
-      { name: 'Windows metadata without a size (NSIS)', args: dist(fixtures.win, 'win'), exit: 0 },
+      { name: 'Windows build with its size and blockmap', args: dist(fixtures.win, 'win'), exit: 0 },
+      { name: 'Windows feed without a size', args: dist(fixtures.winNoSize, 'win'), exit: 1 },
+      { name: 'Windows build without its .blockmap', args: dist(fixtures.winNoBlockmap, 'win'), exit: 1 },
+      /* With differential off the old shape is what is expected. */
+      {
+        name: 'Windows feed without a size, differential off',
+        guard: fixtures.offGuard,
+        args: dist(fixtures.winNoSize, 'win'),
+        exit: 0,
+      },
       { name: 'Windows build without latest.yml', args: dist(fixtures.winNoMetadata, 'win'), exit: 1 },
       { name: 'Windows size that disagrees with the file', args: dist(fixtures.winBadSize, 'win'), exit: 1 },
       { name: 'Windows metadata naming an installer that was not built', args: dist(fixtures.winBadUrl, 'win'), exit: 1 },
@@ -234,6 +294,7 @@ function main() {
         { name: 'remote release consistent with its metadata', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.good },
         { name: 'remote release carrying a macOS feed', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.withMacFeed },
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
+        { name: 'remote release missing the installer blockmap', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingBlockmap },
         { name: 'released feeds match the copies the build kept', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.good },
         { name: 'released feed replaced by another upload', args: ['--tag', TAG, '--remote', '--built', fixtures.builtChanged], exit: 1, release: remote.good },
         { name: '--built directory with no feeds in it', args: ['--tag', TAG, '--remote', '--built', fixtures.builtEmpty], exit: 1, release: remote.good },
@@ -254,9 +315,10 @@ function main() {
     }
 
     console.log(
-      `\nRelease guard verified: ${cases.length} cases — a Windows metadata file without a size passes, ` +
-        'a macOS feed and a released feed that differs from the build fail, and missing feeds, bad ' +
-        'sha512, unknown installers, a wrong owner and version drift fail.',
+      `\nRelease guard verified: ${cases.length} cases — a Windows size and blockmap are required ` +
+        'exactly while nsis.differentialPackage is on, and a macOS feed, a released feed that ' +
+        'differs from the build, missing feeds, bad sha512, unknown installers, a wrong owner ' +
+        'and version drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

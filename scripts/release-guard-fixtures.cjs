@@ -51,7 +51,7 @@ const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.y
 /* What each feed lists. An NSIS entry has no size — that is how real Windows
    builds look. */
 const FILES = {
-  win: [{ suffix: 'win-x64.exe' }],
+  win: [{ suffix: 'win-x64.exe', size: SIZE }],
   linux: [
     { suffix: 'linux-x86_64.AppImage', size: SIZE },
     { suffix: 'linux-amd64.deb', size: SIZE },
@@ -68,6 +68,19 @@ const RESOURCES = {
 const FEED =
   `provider: github\nowner: ${PUBLISH.owner}\nrepo: ${PUBLISH.repo}\n` +
   'updaterCacheDirName: bible-song-pro-studio-updater\n';
+
+/* nsis.differentialPackage makes the NSIS target write <installer>.blockmap beside
+   the installer and a size into latest.yml (NsisTarget.createBlockmap); both are
+   what electron-updater diffs against. */
+const DIFFERENTIAL = pkg.build?.nsis?.differentialPackage !== false;
+
+/* Every file a platform's build leaves behind: the artifacts its feed lists, and
+   on Windows the blockmaps that go with them. */
+const produced = (platform) => {
+  const artifacts = FILES[platform].map((file) => onDisk(file.suffix));
+  if (platform !== 'win' || !DIFFERENTIAL) return artifacts;
+  return [...artifacts, ...artifacts.map((name) => `${name}.blockmap`)];
+};
 
 const onDisk = (suffix) => `${PRODUCT}-${VERSION}-${suffix}`;
 const safeName = (suffix) => onDisk(suffix).replace(/ /g, '-');
@@ -106,6 +119,8 @@ module.exports = {
   FILES,
   RESOURCES,
   FEED,
+  DIFFERENTIAL,
+  produced,
   onDisk,
   safeName,
   metadata,

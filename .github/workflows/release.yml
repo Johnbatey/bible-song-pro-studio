@@ -131,8 +131,8 @@ jobs:
       # the draft. That is fine: nothing becomes the update feed until the
       # publish job flips the draft, and a failure here stops that job. This
       # checks what this runner produced — latest.yml or latest-linux.yml, the
-      # sha512 it claims, the files it names, and app-update.yml inside the
-      # package. On macOS it checks that no feed was written at all.
+      # sha512 and size it claims, the files it names, the Windows blockmap that a
+      # differential update diffs against, and app-update.yml inside the package.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "${{ github.ref_name }}" --dist release --platform ${{ matrix.platform }}
 
