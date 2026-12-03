@@ -42,6 +42,10 @@ if (!PUBLISH) throw new Error('package.json build.publish has no github target')
    sparse, so a few KB proves exactly what a 280 MB AppImage would. */
 const SIZE = 4096;
 
+/* The size of the blockmap embedded in an AppImage. Real builds record a few
+   hundred KB there; only the number's presence and shape matter to the guard. */
+const BLOCKMAP_SIZE = 1024;
+
 /* 88 characters of base64, the length electron-builder writes. */
 const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).digest('base64');
 
@@ -49,11 +53,12 @@ const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).
 const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.yml' };
 
 /* What each feed lists. An NSIS entry has no size — that is how real Windows
-   builds look. */
+   builds look. The AppImage entry has a blockMapSize and the .deb entry cannot:
+   the AppImage embeds its blockmap in the file, a .deb is downloaded whole. */
 const FILES = {
   win: [{ suffix: 'win-x64.exe', size: SIZE }],
   linux: [
-    { suffix: 'linux-x86_64.AppImage', size: SIZE },
+    { suffix: 'linux-x86_64.AppImage', size: SIZE, blockMapSize: BLOCKMAP_SIZE },
     { suffix: 'linux-amd64.deb', size: SIZE },
   ],
   mac: [{ suffix: 'mac-arm64.dmg', size: SIZE }],
@@ -75,7 +80,9 @@ const FEED =
 const DIFFERENTIAL = pkg.build?.nsis?.differentialPackage !== false;
 
 /* Every file a platform's build leaves behind: the artifacts its feed lists, and
-   on Windows the blockmaps that go with them. */
+   on Windows the blockmaps that go with them. Linux gets no .blockmap: an
+   AppImage carries its own inside the file (ArchiveTarget appends it, a .deb has
+   none), which is why the feed records a size instead of naming an asset. */
 const produced = (platform) => {
   const artifacts = FILES[platform].map((file) => onDisk(file.suffix));
   if (platform !== 'win' || !DIFFERENTIAL) return artifacts;
@@ -85,13 +92,16 @@ const produced = (platform) => {
 const onDisk = (suffix) => `${PRODUCT}-${VERSION}-${suffix}`;
 const safeName = (suffix) => onDisk(suffix).replace(/ /g, '-');
 
-/* entries are { suffix, size?, sha? }; leaving size out is how Windows looks. */
+/* entries are { suffix, size?, blockMapSize?, sha? }; leaving size out is how
+   Windows looks, and leaving blockMapSize off an AppImage is how a build that
+   never embedded a blockmap looks. */
 const metadata = (entries) =>
   `version: ${VERSION}\nfiles:\n` +
   entries
     .map((entry) => {
       const lines = [`  - url: ${safeName(entry.suffix)}`, `    sha512: ${entry.sha || SHA}`];
       if (entry.size != null) lines.push(`    size: ${entry.size}`);
+      if (entry.blockMapSize != null) lines.push(`    blockMapSize: ${entry.blockMapSize}`);
       return lines.join('\n');
     })
     .join('\n') +
@@ -115,6 +125,7 @@ module.exports = {
   TAG,
   PUBLISH,
   SIZE,
+  BLOCKMAP_SIZE,
   FEEDS,
   FILES,
   RESOURCES,

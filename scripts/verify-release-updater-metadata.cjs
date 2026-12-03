@@ -20,7 +20,7 @@
  *     that copy; the one an AppImage reads is inside its squashfs, out of reach
  *     here. Its absence warns; a copy naming the wrong repository still fails.
  *
- * Three things are failures on purpose:
+ * Four things are failures on purpose:
  *   - a macOS update feed on the release. The macOS build does write
  *     latest-mac.yml — the DMG target writes one, listing the .dmg, without any
  *     zip target involved — and both macOS jobs write that same filename into
@@ -39,6 +39,14 @@
  *     --require-blockmaps makes that a failure; the release workflow passes it, so
  *     a tag cannot keep silently warning. Without the flag it warns, which is what
  *     the fixture rehearsal and local runs do.
+ *   - a Linux release whose AppImage entry carries no blockMapSize. An AppImage has
+ *     no .blockmap asset: the blockmap is embedded in the file itself, after the
+ *     payload, followed by a four-byte big-endian length. electron-updater reads it
+ *     with one range request for the last blockMapSize + 4 bytes of the new
+ *     AppImage, and from the trailer of the installed one, so that number is the
+ *     only way it finds the map. Without it the offset is NaN, the diff throws, and
+ *     the updater quietly fetches the whole ~284 MB AppImage. Same flag, same
+ *     warning without it.
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
  * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
@@ -82,12 +90,13 @@ const PLATFORMS = {
    the guard against the plain shape it used to accept. */
 const DIFFERENTIAL = pkg.build?.nsis?.differentialPackage !== false;
 
-/* Whether an NSIS build writes <installer>.blockmap and a size into latest.yml can
-   only be measured, not assumed, so --require-blockmaps is what decides whether a
-   missing one fails. release.yml passes it, so a tag build enforces the rule rather
-   than warning forever; release-guard-dryrun.yml builds an NSIS installer and passes
-   it too, which is how the rule is proven on a runner before a tag leans on it.
-   Without the flag — the fixture rehearsal, local runs — a missing one warns. */
+/* Whether an NSIS build writes <installer>.blockmap and a size into latest.yml, and
+   whether an AppImage's embedded blockmap is recorded as a blockMapSize, can only be
+   measured, not assumed, so --require-blockmaps is what decides whether a missing one
+   fails. release.yml passes it, so a tag build enforces the rule rather than warning
+   forever; release-guard-dryrun.yml builds an NSIS installer and an AppImage and
+   passes it too, which is how each rule is proven on a runner before a tag leans on
+   it. Without the flag — the fixture rehearsal, local runs — a missing one warns. */
 const differentialComplaint = (required) => (message) =>
   required ? fail(message) : warn(`${message} (pass --require-blockmaps to make this a failure)`);
 
@@ -374,6 +383,22 @@ function checkDist(distDir, platform, requireBlockmaps) {
       }
     }
 
+    /* AppImage differential is the opposite shape: the blockmap travels inside the
+       file (raw deflate, then a four-byte length), and latest-linux.yml records only
+       its size. electron-updater's FileWithEmbeddedBlockMapDifferentialDownloader
+       starts its range request at size - (blockMapSize + 4), which is the whole
+       reason the feed needs that number at all. The .deb has no blockmap and never
+       gets one, so this only applies to the AppImage entry. */
+    if (platform === 'linux' && name.toLowerCase().endsWith('.appimage')) {
+      if (!(Number(entry.blockMapSize) > 0)) {
+        complain(
+          `${spec.metadata} has no blockMapSize for ${name}, so electron-updater cannot find ` +
+            'the blockmap embedded in the AppImage and every Linux update downloads the whole ' +
+            'AppImage instead of the changed blocks.',
+        );
+      }
+    }
+
     const declared = Number(entry.size);
     const actual = fs.statSync(artifact).size;
     if (Number.isFinite(declared) && declared > 0 && declared !== actual) {
@@ -511,6 +536,18 @@ function checkRemote(tag, requireBlockmaps) {
           );
         }
       }
+
+      /* The AppImage carries its blockmap inside the file, so the release needs no
+         asset for it — only the size in the feed that says where it starts. */
+      if (platform === 'linux' && wanted.toLowerCase().endsWith('.appimage')) {
+        if (!(Number(entry.blockMapSize) > 0)) {
+          complain(
+            `${spec.metadata} on ${tag} says no blockMapSize for ${wanted}, so electron-updater ` +
+              'cannot find the blockmap embedded in the AppImage and every Linux update ' +
+              'downloads the whole AppImage.',
+          );
+        }
+      }
     }
 
     if (spec.installer && !listed.some((name) => name.endsWith(spec.installer))) {
@@ -603,7 +640,8 @@ function main(argv) {
         '  --built     directory of the latest*.yml copies the build jobs kept; each must',
         '              match what --remote serves',
         '  --require-blockmaps  fail, not warn, when a Windows build or release lacks the',
-        '              installer size or its .blockmap',
+        '              installer size or its .blockmap, or an AppImage entry lacks the',
+        '              blockMapSize of the blockmap embedded in it',
       ].join('\n'),
     );
     return 0;

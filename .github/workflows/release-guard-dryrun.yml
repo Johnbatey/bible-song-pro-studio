@@ -18,6 +18,14 @@
 # which the fixture job exercises. This job builds the NSIS installer for real and
 # passes the flag, so the rule is proven against a real build here rather than
 # assumed from electron-builder's source.
+#
+# The third job is the same evidence for Linux, where the shape is different: an
+# AppImage embeds its blockmap at the end of the file and latest-linux.yml records
+# only its size, so that number is where electron-updater's range request starts.
+# Without it the offset is NaN, the diff throws, and every Linux update fetches the
+# whole ~284 MB AppImage. This job builds the AppImage and the .deb for real and
+# passes the flag, so the rule rests on a build rather than on the feed shape of the
+# last release.
 
 name: release guard dry run
 
@@ -133,3 +141,41 @@ jobs:
       # the whole installer again.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform win --require-blockmaps
+
+  appimage-build:
+    name: AppImage embedded blockmap size (linux x64)
+    runs-on: ubuntu-latest
+
+    # release.yml's steps are bash, so rehearse them under the same shell.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build renderer
+        run: npm run build:renderer
+
+      # --linux is release.yml's own argument: the AppImage and the .deb the linux
+      # target names in package.json, so the feed has both entries this checks.
+      # --publish never: this proves what the build writes, it does not upload.
+      - name: Build and package
+        run: npx electron-builder --linux --publish never
+
+      - name: Read the packaged version
+        run: |
+          node -e "const fs = require('node:fs'); fs.appendFileSync(process.env.GITHUB_ENV, 'TAG=v' + require('./package.json').version + '\n')"
+
+      # The Linux half of the flag: the AppImage electron-builder just built must
+      # have its embedded blockmap recorded as a blockMapSize in latest-linux.yml,
+      # or electron-updater cannot find the map and every update is the full 284 MB.
+      - name: Updater metadata is complete
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform linux --require-blockmaps

@@ -14,6 +14,10 @@
      - latest-linux.yml lists the AppImage and the .deb, and only the .deb
        target writes app-update.yml into linux-unpacked, so an AppImage-only
        build must warn rather than fail;
+     - the AppImage entry must carry the blockMapSize of the blockmap embedded in
+       its tail: that number is where electron-updater's range request starts, so
+       without it a Linux update downloads the whole AppImage. The .deb has no
+       such thing, and a .deb-only feed must not be blamed for it;
      - macOS does write latest-mac.yml (the DMG target writes one, listing the
        .dmg), so its build output is checked like any other platform's, while the
        release must not carry that feed: both macOS jobs write the one filename;
@@ -124,6 +128,21 @@ const buildFixtures = (tmp) => {
     metadata([{ ...FILES.linux[0], sha: 'abc' }, FILES.linux[1]]),
   );
 
+  /* An AppImage entry with no blockMapSize: the file lists, hashes and sizes
+     correctly, so this is the one thing a differential update is missing. */
+  const linuxNoBlockMapSize = copy(linux, 'linux-no-blockmapsize');
+  text(
+    path.join(linuxNoBlockMapSize, FEEDS.linux),
+    metadata([{ suffix: FILES.linux[0].suffix, size: FILES.linux[0].size }, FILES.linux[1]]),
+  );
+
+  /* A feed listing only the .deb. Nothing here can diff in place, so the guard
+     must fail for the missing AppImage and stay silent about a blockMapSize the
+     .deb never has. */
+  const linuxDebOnly = copy(linux, 'linux-deb-only');
+  text(path.join(linuxDebOnly, FEEDS.linux), metadata([FILES.linux[1]]));
+  fs.rmSync(path.join(linuxDebOnly, onDisk(FILES.linux[0].suffix)));
+
   /* A macOS feed naming the archive a re-added zip target would add: nothing the
      app downloads, so the feed is useless to it. */
   const macZipOnly = copy(mac, 'mac-zip-only');
@@ -180,6 +199,8 @@ const buildFixtures = (tmp) => {
     winNoUnpacked,
     linuxAppImageOnly,
     linuxBadSha,
+    linuxNoBlockMapSize,
+    linuxDebOnly,
     macZipOnly,
   };
 };
@@ -189,6 +210,11 @@ const buildFakeGh = (tmp) => {
   const assets = path.join(tmp, 'remote/assets');
   text(path.join(assets, '1.yml'), metadata(FILES.win));
   text(path.join(assets, '2.yml'), metadata(FILES.linux));
+  /* The same Linux feed with the AppImage's blockMapSize dropped. */
+  text(
+    path.join(assets, '3.yml'),
+    metadata([{ suffix: FILES.linux[0].suffix, size: FILES.linux[0].size }, FILES.linux[1]]),
+  );
 
   /* What a good tag has uploaded: the two feeds, every artifact they name, the
      Windows blockmap, and the two Mac DMGs the app downloads itself. */
@@ -217,6 +243,12 @@ const buildFakeGh = (tmp) => {
     path.join(tmp, 'remote/missing-blockmap.json'),
     release(released.filter((asset) => !asset.name.endsWith('.blockmap'))),
   );
+  /* Same assets, but the Linux feed the app downloads is the one without a
+     blockMapSize. */
+  text(
+    path.join(tmp, 'remote/linux-no-blocksize.json'),
+    release(released.map((asset) => (asset.name === FEEDS.linux ? { ...asset, id: 3 } : asset))),
+  );
 
   text(
     path.join(tmp, 'bin/gh'),
@@ -226,6 +258,7 @@ const buildFakeGh = (tmp) => {
       'case "$args" in',
       `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
+      `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
       `  *releases/tags/*) cat "\${BSP_RELEASE_JSON}" ;;`,
       '  *) echo "fake gh: unexpected arguments: $args" >&2; exit 1 ;;',
       'esac',
@@ -239,6 +272,7 @@ const buildFakeGh = (tmp) => {
     withMacFeed: path.join(tmp, 'remote/with-mac-feed.json'),
     missingInstaller: path.join(tmp, 'remote/missing-installer.json'),
     missingBlockmap: path.join(tmp, 'remote/missing-blockmap.json'),
+    linuxNoBlockMapSize: path.join(tmp, 'remote/linux-no-blocksize.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -257,9 +291,25 @@ function runCase(testCase, remote) {
     .filter((line) => /^FAIL /.test(line))
     .map((line) => line.trim());
 
+  /* Some cases only make sense with the right complaint: a .deb-only feed fails
+     because no AppImage is listed, and the point is that it does not also blame
+     the .deb for a blockMapSize it could never have. */
+  const mentions = (pattern) => complaints.some((line) => pattern.test(line));
+  const asExpected =
+    (testCase.expect == null || mentions(testCase.expect)) &&
+    (testCase.reject == null || !mentions(testCase.reject));
+
   return {
-    passed: result.status === testCase.exit && (testCase.exit !== 0 || complaints.length === 0),
-    detail: complaints.length ? complaints.join('\n        ') : `exit ${result.status}, want ${testCase.exit}`,
+    passed:
+      result.status === testCase.exit &&
+      (testCase.exit !== 0 || complaints.length === 0) &&
+      asExpected,
+    detail: !asExpected
+      ? `complaints did not match (want ${testCase.expect ?? 'anything'}, not ${testCase.reject ?? 'nothing'}): ` +
+        (complaints.join(' | ') || '(none)')
+      : complaints.length
+        ? complaints.join('\n        ')
+        : `exit ${result.status}, want ${testCase.exit}`,
   };
 }
 
@@ -296,6 +346,10 @@ function main() {
       { name: 'Linux metadata listing AppImage and .deb', args: dist(fixtures.linux, 'linux'), exit: 0 },
       { name: 'Linux AppImage-only build, no unpacked feed', args: dist(fixtures.linuxAppImageOnly, 'linux'), exit: 0 },
       { name: 'Linux metadata with an unusable sha512', args: dist(fixtures.linuxBadSha, 'linux'), exit: 1 },
+      { name: 'Linux AppImage with its blockMapSize passes with --require-blockmaps', args: [...dist(fixtures.linux, 'linux'), '--require-blockmaps'], exit: 0 },
+      { name: 'Linux AppImage without a blockMapSize warns without the flag', args: dist(fixtures.linuxNoBlockMapSize, 'linux'), exit: 0 },
+      { name: 'Linux AppImage without a blockMapSize fails with --require-blockmaps', args: [...dist(fixtures.linuxNoBlockMapSize, 'linux'), '--require-blockmaps'], exit: 1, expect: /blockMapSize/ },
+      { name: 'Linux feed listing only the .deb fails for the AppImage, not the .deb', args: [...dist(fixtures.linuxDebOnly, 'linux'), '--require-blockmaps'], exit: 1, expect: /lists no \.appimage/, reject: /blockMapSize/ },
       { name: 'tag that disagrees with package.json', args: ['--tag', 'v0.0.1', '--dist', fixtures.win, '--platform', 'win'], exit: 1 },
     ];
 
@@ -306,6 +360,8 @@ function main() {
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
         { name: 'remote release missing the installer blockmap warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.missingBlockmap },
         { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
+        { name: 'remote Linux feed without a blockMapSize warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxNoBlockMapSize },
+        { name: 'remote Linux feed without a blockMapSize fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /blockMapSize/, release: remote.linuxNoBlockMapSize },
         { name: 'released feeds match the copies the build kept', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.good },
         { name: 'released feed replaced by another upload', args: ['--tag', TAG, '--remote', '--built', fixtures.builtChanged], exit: 1, release: remote.good },
         { name: '--built directory with no feeds in it', args: ['--tag', TAG, '--remote', '--built', fixtures.builtEmpty], exit: 1, release: remote.good },
@@ -326,10 +382,11 @@ function main() {
     }
 
     console.log(
-      `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size fails ` +
-        'with --require-blockmaps and warns without it, nothing is expected while differential ' +
-        'is off, and a macOS feed, a released feed that differs from the build, missing feeds, ' +
-        'bad sha512, unknown installers, a wrong owner and version drift fail.',
+      `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size, or an ` +
+        'AppImage without a blockMapSize, fails with --require-blockmaps and warns without it, ' +
+        'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
+        'macOS feed, a released feed that differs from the build, missing feeds, bad sha512, ' +
+        'unknown installers, a wrong owner and version drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
