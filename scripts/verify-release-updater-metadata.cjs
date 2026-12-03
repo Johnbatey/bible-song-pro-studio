@@ -20,8 +20,18 @@
  *     that copy; the one an AppImage reads is inside its squashfs, out of reach
  *     here. Its absence warns; a copy naming the wrong repository still fails.
  *
+ * Two things are failures on purpose:
+ *   - a macOS update feed. The macOS build has no zip target, and the zip target
+ *     is the only thing that writes latest-mac.yml. Two macOS jobs upload into
+ *     one draft, so a feed would have two authors and whichever finished second
+ *     would silently replace the other's file list. Nothing reads it either:
+ *     canSelfInstall() in main.cjs is Windows and AppImage only, and macOS
+ *     downloads the .dmg. A feed appearing again is a configuration regression.
+ *   - a released feed that differs from the copy the build uploaded. --built is
+ *     what catches an overwrite or a stale upload; see checkBuiltCopy().
+ *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
- * renames "Bible Song Pro Studio-1.0.0-mac-arm64.zip" to the dashed form for
+ * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
  * both the upload and the url in the metadata
  * (computeSafeArtifactNameIfNeeded: "if space is the only problem, just replace
  * only space to dash"). The file on disk keeps its spaces, so a local url is
@@ -31,6 +41,7 @@
  *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0
  *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0 --dist release --platform mac
  *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0 --remote
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0 --remote --built built-metadata
  *
  * Exit code 1 means this release is not publishable.
  */
@@ -44,13 +55,13 @@ const ROOT = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 /* One metadata file per platform, named by electron-builder, plus what
-   electron-updater needs from it. macOS has no installer requirement: the app
-   never calls electron-updater there (it is unsigned and downloads the DMG), so
-   latest-mac.yml only has to name files this build actually produced. */
+   electron-updater needs from it. macOS is feedless: the app never calls
+   electron-updater there (it is unsigned and downloads the DMG), so its entry
+   names the file a build must NOT produce. */
 const PLATFORMS = {
   win: { metadata: 'latest.yml', installer: '.exe' },
   linux: { metadata: 'latest-linux.yml', installer: '.appimage' },
-  mac: { metadata: 'latest-mac.yml', installer: null },
+  mac: { metadata: 'latest-mac.yml', installer: null, feedless: true },
 };
 
 const failures = [];
@@ -62,10 +73,11 @@ const warn = (message) => warnings.push(message);
 const note = (message) => notes.push(message);
 
 function parseArgs(argv) {
-  const options = { tag: null, dist: null, platform: null, remote: false, help: false };
+  const options = { tag: null, dist: null, platform: null, remote: false, built: null, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--remote') options.remote = true;
+    else if (arg === '--built') options.built = argv[(i += 1)] ?? null;
     else if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--tag') options.tag = argv[(i += 1)] ?? null;
     else if (arg === '--dist') options.dist = argv[(i += 1)] ?? null;
@@ -273,6 +285,18 @@ function checkDist(distDir, platform) {
   }
 
   const metadataPath = path.join(distDir, spec.metadata);
+  if (spec.feedless) {
+    if (fs.existsSync(metadataPath)) {
+      fail(
+        `${spec.metadata} was produced in ${distDir}, but ${platform} builds must not write a ` +
+          'feed: the zip target that writes it was removed so the two macOS jobs cannot ' +
+          "overwrite each other's file list, and nothing reads it — macOS downloads the .dmg.",
+      );
+    }
+    checkPackagedFeed(distDir, platform);
+    return;
+  }
+
   if (!fs.existsSync(metadataPath)) {
     fail(
       `${spec.metadata} was not produced in ${distDir}. electron-updater has no feed ` +
@@ -338,14 +362,17 @@ function firstLine(error) {
 /* The draft release is what the app's /releases/latest check will resolve to, so
    the guard reads the release itself rather than trusting the build logs. */
 function checkRemote(tag) {
+  /* Feed text as GitHub serves it, keyed by asset name, so --built can compare
+     it with the copy the build wrote. */
+  const served = new Map();
   const target = publishTarget();
   if (!target) {
     fail('package.json build.publish has no github target, so the release cannot be looked up');
-    return;
+    return served;
   }
   if (!tag) {
     fail('--remote needs --tag, because the release is looked up by tag');
-    return;
+    return served;
   }
 
   const slug = `${target.owner}/${target.repo}`;
@@ -354,7 +381,7 @@ function checkRemote(tag) {
     release = JSON.parse(ghApi([`repos/${slug}/releases/tags/${tag}`]));
   } catch (error) {
     fail(`could not read release ${tag} from ${slug}: ${firstLine(error)}`);
-    return;
+    return served;
   }
 
   if (release.tag_name !== tag) {
@@ -372,16 +399,26 @@ function checkRemote(tag) {
 
   for (const [platform, spec] of Object.entries(PLATFORMS)) {
     const asset = assets.get(spec.metadata);
+    if (spec.feedless) {
+      if (asset) {
+        fail(
+          `${tag} carries a ${spec.metadata}. macOS builds have no zip target, so this feed ` +
+            "has no author and nothing reads it; on a draft it would also let one macOS job " +
+            "replace the other's file list.",
+        );
+      }
+      continue;
+    }
     if (!asset) {
       fail(`${tag} has no ${spec.metadata}, so ${platform} installs have no update feed`);
       continue;
     }
 
+    let text;
     let metadata;
     try {
-      metadata = parseUpdateMetadata(
-        ghApi(['-H', 'Accept: application/octet-stream', `repos/${slug}/releases/assets/${asset.id}`]),
-      );
+      text = ghApi(['-H', 'Accept: application/octet-stream', `repos/${slug}/releases/assets/${asset.id}`]);
+      metadata = parseUpdateMetadata(text);
     } catch (error) {
       fail(`${spec.metadata} on ${tag} could not be read: ${firstLine(error)}`);
       continue;
@@ -393,6 +430,7 @@ function checkRemote(tag) {
     if (!metadata.files.length) {
       fail(`${spec.metadata} on ${tag} lists no files`);
     }
+    served.set(spec.metadata, text);
 
     const listed = [];
     for (const entry of metadata.files) {
@@ -436,6 +474,42 @@ function checkRemote(tag) {
       fail(`${tag} has no ${arch} .dmg, so those Macs find no download`);
     }
   }
+
+  return served;
+}
+
+/* --remote asks whether the release is publishable; this asks whether the feed
+   GitHub serves is the feed this build wrote. An upload over the same filename
+   leaves a release that looks complete while serving another build's file
+   list, so each kept copy has to match the served asset byte for byte. */
+function checkBuiltCopy(builtOption, tag, served) {
+  const dir = path.resolve(ROOT, builtOption);
+  const names = fs.existsSync(dir)
+    ? fs.readdirSync(dir).filter((name) => /^latest.*\.ya?ml$/i.test(name))
+    : [];
+  if (!names.length) {
+    fail(`--built ${builtOption} holds no latest*.yml, so the released feeds were not compared with the build`);
+    return;
+  }
+
+  for (const name of names) {
+    const published = served.get(name);
+    if (published == null) {
+      fail(`${name} was built, but ${tag} does not serve a readable ${name} to compare it with`);
+      continue;
+    }
+    const built = fs.readFileSync(path.join(dir, name), 'utf8').trim().split(/\r?\n/);
+    const live = published.trim().split(/\r?\n/);
+    const at = built.findIndex((line, index) => line !== live[index]);
+    if (at < 0 && built.length === live.length) continue;
+
+    const line = (at < 0 ? Math.min(built.length, live.length) : at) + 1;
+    fail(
+      `${name} on ${tag} is not the ${name} this build wrote (line ${line}: ` +
+        `built "${built[line - 1] ?? '(missing)'}" vs served "${live[line - 1] ?? '(missing)'}"), ` +
+        'so whatever an install downloads was not verified against this build.',
+    );
+  }
 }
 
 function report() {
@@ -469,6 +543,8 @@ function main(argv) {
         '  --dist      build output directory to check after electron-builder',
         '  --platform  which platform metadata that directory should contain',
         '  --remote    check the uploaded release instead of a local directory',
+        '  --built     directory of the latest*.yml copies the build jobs kept; each must',
+        '              match what --remote serves',
       ].join('\n'),
     );
     return 0;
@@ -476,7 +552,11 @@ function main(argv) {
 
   checkVersion(options.tag);
   if (options.dist) checkDist(path.resolve(ROOT, options.dist), options.platform);
-  if (options.remote) checkRemote(options.tag);
+  const served = options.remote ? checkRemote(options.tag) : null;
+  if (options.built) {
+    if (!served) fail('--built compares the released feeds with the build, so it needs --remote');
+    else checkBuiltCopy(options.built, options.tag, served);
+  }
 
   return report();
 }

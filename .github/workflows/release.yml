@@ -3,8 +3,9 @@
 # Three things have to exist for the in-app updater to work, and this workflow
 # is what guarantees all three on every tag:
 #   1. the installers themselves (NSIS .exe, AppImage, .deb, .dmg),
-#   2. the metadata electron-updater reads — latest.yml, latest-linux.yml and
-#      latest-mac.yml, written by electron-builder,
+#   2. the metadata electron-updater reads — latest.yml and latest-linux.yml,
+#      written by electron-builder (macOS has none on purpose; see the mac
+#      target note in the build job),
 #   3. a release whose body is the notes the app shows in its update dialog.
 #
 # Each of those is checked rather than assumed. electron-builder can finish
@@ -115,8 +116,10 @@ jobs:
       # --publish always uploads the installers *and* the update metadata to the
       # draft release created above. CSC_IDENTITY_AUTO_DISCOVERY=false is the
       # same unsigned path the local build scripts take: we have no Developer ID,
-      # and macOS users install from the DMG (latest-mac.yml is uploaded but the
-      # app deliberately does not use it).
+      # and macOS users install from the DMG. The mac target is dmg only, and the
+      # zip target was the only thing that wrote latest-mac.yml — with two macOS
+      # jobs on one draft that feed had two authors and the loser's file list
+      # vanished. Nothing reads it: canSelfInstall() is Windows and AppImage only.
       - name: Build and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -126,11 +129,20 @@ jobs:
       # --publish always uploads before this runs, so the assets are already on
       # the draft. That is fine: nothing becomes the update feed until the
       # publish job flips the draft, and a failure here stops that job. This
-      # checks what this runner produced — latest.yml/latest-linux.yml/
-      # latest-mac.yml, the sha512 it claims, the files it names, and
-      # app-update.yml inside the package.
+      # checks what this runner produced — latest.yml or latest-linux.yml, the
+      # sha512 it claims, the files it names, and app-update.yml inside the
+      # package. On macOS it checks that no feed was written at all.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "${{ github.ref_name }}" --dist release --platform ${{ matrix.platform }}
+
+      # Kept so the publish job can hold the released feed against the one this
+      # runner actually wrote. macOS has no feed to keep.
+      - name: Keep the metadata this build produced
+        if: matrix.platform != 'mac'
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-metadata-${{ matrix.platform }}
+          path: release/latest*.yml
 
   publish:
     name: Publish the release
@@ -139,16 +151,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # What the guard holds the released feeds against below.
+      - name: Collect the feeds the builds produced
+        uses: actions/download-artifact@v4
+        with:
+          pattern: updater-metadata-*
+          path: built-metadata
+          merge-multiple: true
+
       # The same guard against the release the app will read from GitHub: every
-      # platform's metadata is there, every file it names was uploaded, any size
-      # it claims matches the bytes on GitHub, and the installers the app falls
-      # back to (both Mac DMGs, the .deb) exist under the names
-      # pickInstallerAsset() looks for. A draft that fails here stays a draft.
+      # feed is there, every file it names was uploaded, any size it claims
+      # matches the bytes on GitHub, the downloads the app falls back to (both
+      # Mac DMGs, the .deb) exist under the names pickInstallerAsset() looks for,
+      # macOS carries no feed, and each feed is the one its build kept. A draft
+      # that fails here stays a draft.
       - name: Updater metadata is publishable
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --remote
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --remote --built built-metadata
 
       - name: Publish the draft
         env:

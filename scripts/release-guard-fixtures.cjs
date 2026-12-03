@@ -1,18 +1,18 @@
 /* Shared fixtures for the updater metadata guard.
  *
- * scripts/verify-release-guard.cjs pins the guard's verdicts across fifteen
- * fixture shapes. scripts/make-release-guard-fixture.cjs writes one fixture
- * build for the dry-run workflow, which runs the guard's real command lines
- * against it on Windows and Linux. Both need the same facts about what
- * electron-builder writes, and those facts belong in package.json, not in a
- * second copy:
+ * scripts/verify-release-guard.cjs pins the guard's verdicts across fixture
+ * shapes. scripts/make-release-guard-fixture.cjs writes one fixture build for
+ * the dry-run workflow, which runs the guard's real command lines against it on
+ * Windows and Linux. Both need the same facts about what electron-builder
+ * writes, and those facts belong in package.json, not in a second copy:
  *
  *   - the artifact is "<productName>-<version>-<os>-<arch>.<ext>" on disk, and
  *     the same name with spaces replaced by dashes in the metadata url, because
  *     GitHub refuses spaces in asset names;
  *   - app-update.yml names build.publish's owner and repo;
  *   - latest.yml (NSIS) has no size, latest-linux.yml lists the AppImage and the
- *     .deb, latest-mac.yml lists the zip;
+ *     .deb, and macOS has no feed at all: its build has no zip target, so no
+ *     latest-mac.yml is written and the app downloads a .dmg instead;
  *   - app-update.yml sits in win-unpacked/resources and linux-unpacked/resources,
  *     and inside the .app bundle on macOS.
  *
@@ -45,17 +45,17 @@ const SIZE = 4096;
 /* 88 characters of base64, the length electron-builder writes. */
 const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).digest('base64');
 
-const METADATA = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.yml' };
+/* The feed each platform has, and the name macOS must not have. */
+const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.yml' };
 
-/* What each platform's metadata lists, and where its packaged feed lives. An
-   NSIS entry has no size — that is how real Windows builds look. */
+/* What each feed lists. An NSIS entry has no size — that is how real Windows
+   builds look — and macOS is absent because it has no feed. */
 const FILES = {
   win: [{ suffix: 'win-x64.exe' }],
   linux: [
     { suffix: 'linux-x86_64.AppImage', size: SIZE },
     { suffix: 'linux-amd64.deb', size: SIZE },
   ],
-  mac: [{ suffix: 'mac-arm64.zip', size: SIZE }],
 };
 
 const RESOURCES = {
@@ -101,7 +101,7 @@ module.exports = {
   TAG,
   PUBLISH,
   SIZE,
-  METADATA,
+  FEEDS,
   FILES,
   RESOURCES,
   FEED,

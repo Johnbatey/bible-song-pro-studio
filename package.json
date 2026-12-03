@@ -110,10 +110,7 @@
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "assets/icons/bible-song-pro-icon.icns",
-      "target": [
-        "dmg",
-        "zip"
-      ],
+      "target": ["dmg"],
       "identity": null,
       "hardenedRuntime": true,
       "gatekeeperAssess": false,

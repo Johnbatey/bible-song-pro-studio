@@ -6,16 +6,19 @@
  * scripts/release-guard-fixtures.cjs, the same module the guard's own test uses,
  * so artifact naming and the publish target are read from package.json once.
  *
- * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac
+ * macOS is absent on purpose: it builds no zip target, writes no feed, and the
+ * dry-run workflow only rehearses the two runners that have one.
+ *
+ * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux
  */
 'use strict';
 
 const path = require('node:path');
 
 const {
+  FEEDS,
   FILES,
   FEED,
-  METADATA,
   RESOURCES,
   ROOT,
   SIZE,
@@ -26,17 +29,17 @@ const {
 } = require('./release-guard-fixtures.cjs');
 
 const [dir, platform] = process.argv.slice(2);
-if (!dir || !FILES[platform]) {
-  console.error(`usage: node scripts/make-release-guard-fixture.cjs <dir> ${Object.keys(FILES).join('|')}`);
+if (!dir || !FILES[platform] || !FILES[platform].length) {
+  console.error(`usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux`);
   process.exit(1);
 }
 
 const out = path.resolve(ROOT, dir);
-text(path.join(out, METADATA[platform]), metadata(FILES[platform]));
+text(path.join(out, FEEDS[platform]), metadata(FILES[platform]));
 text(path.join(out, RESOURCES[platform], 'app-update.yml'), FEED);
 for (const file of FILES[platform]) sparse(path.join(out, onDisk(file.suffix)), SIZE);
 
 console.log(
   `Fixture for ${platform} in ${path.relative(ROOT, out) || '.'}: ` +
-    `${METADATA[platform]}, ${FILES[platform].length} artifact(s), ${RESOURCES[platform]}`,
+    `${FEEDS[platform]}, ${FILES[platform].length} artifact(s), ${RESOURCES[platform]}`,
 );

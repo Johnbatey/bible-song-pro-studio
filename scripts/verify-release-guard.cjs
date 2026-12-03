@@ -11,7 +11,11 @@
        would have blocked every Windows tag;
      - latest-linux.yml lists the AppImage and the .deb, and only the .deb
        target writes app-update.yml into linux-unpacked, so an AppImage-only
-       build must warn rather than fail.
+       build must warn rather than fail;
+     - macOS builds no zip target and so writes no feed, which is what keeps the
+       two macOS jobs from overwriting each other's latest-mac.yml;
+     - a released feed must be the one the build wrote, which --built checks
+       byte for byte.
 
    The shapes themselves come from scripts/release-guard-fixtures.cjs, which the
    dry-run workflow's fixture writer uses as well: one place reads the version,
@@ -31,9 +35,9 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const {
-  FILES,
+  FEEDS,
   FEED,
-  METADATA,
+  FILES,
   PUBLISH,
   RESOURCES,
   SIZE,
@@ -50,19 +54,19 @@ const GUARD = path.join(__dirname, 'verify-release-updater-metadata.cjs');
 /* --- fixtures ------------------------------------------------------------ */
 const buildFixtures = (tmp) => {
   const win = path.join(tmp, 'win');
-  text(path.join(win, METADATA.win), metadata(FILES.win));
+  text(path.join(win, FEEDS.win), metadata(FILES.win));
   text(path.join(win, RESOURCES.win, 'app-update.yml'), FEED);
   for (const file of FILES.win) sparse(path.join(win, onDisk(file.suffix)), SIZE);
 
   const linux = path.join(tmp, 'linux');
-  text(path.join(linux, METADATA.linux), metadata(FILES.linux));
+  text(path.join(linux, FEEDS.linux), metadata(FILES.linux));
   text(path.join(linux, RESOURCES.linux, 'app-update.yml'), FEED);
   for (const file of FILES.linux) sparse(path.join(linux, onDisk(file.suffix)), SIZE);
 
+  /* A macOS build as electron-builder now produces it: a packaged app with its
+     feed file and no latest-mac.yml. */
   const mac = path.join(tmp, 'mac');
-  text(path.join(mac, METADATA.mac), metadata(FILES.mac));
   text(path.join(mac, RESOURCES.mac, 'app-update.yml'), FEED);
-  for (const file of FILES.mac) sparse(path.join(mac, onDisk(file.suffix)), SIZE);
 
   const copy = (from, name) => {
     const to = path.join(tmp, name);
@@ -71,13 +75,13 @@ const buildFixtures = (tmp) => {
   };
 
   const winNoMetadata = copy(win, 'win-no-metadata');
-  fs.rmSync(path.join(winNoMetadata, METADATA.win));
+  fs.rmSync(path.join(winNoMetadata, FEEDS.win));
 
   const winBadSize = copy(win, 'win-bad-size');
-  text(path.join(winBadSize, METADATA.win), metadata([{ suffix: 'win-x64.exe', size: SIZE - 1 }]));
+  text(path.join(winBadSize, FEEDS.win), metadata([{ suffix: 'win-x64.exe', size: SIZE - 1 }]));
 
   const winBadUrl = copy(win, 'win-bad-url');
-  text(path.join(winBadUrl, METADATA.win), metadata([{ suffix: 'win-arm64.exe' }]));
+  text(path.join(winBadUrl, FEEDS.win), metadata([{ suffix: 'win-arm64.exe' }]));
 
   const winNoFeed = copy(win, 'win-no-feed');
   fs.rmSync(path.join(winNoFeed, RESOURCES.win, 'app-update.yml'));
@@ -92,17 +96,38 @@ const buildFixtures = (tmp) => {
      .deb entry to the metadata and nothing writes app-update.yml into
      linux-unpacked — the AppImage carries its own copy inside its squashfs. */
   const linuxAppImageOnly = copy(linux, 'linux-appimage-only');
-  text(path.join(linuxAppImageOnly, METADATA.linux), metadata([FILES.linux[0]]));
+  text(path.join(linuxAppImageOnly, FEEDS.linux), metadata([FILES.linux[0]]));
   fs.rmSync(path.join(linuxAppImageOnly, onDisk(FILES.linux[1].suffix)));
   fs.rmSync(path.join(linuxAppImageOnly, RESOURCES.linux, 'app-update.yml'));
 
   const linuxBadSha = copy(linux, 'linux-bad-sha');
   text(
-    path.join(linuxBadSha, METADATA.linux),
+    path.join(linuxBadSha, FEEDS.linux),
     metadata([{ ...FILES.linux[0], sha: 'abc' }, FILES.linux[1]]),
   );
 
-  return { win, linux, mac, winNoMetadata, winBadSize, winBadUrl, winNoFeed, winWrongOwner, winNoUnpacked, linuxAppImageOnly, linuxBadSha };
+  /* What a re-added macOS zip target produces: the shape that let one macOS job
+     replace the other's file list. */
+  const macWithFeed = copy(mac, 'mac-with-feed');
+  text(path.join(macWithFeed, FEEDS.mac), metadata([{ suffix: 'mac-arm64.zip', size: SIZE }]));
+
+  /* The copies the build jobs keep for --built: one directory as the publish job
+     receives it, one with a feed some other upload replaced. */
+  const built = path.join(tmp, 'built');
+  text(path.join(built, FEEDS.win), metadata(FILES.win));
+  text(path.join(built, FEEDS.linux), metadata(FILES.linux));
+
+  const builtChanged = path.join(tmp, 'built-changed');
+  text(path.join(builtChanged, FEEDS.win), metadata(FILES.win));
+  text(
+    path.join(builtChanged, FEEDS.linux),
+    metadata([{ ...FILES.linux[0], size: SIZE + 1 }, FILES.linux[1]]),
+  );
+
+  const builtEmpty = path.join(tmp, 'built-empty');
+  fs.mkdirSync(builtEmpty, { recursive: true });
+
+  return { win, linux, mac, built, builtChanged, builtEmpty, winNoMetadata, winBadSize, winBadUrl, winNoFeed, winWrongOwner, winNoUnpacked, linuxAppImageOnly, linuxBadSha, macWithFeed };
 };
 
 /* --- fake GitHub, so the --remote path is exercised without a release ----- */
@@ -110,17 +135,13 @@ const buildFakeGh = (tmp) => {
   const assets = path.join(tmp, 'remote/assets');
   text(path.join(assets, '1.yml'), metadata(FILES.win));
   text(path.join(assets, '2.yml'), metadata(FILES.linux));
-  text(path.join(assets, '3.yml'), metadata(FILES.mac));
 
-  /* What a good tag has uploaded: the three feeds, every artifact they name,
-     and the two Mac DMGs the app downloads itself. */
+  /* What a good tag has uploaded: the two feeds, every artifact they name, and
+     the two Mac DMGs the app downloads itself. No macOS feed. */
   const released = [
-    { name: METADATA.win, id: 1 },
-    { name: METADATA.linux, id: 2 },
-    { name: METADATA.mac, id: 3 },
-    ...Object.values(FILES)
-      .flat()
-      .map((file) => ({ name: safeName(file.suffix), size: SIZE })),
+    { name: FEEDS.win, id: 1 },
+    { name: FEEDS.linux, id: 2 },
+    ...[...FILES.win, ...FILES.linux].map((file) => ({ name: safeName(file.suffix), size: SIZE })),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
   ];
@@ -130,8 +151,8 @@ const buildFakeGh = (tmp) => {
 
   text(path.join(tmp, 'remote/good.json'), release(released));
   text(
-    path.join(tmp, 'remote/no-mac-metadata.json'),
-    release(released.filter((asset) => asset.name !== METADATA.mac)),
+    path.join(tmp, 'remote/with-mac-feed.json'),
+    release([...released, { name: FEEDS.mac, id: 3 }]),
   );
   text(
     path.join(tmp, 'remote/missing-installer.json'),
@@ -146,7 +167,6 @@ const buildFakeGh = (tmp) => {
       'case "$args" in',
       `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
-      `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
       `  *releases/tags/*) cat "\${BSP_RELEASE_JSON}" ;;`,
       '  *) echo "fake gh: unexpected arguments: $args" >&2; exit 1 ;;',
       'esac',
@@ -157,7 +177,7 @@ const buildFakeGh = (tmp) => {
 
   return {
     good: path.join(tmp, 'remote/good.json'),
-    noMacMetadata: path.join(tmp, 'remote/no-mac-metadata.json'),
+    withMacFeed: path.join(tmp, 'remote/with-mac-feed.json'),
     missingInstaller: path.join(tmp, 'remote/missing-installer.json'),
     bin: path.join(tmp, 'bin'),
   };
@@ -190,7 +210,8 @@ function main() {
     const dist = (dir, platform) => ['--tag', TAG, '--dist', dir, '--platform', platform];
 
     const cases = [
-      { name: 'macOS build output with its zip and feed', args: dist(fixtures.mac, 'mac'), exit: 0 },
+      { name: 'macOS build output without a feed', args: dist(fixtures.mac, 'mac'), exit: 0 },
+      { name: 'macOS build that produced latest-mac.yml', args: dist(fixtures.macWithFeed, 'mac'), exit: 1 },
       /* The regression this script exists for: an NSIS latest.yml has no size. */
       { name: 'Windows metadata without a size (NSIS)', args: dist(fixtures.win, 'win'), exit: 0 },
       { name: 'Windows build without latest.yml', args: dist(fixtures.winNoMetadata, 'win'), exit: 1 },
@@ -208,8 +229,11 @@ function main() {
     if (remote) {
       cases.push(
         { name: 'remote release consistent with its metadata', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.good },
-        { name: 'remote release missing latest-mac.yml', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.noMacMetadata },
+        { name: 'remote release carrying a macOS feed', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.withMacFeed },
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
+        { name: 'released feeds match the copies the build kept', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.good },
+        { name: 'released feed replaced by another upload', args: ['--tag', TAG, '--remote', '--built', fixtures.builtChanged], exit: 1, release: remote.good },
+        { name: '--built directory with no feeds in it', args: ['--tag', TAG, '--remote', '--built', fixtures.builtEmpty], exit: 1, release: remote.good },
       );
     } else {
       console.log('note  remote cases skipped: the fake gh shim is a POSIX script');
@@ -228,7 +252,8 @@ function main() {
 
     console.log(
       `\nRelease guard verified: ${cases.length} cases — a Windows metadata file without a size passes, ` +
-        'and missing feeds, bad sha512, unknown installers, a wrong owner and version drift fail.',
+        'a macOS feed and a released feed that differs from the build fail, and missing feeds, bad ' +
+        'sha512, unknown installers, a wrong owner and version drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
