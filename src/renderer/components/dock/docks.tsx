@@ -10,6 +10,7 @@ import { MediaPanel } from '../MediaPanel';
 import { PresentationPanel } from '../PresentationPanel';
 import { StagePanel } from '../StagePanel';
 import { MessagePanel } from '../MessagePanel';
+import { CrewPanel } from '../CrewPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { openDock } from './dockController';
 import { DockedContext } from './DockedContext';
@@ -55,6 +56,7 @@ export const DOCKS = [
 
   { id: 'live', title: 'Live', nav: true, group: 'service' },
   { id: 'messages', title: 'Announce', nav: true, group: 'service' },
+  { id: 'crew', title: 'Crew', nav: true, group: 'service' },
   { id: 'transcript', title: 'Live transcript', nav: false, group: 'service' },
   { id: 'queue', title: 'Queue', nav: false, group: 'service' },
   { id: 'history', title: 'History', nav: false, group: 'service' },
@@ -126,6 +128,7 @@ export const DOCK_COMPONENTS: Record<string, React.FunctionComponent<IDockviewPa
   presentation: panel('Pro Slides', () => <PresentationPanel />),
   live: panel('Live Scripture', () => <LiveScripturePanel />),
   messages: panel('Announce', () => <MessagePanel />, true),
+  crew: panel('Crew messages', () => <CrewPanel />, true),
   media: panel('Media', () => <MediaPanel />, true),
   stage: panel('Stage Display', () => <StagePanel />, true),
 };
