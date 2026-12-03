@@ -213,6 +213,31 @@ contextBridge.exposeInMainWorld('BSP', {
     },
   },
 
+  /* Notes from the media team's phones, and the desk's answers. Nothing here
+     projects anything: a message becomes a slide only when the operator says
+     so. */
+  crew: {
+    list: () => ipcRenderer.invoke('crew:list'),
+    send: (payload) => ipcRenderer.invoke('crew:send', payload),
+    edit: (id, text) => ipcRenderer.invoke('crew:edit', { id, text }),
+    remove: (id) => ipcRenderer.invoke('crew:remove', { id }),
+    /** Keep a voice note on disk, wherever the operator picks. */
+    saveAttachment: (id, name) => ipcRenderer.invoke('crew:saveAttachment', { id, name }),
+    clear: () => ipcRenderer.invoke('crew:clear'),
+    /** The whole inbox and the connected devices, whenever either changes. */
+    onChanged: (cb) => {
+      const handler = (_, payload) => cb(payload);
+      ipcRenderer.on('crew:changed', handler);
+      return () => ipcRenderer.removeListener('crew:changed', handler);
+    },
+    /** One message from a phone, for the desk's notice. */
+    onMessage: (cb) => {
+      const handler = (_, message) => cb(message);
+      ipcRenderer.on('crew:message', handler);
+      return () => ipcRenderer.removeListener('crew:message', handler);
+    },
+  },
+
   media: {
     list: () => ipcRenderer.invoke('media:list'),
     pick: () => ipcRenderer.invoke('media:pick'),

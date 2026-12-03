@@ -106,6 +106,7 @@ const { createSongImportService } = require('./song-import-service.cjs');
 const { createAppStoreService } = require('./app-store-service.cjs');
 const { createStageLayoutsService } = require('./stage-layouts-service.cjs');
 const { createMediaService } = require('./media-service.cjs');
+const { createCrewInbox, MAX_ATTACHMENT_BYTES: MAX_CREW_ATTACHMENT_BYTES } = require('./crew-inbox-service.cjs');
 const deckService = require('./deck-service.cjs');
 const { createSettingsService } = require('./settings-service.cjs');
 const { createDeepgramService } = require('./deepgram-service.cjs');
@@ -208,6 +209,9 @@ let songImportService = null;
 let appStoreService = null;
 let stageLayoutsService = null;
 let mediaService = null;
+/* Notes from the media team's phones, on their way to the operator — never to
+   the screen. See crew-inbox-service.cjs. */
+let crewInbox = null;
 let settingsService = null;
 let deepgramService = null;
 let obsService = null;
@@ -239,6 +243,7 @@ const DOCK_DEFS = [
   /* Service — what is running right now. */
   { id: 'live' },
   { id: 'messages' },
+  { id: 'crew' },
   { id: 'transcript' },
   { id: 'queue' },
   { id: 'history' },
@@ -1028,7 +1033,50 @@ const MEDIA_CONTENT_TYPES = {
   '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.avif': 'image/avif',
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v',
   '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo',
+  '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
+  '.wav': 'audio/wav', '.aac': 'audio/aac',
 };
+
+/**
+ * A voice note from the crew chat.
+ *
+ * The phone records audio/webm (Android, desktop Chromium) or audio/mp4 (iOS),
+ * and both live in userData/crew-uploads rather than the media library — the
+ * library is what a screen can show, and a voice note is not. Ranges are served
+ * for the same reason they are for /media: the <audio> element seeks and no
+ * one wants the whole clip again to scrub it.
+ */
+function serveCrewFile(req, res, fileName) {
+  const name = path.basename(decodeURIComponent(String(fileName || '')));
+  if (!name || name.startsWith('.')) { res.writeHead(404); res.end('Not Found'); return; }
+  const filePath = path.join(app.getPath('userData'), 'crew-uploads', name);
+  if (!fs.existsSync(filePath)) { res.writeHead(404); res.end('Not Found'); return; }
+
+  const ext = path.extname(filePath).toLowerCase();
+  /* .webm is both a clip and a recording; on this route it is always a voice
+     note, and the element that asks for it is an <audio>. */
+  const ct = ext === '.webm' ? 'audio/webm' : (MEDIA_CONTENT_TYPES[ext] || 'application/octet-stream');
+  const stat = fs.statSync(filePath);
+  const range = req.headers.range;
+  const headers = { 'Content-Type': ct, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+
+  if (range) {
+    const match = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = match && match[1] ? parseInt(match[1], 10) : 0;
+    const end = match && match[2] ? parseInt(match[2], 10) : stat.size - 1;
+    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stat.size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, { ...headers, 'Content-Length': stat.size, 'Cache-Control': 'private, max-age=0' });
+  fs.createReadStream(filePath).pipe(res);
+}
 
 function serveMedia(req, res, fileName) {
   const filePath = mediaService?.resolve(fileName);
@@ -1206,6 +1254,242 @@ function remoteProjection(verse, body) {
   return projection;
 }
 
+/* ── Crew messages: the media team's line to the desk ──────────────────────
+ *
+ * A phone that opens the remote page registers itself here with a key it keeps
+ * in its own storage, so the desk can answer one person rather than the room
+ * and a phone that reloads mid-service picks its thread back up. The registry
+ * is live sockets only: a device that is not connected cannot be written to,
+ * and the desk should not be offered it.
+ *
+ * Nothing in this path touches display state or the projector. The only way a
+ * message reaches the screen is if the operator reads it and sends it on.
+ * ────────────────────────────────────────────────────────────────────────── */
+const crewDevices = new Map(); // deviceKey → { key, name, sockets:Set, connectedAt }
+
+function crewDeviceList() {
+  const devices = [];
+  crewDevices.forEach((device) => {
+    const connected = Array.from(device.sockets).some((socket) => socket.readyState === 1);
+    if (!connected) return;
+    devices.push({ key: device.key, name: device.name, connectedAt: device.connectedAt });
+  });
+  return devices.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function pushCrewInbox() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('crew:changed', {
+    messages: crewInbox ? crewInbox.list() : [],
+    devices: crewDeviceList(),
+  });
+}
+
+function identifyCrewDevice(ws, payload) {
+  const key = String((payload && payload.key) || '').slice(0, 64);
+  if (!key) return;
+  forgetCrewDevice(ws);
+  const name = String((payload && payload.name) || '').trim().slice(0, 40) || 'Phone';
+  let device = crewDevices.get(key);
+  if (!device) {
+    device = { key, name, sockets: new Set(), connectedAt: Date.now() };
+    crewDevices.set(key, device);
+  }
+  device.name = name;
+  device.sockets.add(ws);
+  ws._crewKey = key;
+  try { ws.send(JSON.stringify({ type: 'crew:identity', key })); } catch { /* closing */ }
+  /* Whatever the desk sent this phone while it was away is still its own. */
+  const history = crewInbox ? crewInbox.visibleTo(key) : [];
+  if (history.length) {
+    try { ws.send(JSON.stringify({ type: 'crew:history', messages: history })); } catch { /* closing */ }
+  }
+  pushCrewInbox();
+}
+
+function forgetCrewDevice(ws) {
+  const key = ws._crewKey;
+  if (!key) return;
+  ws._crewKey = null;
+  const device = crewDevices.get(key);
+  if (!device) return;
+  device.sockets.delete(ws);
+  if (!device.sockets.size) crewDevices.delete(key);
+  pushCrewInbox();
+}
+
+/** A phone speaking to the desk. */
+function postCrewMessage(body) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  const key = String((body && body.key) || '').slice(0, 64);
+  const result = crewInbox.add({
+    direction: 'in',
+    fromKey: key,
+    fromName: String((body && body.name) || ''),
+    text: body && body.text,
+    attachment: body && body.attachment,
+    replyTo: body && body.replyTo,
+  });
+  if (!result.ok) return result;
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    /* The desk's own notice, and — when the phone attached something — the
+       cue that the media library grew underneath the Media dock. */
+    mainWindow.webContents.send('crew:message', result.message);
+  }
+  pushCrewInbox();
+  return {
+    ok: true,
+    message: result.message,
+    messages: crewInbox.visibleTo(key),
+    warning: result.message.attachmentError || '',
+  };
+}
+
+/**
+ * The desk answering everyone, several phones, or one.
+ *
+ * `toKeys` is the picker's answer: none means everyone connected, one key is
+ * that person, several keys are exactly those people. The keys are stored once
+ * on the message, so the desk sees one bubble rather than one per phone, while
+ * each phone sees only the sends that name it.
+ *
+ * A file can travel with it. It is imported into the media library first — the
+ * same route a phone's upload takes — so what the team receives is a library
+ * entry the desk can cue later, not a copy stranded in a chat.
+ */
+function sendCrewFromDesk(body) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+
+  const requested = Array.isArray(body && body.toKeys) && body.toKeys.length
+    ? body.toKeys.map((key) => String(key || '')).filter(Boolean)
+    : (body && body.toKey && body.toKey !== 'all' ? [String(body.toKey)] : []);
+
+  const selected = [];
+  requested.forEach((key) => {
+    const device = crewDevices.get(key);
+    if (device && !selected.some((entry) => entry.key === key)) selected.push(device);
+  });
+  if (requested.length && !selected.length) return { ok: false, error: 'Those phones are not connected any more' };
+
+  const everyone = selected.length === 0;
+  const mode = everyone ? 'all' : (selected.length === 1 ? 'device' : 'selected');
+
+  let attachment = null;
+  if (body && body.attachmentPath) {
+    const attached = crewInbox.attachFromPath(body.attachmentPath);
+    if (!attached.ok) return attached;
+    attachment = attached.attachment;
+  }
+
+  const result = crewInbox.add({
+    direction: 'out',
+    fromKey: 'desk',
+    fromName: 'Control desk',
+    to: mode,
+    toKey: mode === 'device' ? selected[0].key : '',
+    toName: mode === 'device' ? selected[0].name : (mode === 'selected' ? selected.map((entry) => entry.name).join(', ') : ''),
+    toKeys: selected.map((entry) => entry.key),
+    text: body && body.text,
+    attachment,
+    replyTo: body && body.replyTo,
+  });
+  if (!result.ok) return result;
+
+  const payload = JSON.stringify({ type: 'crew:message', message: result.message });
+  if (wss) {
+    wss.clients.forEach((client) => {
+      /* Only a phone that identified itself for this feature. Browser output
+         and stage pages share this socket and have nothing to do with this. */
+      if (client.readyState !== 1 || !client._crewKey) return;
+      if (!everyone && !selected.some((entry) => entry.key === client._crewKey)) return;
+      client.send(payload);
+    });
+  }
+  pushCrewInbox();
+  return { ok: true, message: result.message, messages: crewInbox.list(), devices: crewDeviceList() };
+}
+
+/**
+ * Rewriting a message after it was sent.
+ *
+ * The inbox decides who owns what; this only carries the author and tells the
+ * other end. Phones get the edited message over the socket they already hold,
+ * the desk gets the whole inbox, and neither has to refetch to see it.
+ */
+function broadcastCrewEdit(message) {
+  if (!wss || !message) return;
+  const payload = JSON.stringify({ type: 'crew:edited', message });
+  wss.clients.forEach((client) => {
+    if (client.readyState !== 1 || !client._crewKey) return;
+    /* Another phone's note is not this phone's business, edited or not. */
+    if (message.direction === 'in' && client._crewKey !== message.fromKey) return;
+    client.send(payload);
+  });
+}
+
+function editCrewMessage(id, text, author) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  const result = crewInbox.edit(id, { text, ...author });
+  if (!result.ok) return result;
+  broadcastCrewEdit(result.message);
+  pushCrewInbox();
+  return result;
+}
+
+/** The phone correcting a note it sent. */
+function editCrewFromPhone(body) {
+  const key = String((body && body.key) || '').slice(0, 64);
+  const result = editCrewMessage(body && body.id, body && body.text, { key });
+  if (!result.ok) return result;
+  return { ok: true, message: result.message, messages: crewInbox.visibleTo(key) };
+}
+
+/** The desk correcting a reply it sent. */
+function editCrewFromDesk(body) {
+  const result = editCrewMessage(body && body.id, body && body.text, { desk: true });
+  if (!result.ok) return result;
+  return { ok: true, message: result.message, messages: crewInbox.list(), devices: crewDeviceList() };
+}
+
+/**
+ * A message taken out of the thread.
+ *
+ * Only its author may unsend it, which on a phone means the device that wrote
+ * it. Both ends learn about it: the desk gets the whole inbox, the phones get
+ * the id so a bubble that is already on screen goes away instead of waiting
+ * for the next reload.
+ */
+function broadcastCrewRemove(id) {
+  if (!wss) return;
+  const payload = JSON.stringify({ type: 'crew:removed', id });
+  wss.clients.forEach((client) => {
+    if (client.readyState !== 1 || !client._crewKey) return;
+    client.send(payload);
+  });
+}
+
+function removeCrewMessage(id) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  crewInbox.remove(id);
+  broadcastCrewRemove(id);
+  pushCrewInbox();
+  return { ok: true, messages: crewInbox.list() };
+}
+
+function removeCrewFromPhone(body) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  const key = String((body && body.key) || '').slice(0, 64);
+  const id = String((body && body.id) || '').slice(0, 64);
+  const message = (crewInbox.list() || []).find((item) => item.id === id);
+  if (!message) return { ok: false, error: 'That message is no longer in the thread' };
+  if (message.direction !== 'in' || message.fromKey !== key) {
+    return { ok: false, error: 'Only your own message can be deleted' };
+  }
+  removeCrewMessage(id);
+  return { ok: true, messages: crewInbox.visibleTo(key) };
+}
+
 // ── API Handlers for REST / Mobile Remote ──
 const apiHandlers = {
   /* Just enough for the phone's translation picker: no book lists, which is
@@ -1343,6 +1627,16 @@ const apiHandlers = {
     endArm: endArmState(),
     ai: transcriptionService?.status() || { ok: false },
   }),
+  /* The phone's own thread: what it sent, and what the desk said back to it
+     or to everyone. Keyed by the device, so one media member's notes are not
+     another's to read. */
+  'GET /api/crew/messages': ({ query }) => ({
+    ok: true,
+    messages: crewInbox ? crewInbox.visibleTo(query && query.key) : [],
+  }),
+  'POST /api/crew/messages': ({ body }) => postCrewMessage(body),
+  'POST /api/crew/messages/edit': ({ body }) => editCrewFromPhone(body),
+  'POST /api/crew/messages/remove': ({ body }) => removeCrewFromPhone(body),
   'POST /api/session/start': ({ body }) => {
     setEndArm(false);
     return sessionHistory?.startSession(body?.name);
@@ -1370,6 +1664,18 @@ const apiHandlers = {
   'POST /api/ndi/stop': () => ndiService?.stop() || { ok: true },
 };
 
+/* ── How much a request may carry ──────────────────────────────────────────
+ *
+ * Every REST call here is a handful of JSON — except a crew message, which may
+ * carry one phone file as base64. That is the one route where a client can
+ * hand the main process hundreds of megabytes, and reading the body first to
+ * reject it afterwards is exactly the freeze the limit exists to prevent.
+ * So the ceiling is checked twice: against Content-Length before a byte is
+ * read, and against the running total for chunked uploads that declare none.
+ * Base64 is 4/3 of the file; the envelope needs a little room on top.
+ * ────────────────────────────────────────────────────────────────────────── */
+const API_BODY_LIMIT = 2 * 1024 * 1024;
+const CREW_BODY_LIMIT = Math.ceil((MAX_CREW_ATTACHMENT_BYTES * 4) / 3) + 64 * 1024;
 function startHttpServer() {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -1398,6 +1704,8 @@ function startHttpServer() {
     // User-imported media from userData/media. Serves byte ranges so <video> can
     // seek and loop instead of refetching the whole file.
     if (pn.startsWith('/media/')) { serveMedia(req, res, decodeURIComponent(pn.slice('/media/'.length))); return; }
+    // Voice notes: the chat's own uploads, never the media library.
+    if (pn.startsWith('/crew-file/')) { serveCrewFile(req, res, pn.slice('/crew-file/'.length)); return; }
 
     // REST API
     if (pn.startsWith('/api/')) {
@@ -1412,9 +1720,39 @@ function startHttpServer() {
         return;
       }
       const method = req.method;
+      const limit = pn === '/api/crew/messages' ? CREW_BODY_LIMIT : API_BODY_LIMIT;
       let body = '';
-      req.on('data', (chunk) => body += chunk);
+      let received = 0;
+      let refused = false;
+      const refuse = () => {
+        refused = true;
+        body = '';
+        try {
+          res.writeHead(413, {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          });
+          res.end(JSON.stringify({
+            ok: false,
+            error: pn === '/api/crew/messages'
+              ? 'That upload is too large — 24 MB is the most a phone can send'
+              : 'That request is too large',
+          }));
+        } catch { /* socket already gone */ }
+        /* Stop reading the upload rather than draining it: the point of the
+           ceiling is not to receive the file and then say no. */
+        try { req.destroy(); } catch { /* already closed */ }
+      };
+      const declared = Number(req.headers['content-length']);
+      if (Number.isFinite(declared) && declared > limit) { refuse(); return; }
+      req.on('data', (chunk) => {
+        if (refused) return;
+        received += chunk.length;
+        if (received > limit) { refuse(); return; }
+        body += chunk;
+      });
       req.on('end', () => {
+        if (refused) return;
         const key = method + ' ' + pn;
         const handler = apiHandlers[key];
         if (!handler) { res.writeHead(404); res.end(JSON.stringify({ ok: false, error: 'Not found' })); return; }
@@ -1490,8 +1828,15 @@ function startHttpServer() {
     // which browsers surface as a Blob and JSON.parse silently rejects.
     ws.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
+      /* Crew traffic is not display traffic. A phone registering itself with
+         the desk must not be relayed to the projector and stage pages, which
+         share this socket and would have to ignore it. */
+      let message = null;
+      try { message = JSON.parse(text); } catch { /* not JSON: relayed as before */ }
+      if (message && message.type === 'crew:identify') { identifyCrewDevice(ws, message); return; }
       wss.clients.forEach((c) => { if (c !== ws && c.readyState === 1) c.send(text); });
     });
+    ws.on('close', () => forgetCrewDevice(ws));
   });
 }
 
@@ -2216,6 +2561,7 @@ app.whenReady().then(async () => {
   appStoreService = createAppStoreService({ app });
   stageLayoutsService = createStageLayoutsService({ app });
   mediaService = createMediaService({ app });
+  crewInbox = createCrewInbox({ app, mediaService });
   settingsService = createSettingsService({ app });
   deepgramService = createDeepgramService({
     emit: (event) => {
@@ -2727,6 +3073,38 @@ app.whenReady().then(async () => {
   });
 
   // Session history IPC
+  ipcMain.handle('crew:list', () => ({
+    ok: true,
+    messages: crewInbox?.list() || [],
+    devices: crewDeviceList(),
+  }));
+  ipcMain.handle('crew:send', (_, p) => sendCrewFromDesk(p || {}));
+  ipcMain.handle('crew:edit', (_, p) => editCrewFromDesk(p || {}));
+  ipcMain.handle('crew:remove', (_, p) => removeCrewMessage(p?.id));
+  /** Keeping a voice note: the clip lands wherever the operator picks. */
+  ipcMain.handle('crew:saveAttachment', async (_, p) => {
+    const source = crewInbox?.attachmentPath(p?.id);
+    if (!source) return { ok: false, error: 'That file is not in the chat any more' };
+    const extension = path.extname(source);
+    const suggested = String((p && p.name) || 'Voice note').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60) || 'Voice note';
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save from the chat',
+      defaultPath: path.join(app.getPath('downloads'), suggested + extension),
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    try {
+      fs.copyFileSync(source, result.filePath);
+      return { ok: true, path: result.filePath };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : 'Could not save that' };
+    }
+  });
+  ipcMain.handle('crew:clear', () => {
+    crewInbox?.clear();
+    pushCrewInbox();
+    return { ok: true, messages: [] };
+  });
   ipcMain.handle('session:start', (_, p) => sessionHistory?.startSession(p?.name));
   ipcMain.handle('session:rename', (_, p) => sessionHistory?.renameSession(p?.name));
   ipcMain.handle('session:armEnd', (_, p) => ({ ok: true, ...setEndArm(p?.armed !== false) }));
