@@ -13,7 +13,7 @@ import { SongDeck } from './song/SongDeck';
 import { AudioDspPopover } from './AudioDspPopover';
 import { useBarPosition, MoveBarButton } from '../hooks/useBarPosition';
 import { detectSongs, type SongDetection } from '../utils/song-detection';
-import { fetchSecondaryVerse } from '../utils/bible-secondary';
+import { fetchSecondaryVerse, toSecondaryVerse } from '../utils/bible-secondary';
 import { useI18n } from '../../i18n/useI18n';
 
 /** Short enough to feel live, while still giving Whisper/Moonshine full speech and reference context. */
@@ -450,7 +450,7 @@ export function LiveScripturePanel() {
       const key = `${detectionVersion}|${topHit.reference}`;
       if (shouldProject && (lastProjectedRef.current.key !== key || now - lastProjectedRef.current.at > 3500)) {
         lastProjectedRef.current = { key, at: now };
-        void sendHit(topHit, { goLive: true, confidence: effectiveDetections[0].confidence, sourceMode: mode });
+        sendHit(topHit, { goLive: true, confidence: effectiveDetections[0].confidence, sourceMode: mode });
       } else if (prefs.syncBibleOnDetection !== false && effectiveDetections[0].confidence >= 0.80) {
         syncToBiblePanel(topHit, false);
       }
@@ -633,14 +633,9 @@ export function LiveScripturePanel() {
   startLiveRef.current = startLive;
   stopLiveRef.current = stopLive;
 
-  async function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string } = {}) {
+  function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string } = {}) {
     const { bibleDualVersion, bibleSecondaryVersion } = useAppStore.getState();
     const isBibleScene = live.detectionMode !== 'song';
-    /* Dual is a display mode, so a detected verse has to carry both
-       translations — the same scene the Bible panel would have built. */
-    const secondary = isBibleScene && bibleDualVersion && bibleSecondaryVersion !== hit.version
-      ? await fetchSecondaryVerse(bibleSecondaryVersion, hit.reference)
-      : undefined;
     const scene: Scene = {
       id: `live-${Date.now()}`,
       name: `Live ${hit.reference}`,
@@ -649,9 +644,6 @@ export function LiveScripturePanel() {
         text: hit.text,
         reference: `${hit.reference} (${hit.version})`,
         version: hit.version,
-        secondaryVerse: secondary
-          ? { ...secondary, reference: `${secondary.reference} (${secondary.version})` }
-          : undefined,
       },
       /* No background on purpose.
        *
@@ -675,13 +667,22 @@ export function LiveScripturePanel() {
       text: hit.text, version: hit.version, mode: options.sourceMode || live.detectionMode, source: 'detection',
       confidence: options.confidence ?? (live.bestHit === hit ? 0.9 : 0.6),
     }).catch(() => {});
+
+    /* The verse has already gone out, so a slow comparison lookup can only
+       delay the second column, never the verse itself. A late result is
+       dropped if a newer scene has replaced this one. */
+    if (isBibleScene && bibleDualVersion && bibleSecondaryVersion !== hit.version) {
+      void fetchSecondaryVerse(bibleSecondaryVersion, hit.reference).then((secondary) => {
+        if (secondary) useAppStore.getState().attachSecondaryVerse(scene.id, toSecondaryVerse(secondary));
+      });
+    }
   }
 
   function setDirectAutoProject(enabled: boolean) {
     setLive({ autoProject: enabled });
     const detection = rankedDetections[0];
     if (enabled && live.bestHit && detection && classifyProjectionMode(detection.mode) === 'direct') {
-      void sendHit(live.bestHit, { goLive: true, confidence: detection.confidence, sourceMode: detection.mode });
+      sendHit(live.bestHit, { goLive: true, confidence: detection.confidence, sourceMode: detection.mode });
     }
   }
 
@@ -689,7 +690,7 @@ export function LiveScripturePanel() {
     setLive({ autoProjectQuoted: enabled });
     const detection = rankedDetections[0];
     if (enabled && live.bestHit && detection && classifyProjectionMode(detection.mode) === 'quoted') {
-      void sendHit(live.bestHit, { goLive: true, confidence: detection.confidence, sourceMode: detection.mode });
+      sendHit(live.bestHit, { goLive: true, confidence: detection.confidence, sourceMode: detection.mode });
     }
   }
 
@@ -782,7 +783,7 @@ export function LiveScripturePanel() {
       // If active scene on program/audience display is a bible verse, re-project it with the updated version text
       const activeScene = useAppStore.getState().display.currentScene;
       if (activeScene && activeScene.type === 'bible') {
-        void sendHit(updatedHit, { goLive: true, confidence: 1.0, sourceMode: 'version-switch' });
+        sendHit(updatedHit, { goLive: true, confidence: 1.0, sourceMode: 'version-switch' });
       }
     } catch (err) {
       console.error('Failed to update verse for version switch:', err);
@@ -913,7 +914,7 @@ export function LiveScripturePanel() {
       const activeScene = useAppStore.getState().display.currentScene;
       const prefs = useAppStore.getState().liveScripture;
       if (prefs.autoProject || (activeScene && activeScene.type === 'bible')) {
-        void sendHit(newHit, { goLive: true, confidence: 1.0, sourceMode: 'spoken-navigation' });
+        sendHit(newHit, { goLive: true, confidence: 1.0, sourceMode: 'spoken-navigation' });
       }
     } catch (err) {
       console.error('Failed to navigate verse:', err);
@@ -1742,7 +1743,7 @@ export function LiveScripturePanel() {
               return (
                 <>
                   {live.bestHit ? (
-                    <button style={styles.hit} onClick={() => void sendHit(live.bestHit!, { goLive: true, confidence: rankedDetections[0]?.confidence, sourceMode: rankedDetections[0]?.mode })}>
+                    <button style={styles.hit} onClick={() => sendHit(live.bestHit!, { goLive: true, confidence: rankedDetections[0]?.confidence, sourceMode: rankedDetections[0]?.mode })}>
                       <div style={styles.primaryReferenceRow}>
                         <strong style={styles.primaryReference}>{live.bestHit.reference}</strong>
                         <span style={styles.versionBadge}>{live.bestHit.version || effectiveDisplayVersion}</span>
@@ -1787,7 +1788,7 @@ export function LiveScripturePanel() {
                   const confidence = detection?.confidence;
                   const effectiveDisplayVersion = (version === 'follow_bible' || !version) ? (currentBibleVersion?.abbreviation || 'KJV') : version;
                   return (
-                    <button key={`${hit.reference}-${index}`} style={styles.suggestionCard} onClick={() => void sendHit(hit, { goLive: true, confidence: detection?.confidence, sourceMode: detection?.mode })}>
+                    <button key={`${hit.reference}-${index}`} style={styles.suggestionCard} onClick={() => sendHit(hit, { goLive: true, confidence: detection?.confidence, sourceMode: detection?.mode })}>
                       <div style={styles.candidateTopRow}>
                         <span style={styles.rankBadge}>#{index + 2}</span>
                         <strong style={styles.suggestionReference}>{hit.reference}</strong>

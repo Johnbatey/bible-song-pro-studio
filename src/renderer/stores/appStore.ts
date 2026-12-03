@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type {
-  Scene, Theme, Song, BibleVersion, BibleVerse,
+  Scene, Theme, Song, BibleVersion, BibleVerse, SecondaryVerse,
   DisplayState, AIProvider, TranscriptionState, Alert, LiveScriptureState, AudioInputDevice,
   OperatingMode, QueueItem, PresentationDeck, Workspace, StandbyMedia, Background,
   FxAnimationSettings
@@ -141,6 +141,9 @@ interface AppState {
    * always goes straight to program.
    */
   projectScene: (scene: Scene, opts?: { direct?: boolean }) => void;
+  /** Adds a comparison translation to a scene already on screen, without
+      re-running its transition. */
+  attachSecondaryVerse: (sceneId: string, secondaryVerse: SecondaryVerse) => void;
   /** Studio: send what's in preview to the audience. */
   takeToProgram: (transition?: boolean) => void;
   setOutputMode: (mode: 'fullscreen' | 'lowerThird') => void;
@@ -620,6 +623,24 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     }
     // Studio: stage it only — nothing changes on the audience display until Take.
     set((s) => ({ display: { ...s.display, previewScene: effectiveScene } }));
+  },
+
+  /* Live sends a detected verse before the lookup for its second translation
+     finishes. Matching on the scene id means a late result can only complete
+     that verse — never overwrite the one that replaced it. */
+  attachSecondaryVerse: (sceneId, secondaryVerse) => {
+    const withComparison = (scene: Scene | null) =>
+      scene && scene.id === sceneId
+        ? { ...scene, content: { ...scene.content, secondaryVerse } }
+        : scene;
+    set((s) => ({
+      display: {
+        ...s.display,
+        currentScene: withComparison(s.display.currentScene),
+        previewScene: withComparison(s.display.previewScene),
+      },
+      scenes: s.scenes.map((scene) => withComparison(scene) ?? scene),
+    }));
   },
 
   takeToProgram: (transition = false) => {

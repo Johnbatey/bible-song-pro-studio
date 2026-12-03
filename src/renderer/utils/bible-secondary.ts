@@ -1,8 +1,29 @@
 import type { SecondaryVerse } from '../types';
 
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  '0': '⁰',
+  '1': '¹',
+  '2': '²',
+  '3': '³',
+  '4': '⁴',
+  '5': '⁵',
+  '6': '⁶',
+  '7': '⁷',
+  '8': '⁸',
+  '9': '⁹',
+};
+
+/** Verse numbers sit in superscript before the text (John 3:¹⁶). */
+export function toSuperscript(num: number): string {
+  return String(num)
+    .split('')
+    .map((d) => SUPERSCRIPT_DIGITS[d] || d)
+    .join('');
+}
+
 /**
- * The same reference in the comparison translation, shaped for the side-by-side
- * Bible display.
+ * The same reference in the comparison translation, as fetched from the Bible
+ * service.
  *
  * Dual is a mode of the output, not of the panel that started the verse, so the
  * Bible panel, Live detection and the queue all use this helper. Without it a
@@ -17,5 +38,24 @@ export async function fetchSecondaryVerse(versionId: string, reference: string):
     text: secondary.text,
     reference: secondary.reference || reference,
     version: versionId,
+  };
+}
+
+/**
+ * Shapes a comparison verse for the side-by-side display: optional verse number
+ * in superscript before the text, and the translation in the reference.
+ *
+ * Every scene that carries a second translation is built here, so the panel,
+ * Live detection and queued items all render the pairing the same way.
+ */
+export function toSecondaryVerse(
+  verse: SecondaryVerse,
+  options: { reference?: string; verseNumber?: number } = {},
+): SecondaryVerse {
+  const reference = verse.reference || options.reference;
+  return {
+    text: options.verseNumber != null ? `${toSuperscript(options.verseNumber)}\u00A0${verse.text}` : verse.text,
+    reference: reference ? `${reference} (${verse.version})` : '',
+    version: verse.version,
   };
 }

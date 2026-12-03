@@ -14,7 +14,7 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
-import { fetchSecondaryVerse } from '../utils/bible-secondary';
+import { fetchSecondaryVerse, toSecondaryVerse, toSuperscript } from '../utils/bible-secondary';
 
 const FALLBACK_BOOKS = ['Genesis', 'Exodus', 'Psalms', 'Isaiah', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', 'Revelation'];
 
@@ -46,25 +46,6 @@ function normalizeReferenceQuery(value: string) {
     .replace(/\b(verses?|vs?|v)\s+(\d+(?:\s*[-–]\s*\d+)?)\b/gi, ':$2')
     .replace(/\s*:\s*/g, ':')
     .replace(/\s*[-–]\s*/g, '-');
-}
-
-function toSuperscript(num: number): string {
-  const map: Record<string, string> = {
-    '0': '⁰',
-    '1': '¹',
-    '2': '²',
-    '3': '³',
-    '4': '⁴',
-    '5': '⁵',
-    '6': '⁶',
-    '7': '⁷',
-    '8': '⁸',
-    '9': '⁹',
-  };
-  return String(num)
-    .split('')
-    .map((d) => map[d] || d)
-    .join('');
 }
 
 /**
@@ -978,7 +959,6 @@ export function BiblePanel() {
       return;
     }
     const primaryVer = verse.version || selectedVersion;
-    const secondaryVer = secondaryVerse?.version || secVerToUse;
     const verseText = `${toSuperscript(verse.verse)}\u00A0${verse.text}`;
     const scene: Scene = {
       id: sceneId,
@@ -990,14 +970,7 @@ export function BiblePanel() {
         reference: `${verse.reference} (${primaryVer})`,
         version: primaryVer,
         dualLayout: isDualActive ? layoutToUse : undefined,
-        secondaryVerse: secondaryVerse
-          ? {
-              ...secondaryVerse,
-              text: `${toSuperscript(verse.verse)}\u00A0${secondaryVerse.text}`,
-              reference: `${secondaryVerse.reference || verse.reference} (${secondaryVer})`,
-              version: secondaryVer,
-            }
-          : undefined,
+        secondaryVerse: secondaryVerse ? toSecondaryVerse(secondaryVerse, { verseNumber: verse.verse }) : undefined,
       },
       transition: {
         type: fxSettings.transitionType,
@@ -1089,14 +1062,7 @@ export function BiblePanel() {
               content: {
                 ...currentScene.content,
                 dualLayout: dualLayout,
-                secondaryVerse: sec
-                  ? {
-                      ...sec,
-                      text: sec.text,
-                      reference: `${sec.reference || currentScene.name} (${secVerToUse})`,
-                      version: secVerToUse,
-                    }
-                  : undefined,
+                secondaryVerse: sec ? toSecondaryVerse(sec, { reference: currentScene.name }) : undefined,
               },
             };
             projectScene(dualScene, { direct: true });
@@ -1182,11 +1148,11 @@ export function BiblePanel() {
             return sec ? `${toSuperscript(v.verse)}\u00A0${sec.text}` : `${toSuperscript(v.verse)}\u00A0${v.text}`;
           })
           .join('\n\n');
-        secondaryVerseObj = {
+        secondaryVerseObj = toSecondaryVerse({
           text: combinedSecText,
-          reference: `${refTitle} (${secondaryVersion})`,
+          reference: refTitle,
           version: secondaryVersion,
-        };
+        });
       }
     }
 
@@ -2319,13 +2285,7 @@ export function BiblePanel() {
                           text: verse.text,
                           reference: `${verse.reference} (${verse.version || selectedVersion})`,
                           version: verse.version || selectedVersion,
-                          secondaryVerse: secondary
-                            ? {
-                                text: `${toSuperscript(verse.verse)}\u00A0${secondary.text}`,
-                                reference: `${secondary.reference} (${secondary.version})`,
-                                version: secondary.version,
-                              }
-                            : undefined,
+                          secondaryVerse: secondary ? toSecondaryVerse(secondary, { verseNumber: verse.verse }) : undefined,
                         },
                         transition: {
                           type: fxSettings.transitionType,

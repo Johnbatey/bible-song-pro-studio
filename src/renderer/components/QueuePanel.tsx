@@ -5,7 +5,7 @@ import { Block, BlockButton } from './Block';
 import { useI18n } from '../../i18n/useI18n';
 import type { QueueItem, Song, Scene } from '../types';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
-import { fetchSecondaryVerse } from '../utils/bible-secondary';
+import { fetchSecondaryVerse, toSecondaryVerse } from '../utils/bible-secondary';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
 
@@ -108,10 +108,7 @@ export function QueuePanel() {
           ...sceneToProject,
           content: {
             ...sceneToProject.content,
-            secondaryVerse: {
-              ...secondary,
-              reference: `${secondary.reference} (${secondary.version})`,
-            },
+            secondaryVerse: toSecondaryVerse(secondary),
           },
         };
       }
