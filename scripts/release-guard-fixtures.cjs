@@ -24,6 +24,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -42,9 +43,23 @@ if (!PUBLISH) throw new Error('package.json build.publish has no github target')
    sparse, so a few KB proves exactly what a 280 MB AppImage would. */
 const SIZE = 4096;
 
-/* The size of the blockmap embedded in an AppImage. Real builds record a few
-   hundred KB there; only the number's presence and shape matter to the guard. */
-const BLOCKMAP_SIZE = 1024;
+/* An AppImage as electron-builder writes one: the payload, then the raw-deflated
+   blockmap, then four big-endian bytes repeating the blob's length. The guard
+   reads the last blockMapSize + 4 bytes and inflates them, so the fixture has to
+   carry the real tail rather than a number the guard would have to trust. */
+const buildAppImage = (payloadSize = SIZE - 1024) => {
+  const blockmap = {
+    version: '2',
+    files: [{ name: 'file', offset: 0, checksums: ['0'.repeat(24)], sizes: [payloadSize] }],
+  };
+  const blob = zlib.deflateRawSync(Buffer.from(JSON.stringify(blockmap)));
+  const trailer = Buffer.alloc(4);
+  trailer.writeUInt32BE(blob.length, 0);
+  const buffer = Buffer.concat([Buffer.alloc(payloadSize), blob, trailer]);
+  return { buffer, size: buffer.length, blockMapSize: blob.length };
+};
+
+const APPIMAGE = buildAppImage();
 
 /* 88 characters of base64, the length electron-builder writes. */
 const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).digest('base64');
@@ -58,7 +73,11 @@ const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.y
 const FILES = {
   win: [{ suffix: 'win-x64.exe', size: SIZE }],
   linux: [
-    { suffix: 'linux-x86_64.AppImage', size: SIZE, blockMapSize: BLOCKMAP_SIZE },
+    {
+      suffix: 'linux-x86_64.AppImage',
+      size: APPIMAGE.size,
+      blockMapSize: APPIMAGE.blockMapSize,
+    },
     { suffix: 'linux-amd64.deb', size: SIZE },
   ],
   mac: [{ suffix: 'mac-arm64.dmg', size: SIZE }],
@@ -120,12 +139,26 @@ const sparse = (file, size) => {
   fs.closeSync(fd);
 };
 
+/* Writes the artifacts a platform's feed lists. Everything is sparse except the
+   AppImage, which gets its embedded blockmap and length trailer so the guard can
+   read the bytes its blockMapSize points at. */
+const writeArtifacts = (dir, platform) => {
+  for (const name of produced(platform)) {
+    if (name.endsWith('.AppImage')) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), APPIMAGE.buffer);
+    } else {
+      sparse(path.join(dir, name), SIZE);
+    }
+  }
+};
+
 module.exports = {
   ROOT,
   TAG,
   PUBLISH,
   SIZE,
-  BLOCKMAP_SIZE,
+  APPIMAGE,
   FEEDS,
   FILES,
   RESOURCES,
@@ -137,4 +170,5 @@ module.exports = {
   metadata,
   text,
   sparse,
+  writeArtifacts,
 };

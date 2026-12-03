@@ -56,8 +56,8 @@ const {
   onDisk,
   produced,
   safeName,
-  sparse,
   text,
+  writeArtifacts,
 } = require('./release-guard-fixtures.cjs');
 
 const GUARD = path.join(__dirname, 'verify-release-updater-metadata.cjs');
@@ -67,19 +67,19 @@ const buildFixtures = (tmp) => {
   const win = path.join(tmp, 'win');
   text(path.join(win, FEEDS.win), metadata(FILES.win));
   text(path.join(win, RESOURCES.win, 'app-update.yml'), FEED);
-  for (const name of produced('win')) sparse(path.join(win, name), SIZE);
+  writeArtifacts(win, 'win');
 
   const linux = path.join(tmp, 'linux');
   text(path.join(linux, FEEDS.linux), metadata(FILES.linux));
   text(path.join(linux, RESOURCES.linux, 'app-update.yml'), FEED);
-  for (const name of produced('linux')) sparse(path.join(linux, name), SIZE);
+  writeArtifacts(linux, 'linux');
 
   /* A macOS build as electron-builder really produces it (checked against a
      dmg-only build): a packaged app and a feed listing the .dmg. */
   const mac = path.join(tmp, 'mac');
   text(path.join(mac, FEEDS.mac), metadata(FILES.mac));
   text(path.join(mac, RESOURCES.mac, 'app-update.yml'), FEED);
-  for (const name of produced('mac')) sparse(path.join(mac, name), SIZE);
+  writeArtifacts(mac, 'mac');
 
   const copy = (from, name) => {
     const to = path.join(tmp, name);
@@ -136,6 +136,18 @@ const buildFixtures = (tmp) => {
     metadata([{ suffix: FILES.linux[0].suffix, size: FILES.linux[0].size }, FILES.linux[1]]),
   );
 
+  /* A blockMapSize that does not land on the embedded blockmap: the size is
+     plausible and in range, so only reading the bytes it points at can tell that
+     the four-byte trailer there is not the length it claims. */
+  const linuxWrongBlockMapSize = copy(linux, 'linux-wrong-blockmapsize');
+  text(
+    path.join(linuxWrongBlockMapSize, FEEDS.linux),
+    metadata([
+      { ...FILES.linux[0], blockMapSize: FILES.linux[0].blockMapSize + 8 },
+      FILES.linux[1],
+    ]),
+  );
+
   /* A feed listing only the .deb. Nothing here can diff in place, so the guard
      must fail for the missing AppImage and stay silent about a blockMapSize the
      .deb never has. */
@@ -158,7 +170,7 @@ const buildFixtures = (tmp) => {
   text(path.join(builtChanged, FEEDS.win), metadata(FILES.win));
   text(
     path.join(builtChanged, FEEDS.linux),
-    metadata([{ ...FILES.linux[0], size: SIZE + 1 }, FILES.linux[1]]),
+    metadata([{ ...FILES.linux[0], size: FILES.linux[0].size + 1 }, FILES.linux[1]]),
   );
 
   const builtEmpty = path.join(tmp, 'built-empty');
@@ -200,6 +212,7 @@ const buildFixtures = (tmp) => {
     linuxAppImageOnly,
     linuxBadSha,
     linuxNoBlockMapSize,
+    linuxWrongBlockMapSize,
     linuxDebOnly,
     macZipOnly,
   };
@@ -221,7 +234,7 @@ const buildFakeGh = (tmp) => {
   const released = [
     { name: FEEDS.win, id: 1 },
     { name: FEEDS.linux, id: 2 },
-    ...[...FILES.win, ...FILES.linux].map((file) => ({ name: safeName(file.suffix), size: SIZE })),
+    ...[...FILES.win, ...FILES.linux].map((file) => ({ name: safeName(file.suffix), size: file.size })),
     ...(DIFFERENTIAL ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE }] : []),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
@@ -346,9 +359,11 @@ function main() {
       { name: 'Linux metadata listing AppImage and .deb', args: dist(fixtures.linux, 'linux'), exit: 0 },
       { name: 'Linux AppImage-only build, no unpacked feed', args: dist(fixtures.linuxAppImageOnly, 'linux'), exit: 0 },
       { name: 'Linux metadata with an unusable sha512', args: dist(fixtures.linuxBadSha, 'linux'), exit: 1 },
-      { name: 'Linux AppImage with its blockMapSize passes with --require-blockmaps', args: [...dist(fixtures.linux, 'linux'), '--require-blockmaps'], exit: 0 },
+      { name: 'Linux AppImage whose embedded blockmap reads back passes with --require-blockmaps', args: [...dist(fixtures.linux, 'linux'), '--require-blockmaps'], exit: 0 },
       { name: 'Linux AppImage without a blockMapSize warns without the flag', args: dist(fixtures.linuxNoBlockMapSize, 'linux'), exit: 0 },
       { name: 'Linux AppImage without a blockMapSize fails with --require-blockmaps', args: [...dist(fixtures.linuxNoBlockMapSize, 'linux'), '--require-blockmaps'], exit: 1, expect: /blockMapSize/ },
+      { name: 'Linux AppImage whose blockMapSize misses the trailer warns without the flag', args: dist(fixtures.linuxWrongBlockMapSize, 'linux'), exit: 0 },
+      { name: 'Linux AppImage whose blockMapSize misses the trailer fails with --require-blockmaps', args: [...dist(fixtures.linuxWrongBlockMapSize, 'linux'), '--require-blockmaps'], exit: 1, expect: /four-byte length before it says/ },
       { name: 'Linux feed listing only the .deb fails for the AppImage, not the .deb', args: [...dist(fixtures.linuxDebOnly, 'linux'), '--require-blockmaps'], exit: 1, expect: /lists no \.appimage/, reject: /blockMapSize/ },
       { name: 'tag that disagrees with package.json', args: ['--tag', 'v0.0.1', '--dist', fixtures.win, '--platform', 'win'], exit: 1 },
     ];
@@ -383,7 +398,8 @@ function main() {
 
     console.log(
       `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size, or an ` +
-        'AppImage without a blockMapSize, fails with --require-blockmaps and warns without it, ' +
+        'AppImage without a blockMapSize or with one that misses its trailer fails with ' +
+        '--require-blockmaps and warns without it, ' +
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
         'macOS feed, a released feed that differs from the build, missing feeds, bad sha512, ' +
         'unknown installers, a wrong owner and version drift fail.',

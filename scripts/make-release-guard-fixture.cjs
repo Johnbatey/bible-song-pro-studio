@@ -8,7 +8,9 @@
  *
  * macOS is included because its DMG target writes a latest-mac.yml too, so
  * --dist mac has a real shape to check. Windows gets the .blockmap files that
- * nsis.differentialPackage makes the build write.
+ * nsis.differentialPackage makes the build write, and the AppImage gets the
+ * blockmap and length trailer electron-builder appends to it, because the guard
+ * reads the bytes its blockMapSize points at rather than trusting the number.
  *
  * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac
  */
@@ -22,11 +24,10 @@ const {
   FEED,
   RESOURCES,
   ROOT,
-  SIZE,
   metadata,
   produced,
-  sparse,
   text,
+  writeArtifacts,
 } = require('./release-guard-fixtures.cjs');
 
 const [dir, platform] = process.argv.slice(2);
@@ -38,7 +39,7 @@ if (!dir || !FILES[platform]) {
 const out = path.resolve(ROOT, dir);
 text(path.join(out, FEEDS[platform]), metadata(FILES[platform]));
 text(path.join(out, RESOURCES[platform], 'app-update.yml'), FEED);
-for (const name of produced(platform)) sparse(path.join(out, name), SIZE);
+writeArtifacts(out, platform);
 
 console.log(
   `Fixture for ${platform} in ${path.relative(ROOT, out) || '.'}: ` +

@@ -46,7 +46,11 @@
  *     AppImage, and from the trailer of the installed one, so that number is the
  *     only way it finds the map. Without it the offset is NaN, the diff throws, and
  *     the updater quietly fetches the whole ~284 MB AppImage. Same flag, same
- *     warning without it.
+ *     warning without it. --dist also reads those bytes out of the built AppImage:
+ *     a number that does not land on the trailer and does not inflate to a blockmap
+ *     covering the payload is as useless as a missing one, and it is the only kind
+ *     of wrong size that costs a real diff. --remote can only see the field, since
+ *     reading it there would mean downloading hundreds of megabytes.
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
  * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
@@ -67,6 +71,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -318,6 +323,59 @@ function checkPackagedFeed(distDir, platform) {
   }
 }
 
+/* electron-updater's FileWithEmbeddedBlockMapDifferentialDownloader makes one
+   range request for the last blockMapSize + 4 bytes of the new AppImage: the
+   raw-deflated blockmap, then four big-endian bytes that repeat its length. The
+   guard reads the same bytes the updater would, so a size that points at the tail
+   of the payload instead is caught here rather than on an install. Returns what
+   is wrong, or null when the declared size lands exactly on a real blockmap. */
+function embeddedBlockmapProblem(file, blockMapSize) {
+  const span = blockMapSize + 4;
+  const fileSize = fs.statSync(file).size;
+  if (span > fileSize) {
+    return `the AppImage is ${fileSize} bytes, so the last ${span} of it cannot be a blockmap`;
+  }
+
+  const buffer = Buffer.alloc(span);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, buffer, 0, span, fileSize - span);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const trailer = buffer.readUInt32BE(span - 4);
+  if (trailer !== blockMapSize) {
+    return (
+      `the four-byte length before it says ${trailer}, so the blockmap starts at ` +
+      `${fileSize - (trailer + 4)}, not ${fileSize - span}`
+    );
+  }
+
+  let blockmap;
+  try {
+    blockmap = JSON.parse(zlib.inflateRawSync(buffer.subarray(0, span - 4)).toString());
+  } catch (error) {
+    return `those bytes are not a deflated blockmap (${error.message})`;
+  }
+
+  const entry = Array.isArray(blockmap.files) ? blockmap.files[0] : null;
+  if (!entry || !Array.isArray(entry.sizes) || !entry.sizes.length) {
+    return 'the bytes inflate, but not to a blockmap with a file and its block sizes';
+  }
+  if (!Array.isArray(entry.checksums) || entry.checksums.length !== entry.sizes.length) {
+    return `its blockmap lists ${entry.sizes.length} block size(s) and ` +
+      `${Array.isArray(entry.checksums) ? entry.checksums.length : 0} checksum(s)`;
+  }
+
+  const covered = entry.sizes.reduce((total, size) => total + size, 0);
+  const payload = fileSize - span;
+  if (covered !== payload) {
+    return `its blockmap covers ${covered} bytes but the payload before it is ${payload}`;
+  }
+  return null;
+}
+
 function checkDist(distDir, platform, requireBlockmaps) {
   const complain = differentialComplaint(requireBlockmaps);
   const spec = PLATFORMS[platform];
@@ -390,12 +448,22 @@ function checkDist(distDir, platform, requireBlockmaps) {
        reason the feed needs that number at all. The .deb has no blockmap and never
        gets one, so this only applies to the AppImage entry. */
     if (platform === 'linux' && name.toLowerCase().endsWith('.appimage')) {
-      if (!(Number(entry.blockMapSize) > 0)) {
+      const blockMapSize = Number(entry.blockMapSize);
+      if (!(blockMapSize > 0)) {
         complain(
           `${spec.metadata} has no blockMapSize for ${name}, so electron-updater cannot find ` +
             'the blockmap embedded in the AppImage and every Linux update downloads the whole ' +
             'AppImage instead of the changed blocks.',
         );
+      } else {
+        const problem = embeddedBlockmapProblem(artifact, blockMapSize);
+        if (problem) {
+          complain(
+            `${name} declares blockMapSize ${blockMapSize}, but ${problem}: electron-updater ` +
+              'reads its blockmap from exactly those bytes, so every Linux update downloads the ' +
+              'whole AppImage instead of the changed blocks.',
+          );
+        }
       }
     }
 
