@@ -227,6 +227,10 @@ export function DockHost() {
     // DockEmptyState welcome canvas and can choose "Start from default layout"
     // or open individual panels.
     // (Restoring previous user arrangement continues to work whenever saved layout exists).
+    // This is a decision, not an omission: verify-operator-layout asserts that a
+    // launch with no saved layout reaches the welcome canvas with zero dock tabs,
+    // that the canvas rebuilds the shipped arrangement, and that the next launch
+    // restores it. Building a layout here would fail that check by design.
 
     /* Titles come from DOCKS, not from the saved file.
      *
