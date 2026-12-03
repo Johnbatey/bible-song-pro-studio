@@ -14,6 +14,7 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
+import { fetchSecondaryVerse } from '../utils/bible-secondary';
 
 const FALLBACK_BOOKS = ['Genesis', 'Exodus', 'Psalms', 'Isaiah', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', 'Revelation'];
 
@@ -429,6 +430,12 @@ export function BiblePanel() {
   const notify = (text: string, type: 'info' | 'warning' = 'info') =>
     pushNotice({ id: `bible-translations-${Date.now()}`, text, type, duration: 5, animation: 'slideDown' });
   const addToQueue = useAppStore((s) => s.addToQueue);
+  /* Single/Dual lives in the store so verses projected from Live detection or
+     the queue arrive in the translation pairing the operator picked here. */
+  const dualVersion = useAppStore((s) => s.bibleDualVersion);
+  const setDualVersion = useAppStore((s) => s.setBibleDualVersion);
+  const secondaryVersion = useAppStore((s) => s.bibleSecondaryVersion);
+  const setSecondaryVersion = useAppStore((s) => s.setBibleSecondaryVersion);
   const outputMode = useAppStore((s) => s.display.outputMode);
   const bibleOutputMode = useAppStore((s) => s.display.bibleOutputMode || 'fullscreen');
   const setBibleOutputMode = useAppStore((s) => s.setBibleOutputMode);
@@ -452,8 +459,6 @@ export function BiblePanel() {
   const [versions, setVersions] = useState<BibleVersion[]>([]);
   const [books, setBooks] = useState<BibleBook[]>([]);
   const [selectedVersion, setSelectedVersion] = useState('KJV');
-  const [secondaryVersion, setSecondaryVersion] = useState('ASV');
-  const [dualVersion, setDualVersion] = useState(false);
   const [dualLayout, setDualLayout] = useState<'vertical' | 'horizontal'>(activeTheme?.bibleOptions?.dualLayout || 'vertical');
   const [showManageTranslations, setShowManageTranslations] = useState(false);
 
@@ -821,11 +826,7 @@ export function BiblePanel() {
   /** Fetches the same reference in the comparison translation, if one is selected. */
   async function fetchSecondary(verse: BibleVerse, customVer?: string, isDualActive = dualVersion) {
     if (!isDualActive) return undefined;
-    const verToFetch = customVer || secondaryVersion;
-    const secondary = await window.BSP?.bible?.search({ versionId: verToFetch, query: verse.reference, limit: 1 }).catch(() => []);
-    const second = secondary?.[0];
-    if (!second) return undefined;
-    return { text: second.text, reference: second.reference, version: verToFetch };
+    return fetchSecondaryVerse(customVer || secondaryVersion, verse.reference);
   }
 
   const visibleVerses = results.length ? results : chapterVerses;
@@ -2306,9 +2307,10 @@ export function BiblePanel() {
                   <button
                     type="button"
                     className="row-action"
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       e.stopPropagation();
                       const sceneId = bibleSceneId(verse);
+                      const secondary = await fetchSecondary(verse);
                       const scene: Scene = {
                         id: sceneId,
                         name: verse.reference,
@@ -2317,6 +2319,13 @@ export function BiblePanel() {
                           text: verse.text,
                           reference: `${verse.reference} (${verse.version || selectedVersion})`,
                           version: verse.version || selectedVersion,
+                          secondaryVerse: secondary
+                            ? {
+                                text: `${toSuperscript(verse.verse)}\u00A0${secondary.text}`,
+                                reference: `${secondary.reference} (${secondary.version})`,
+                                version: secondary.version,
+                              }
+                            : undefined,
                         },
                         transition: {
                           type: fxSettings.transitionType,

@@ -255,6 +255,12 @@ interface AppState {
   liveScripture: LiveScriptureState;
   audioInputDevices: AudioInputDevice[];
   syncTranscriptWithLive: boolean;
+  /** Bible's Single/Dual translation mode. App-wide, because a verse projected
+      from Live detection, the queue or the panel must keep the operator's choice. */
+  bibleDualVersion: boolean;
+  setBibleDualVersion: (enabled: boolean) => void;
+  bibleSecondaryVersion: string;
+  setBibleSecondaryVersion: (versionId: string) => void;
   setAIProvider: (id: string, updates: Partial<AIProvider>) => void;
   setTranscription: (state: Partial<TranscriptionState>) => void;
   setLiveScripture: (state: Partial<LiveScriptureState>) => void;
@@ -1080,6 +1086,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
   audioInputDevices: [],
   syncTranscriptWithLive: true,
+  bibleDualVersion: false,
+  bibleSecondaryVersion: 'ASV',
+  setBibleDualVersion: (bibleDualVersion) => set({ bibleDualVersion }),
+  setBibleSecondaryVersion: (bibleSecondaryVersion) => set({ bibleSecondaryVersion }),
   setAIProvider: (id, updates) =>
     set((s) => ({
       aiProviders: s.aiProviders.map((p) => (p.id === id ? { ...p, ...updates } : p)),
@@ -1283,6 +1293,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     songOutputMode: state.display.songOutputMode ?? 'fullscreen',
     operatingMode: state.display.mode,
     syncTranscriptWithLive: state.syncTranscriptWithLive,
+    bibleDualVersion: state.bibleDualVersion,
+    bibleSecondaryVersion: state.bibleSecondaryVersion,
     liveScripturePrefs: {
       detectionMode: state.liveScripture.detectionMode,
       provider: state.liveScripture.provider,
@@ -1361,6 +1373,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         isWorkspaceLocked: typeof saved.isWorkspaceLocked === 'boolean' ? saved.isWorkspaceLocked : current.isWorkspaceLocked,
         doubleClickToGoLive: typeof saved.doubleClickToGoLive === 'boolean' ? saved.doubleClickToGoLive : current.doubleClickToGoLive,
         syncTranscriptWithLive: typeof saved.syncTranscriptWithLive === 'boolean' ? saved.syncTranscriptWithLive : current.syncTranscriptWithLive,
+        bibleDualVersion: typeof saved.bibleDualVersion === 'boolean' ? saved.bibleDualVersion : current.bibleDualVersion,
+        bibleSecondaryVersion: typeof saved.bibleSecondaryVersion === 'string' ? saved.bibleSecondaryVersion : current.bibleSecondaryVersion,
         display: {
           ...current.display,
           outputMode: saved.outputMode ?? current.display.outputMode,
@@ -1410,6 +1424,8 @@ interface PersistedState {
   songOutputMode?: DisplayState['outputMode'];
   operatingMode: OperatingMode | 'simple' | 'program' | 'preview';
   syncTranscriptWithLive?: boolean;
+  bibleDualVersion?: boolean;
+  bibleSecondaryVersion?: string;
   liveScripturePrefs: Pick<
     LiveScriptureState,
     'detectionMode' | 'provider' | 'selectedInputId' | 'autoProject' | 'autoVersionSwitch' | 'autoProjectQuoted' | 'syncBibleOnDetection'
