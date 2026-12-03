@@ -86,10 +86,12 @@ jobs:
           - os: macos-latest
             name: mac arm64
             platform: mac
+            arch: arm64
             args: --mac --arm64
           - os: macos-latest
             name: mac x64
             platform: mac
+            arch: x64
             args: --mac --x64
           - os: windows-latest
             name: windows x64
@@ -148,6 +150,20 @@ jobs:
             release/latest*.yml
             release/asset-digests*.json
 
+      # The DMGs have no feed at publish — the macOS feed is deleted above — so the
+      # digest recorded here is the only thing that can hold them to what was built.
+      # Named per arch, because both macOS jobs write asset-digests-mac.json and the
+      # publish job merges the artifacts into one directory by filename.
+      - name: Name the digests after the arch
+        if: matrix.platform == 'mac'
+        run: mv release/asset-digests-mac.json "release/asset-digests-mac-${{ matrix.arch }}.json"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'mac'
+        with:
+          name: updater-digests-mac-${{ matrix.arch }}
+          path: release/asset-digests*.json
+
   publish:
     name: Publish the release
     needs: build
@@ -183,10 +199,10 @@ jobs:
           fi
 
       # What the guard holds the released feeds against below.
-      - name: Collect the feeds the builds produced
+      - name: Collect the feeds and digests the builds produced
         uses: actions/download-artifact@v4
         with:
-          pattern: updater-metadata-*
+          pattern: updater-*
           path: built-metadata
           merge-multiple: true
 

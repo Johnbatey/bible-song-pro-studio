@@ -31,6 +31,9 @@
  *     what the build wrote.
  *   - a released feed that differs from the copy the build kept. --built is what
  *     catches an overwrite or a stale upload; see checkBuiltCopy().
+ *   - an uploaded .dmg that does not match the digest its build recorded. The macOS
+ *     feed is deleted at publish and nothing else names those files, so the build's
+ *     digest is the only handle on them; --remote compares it with GitHub's.
  *   - an uploaded installer whose bytes do not hash to the sha512 its feed declares.
  *     That hash is what the app checks before it installs, so a replaced file is an
  *     update that downloads in full and is then refused as corrupt. GitHub's asset
@@ -904,13 +907,54 @@ function checkRemote(tag, requireBlockmaps, digestRecord) {
   if (!assetNames.some((name) => name.endsWith('.deb'))) {
     fail(`${tag} has no .deb, so a Linux install that cannot update in place has nothing to download`);
   }
+  /* The DMGs are the one download with no feed to hold them to: macOS reads
+     latest-mac.yml never, and the publish step deletes it. So the build records
+     their sha256 next to the feeds and this compares it with GitHub's digest, which
+     is the only thing that can say the DMG an install downloads is the one built. */
+  const byName = new Map([...assets.values()].map((asset) => [String(asset.name).toLowerCase(), asset]));
   for (const arch of ['arm64', 'x64']) {
-    if (!assetNames.some((name) => name.endsWith('.dmg') && name.includes(`-${arch}.`))) {
+    const dmg = assetNames.find((name) => name.endsWith('.dmg') && name.includes(`-${arch}.`));
+    if (!dmg) {
       fail(`${tag} has no ${arch} .dmg, so those Macs find no download`);
+      continue;
     }
+    const problem = dmgDigestProblem(byName.get(dmg), tag, digestRecord);
+    if (problem) fail(problem);
   }
 
   return served;
+}
+
+/* A .dmg against the digest its build recorded. With a record in hand a mismatch
+   is fatal — that is a replaced download nobody would otherwise catch — and a DMG
+   missing from the record is fatal too, because then nothing verifies it. Without
+   a record (a bare --remote, e.g. against a release that predates this) there is
+   nothing to compare against, and saying so is better than a false pass. */
+function dmgDigestProblem(asset, tag, digestRecord) {
+  const name = String(asset?.name || '');
+  const stored = String(asset?.digest || '');
+  const recorded = digestRecord ? digestRecord[name] : null;
+
+  if (recorded && stored) {
+    if (recorded === stored) {
+      note(`${name} on ${tag} matches the digest this build recorded`);
+      return null;
+    }
+    return (
+      `${name} on ${tag} is not the file this build wrote: GitHub stores ${stored} but the ` +
+      `build recorded ${recorded}. A Mac install would download it and mount it.`
+    );
+  }
+
+  if (digestRecord) {
+    return (
+      `${name} on ${tag} has no digest in the build's record, so nothing verifies the DMG ` +
+      'a Mac downloads.'
+    );
+  }
+
+  note(`${name} on ${tag} has no recorded digest to compare, so it was not verified`);
+  return null;
 }
 
 /* --remote asks whether the release is publishable; this asks whether the feed

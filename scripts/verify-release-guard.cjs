@@ -187,6 +187,10 @@ const buildFixtures = (tmp) => {
       [safeName('linux-x86_64.AppImage')]: sha256(APPIMAGE.buffer),
       [safeName('linux-amd64.deb')]: sha256(ZEROS),
     },
+    'asset-digests-mac.json': {
+      [safeName('mac-arm64.dmg')]: sha256(ZEROS),
+      [safeName('mac-x64.dmg')]: sha256(ZEROS),
+    },
   };
   const writeDigests = (dir) => {
     for (const [name, record] of Object.entries(digestFiles)) {
@@ -206,6 +210,14 @@ const buildFixtures = (tmp) => {
     metadata([{ ...FILES.linux[0], size: FILES.linux[0].size + 1 }, FILES.linux[1]]),
   );
   writeDigests(builtChanged);
+
+  /* A build whose macOS jobs never uploaded a digest: nothing can vouch for the
+     DMGs then, and at publish that has to be a failure rather than a shrug. */
+  const builtNoDmg = path.join(tmp, 'built-no-dmg');
+  text(path.join(builtNoDmg, FEEDS.win), metadata(FILES.win));
+  text(path.join(builtNoDmg, FEEDS.linux), metadata(FILES.linux));
+  writeDigests(builtNoDmg);
+  fs.rmSync(path.join(builtNoDmg, 'asset-digests-mac.json'));
 
   const builtEmpty = path.join(tmp, 'built-empty');
   fs.mkdirSync(builtEmpty, { recursive: true });
@@ -234,6 +246,7 @@ const buildFixtures = (tmp) => {
     built,
     builtChanged,
     builtEmpty,
+    builtNoDmg,
     offGuard,
     winNoMetadata,
     winBadSize,
@@ -305,8 +318,8 @@ const buildFakeGh = (tmp) => {
     ...(DIFFERENTIAL
       ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE, id: 78, digest: sha256(windowsBlockmap(SIZE)) }]
       : []),
-    { name: safeName('mac-arm64.dmg'), size: SIZE },
-    { name: safeName('mac-x64.dmg'), size: SIZE },
+    { name: safeName('mac-arm64.dmg'), size: SIZE, id: 30, digest: sha256(ZEROS) },
+    { name: safeName('mac-x64.dmg'), size: SIZE, id: 31, digest: sha256(ZEROS) },
   ];
 
   const release = (list) =>
@@ -350,6 +363,17 @@ const buildFakeGh = (tmp) => {
   );
   /* The release after somebody replaced the exe: same name and size, and GitHub's
      digest for the bytes it now stores no longer the one the build recorded. */
+  /* The release with a Mac download swapped for another file. */
+  text(
+    path.join(tmp, 'remote/mac-replaced.json'),
+    release(
+      released.map((asset) =>
+        asset.name === safeName('mac-arm64.dmg')
+          ? { ...asset, digest: sha256(Buffer.from('some other build')) }
+          : asset,
+      ),
+    ),
+  );
   text(
     path.join(tmp, 'remote/win-replaced.json'),
     release(
@@ -406,6 +430,7 @@ const buildFakeGh = (tmp) => {
     linuxWrongBlockMapSize: path.join(tmp, 'remote/linux-wrong-blocksize.json'),
     winWrongSha: path.join(tmp, 'remote/win-wrong-sha.json'),
     winReplaced: path.join(tmp, 'remote/win-replaced.json'),
+    macReplaced: path.join(tmp, 'remote/mac-replaced.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -499,6 +524,8 @@ function main() {
         { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
         { name: 'remote upload whose bytes do not match the declared sha512', args: ['--tag', TAG, '--remote'], exit: 1, expect: /hashes to .* but its feed declares/, release: remote.winWrongSha },
         { name: 'remote installer replaced after the build fails against the recorded digest', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 1, expect: /is not the file this build wrote/, release: remote.winReplaced },
+        { name: 'remote .dmg replaced after the build fails against the recorded digest', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 1, expect: /is not the file this build wrote/, release: remote.macReplaced },
+        { name: 'build with no .dmg digest fails at publish', args: ['--tag', TAG, '--remote', '--built', fixtures.builtNoDmg], exit: 1, expect: /has no digest in the build's record/, release: remote.good },
         { name: 'remote blockmap that does not cover the installer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.winBlockmapShort },
         { name: 'remote blockmap that does not cover the installer fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /covers 4095 bytes but the installer is 4096/, release: remote.winBlockmapShort },
         { name: 'remote Linux feed without a blockMapSize warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxNoBlockMapSize },
@@ -531,8 +558,9 @@ function main() {
         '--require-blockmaps and warns without it, ' +
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
         'macOS feed, a released feed that differs from the build, an upload whose bytes do not ' +
-        'hash to its feed or to the digest the build recorded, missing feeds, bad sha512, ' +
-        'unknown installers, a wrong owner and version drift fail.',
+        'hash to its feed or to the digest the build recorded, a .dmg with no digest in that ' +
+        'record, missing feeds, bad sha512, unknown installers, a wrong owner and version ' +
+        'drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
