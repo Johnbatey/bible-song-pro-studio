@@ -43,6 +43,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const {
+  APPIMAGE,
   DIFFERENTIAL,
   FEEDS,
   FEED,
@@ -228,13 +229,31 @@ const buildFakeGh = (tmp) => {
     path.join(assets, '3.yml'),
     metadata([{ suffix: FILES.linux[0].suffix, size: FILES.linux[0].size }, FILES.linux[1]]),
   );
+  /* And the same feed with a blockMapSize that points eight bytes short of the
+     upload's real trailer, which only reading the asset can expose. */
+  text(
+    path.join(assets, '4.yml'),
+    metadata([
+      { ...FILES.linux[0], blockMapSize: FILES.linux[0].blockMapSize + 8 },
+      FILES.linux[1],
+    ]),
+  );
+  /* The uploaded AppImage itself, so the range request has real bytes to slice. */
+  fs.mkdirSync(assets, { recursive: true });
+  fs.writeFileSync(path.join(assets, 'appimage.bin'), APPIMAGE.buffer);
 
   /* What a good tag has uploaded: the two feeds, every artifact they name, the
      Windows blockmap, and the two Mac DMGs the app downloads itself. */
   const released = [
     { name: FEEDS.win, id: 1 },
     { name: FEEDS.linux, id: 2 },
-    ...[...FILES.win, ...FILES.linux].map((file) => ({ name: safeName(file.suffix), size: file.size })),
+    /* 77 is the AppImage, the one asset --remote reads bytes from; every other
+       artifact only needs a name and a size for the guard to compare. */
+    ...[...FILES.win, ...FILES.linux].map((file, index) => ({
+      name: safeName(file.suffix),
+      size: file.size,
+      id: file.suffix.endsWith('.AppImage') ? 77 : 20 + index,
+    })),
     ...(DIFFERENTIAL ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE }] : []),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
@@ -262,6 +281,10 @@ const buildFakeGh = (tmp) => {
     path.join(tmp, 'remote/linux-no-blocksize.json'),
     release(released.map((asset) => (asset.name === FEEDS.linux ? { ...asset, id: 3 } : asset))),
   );
+  text(
+    path.join(tmp, 'remote/linux-wrong-blocksize.json'),
+    release(released.map((asset) => (asset.name === FEEDS.linux ? { ...asset, id: 4 } : asset))),
+  );
 
   text(
     path.join(tmp, 'bin/gh'),
@@ -269,7 +292,20 @@ const buildFakeGh = (tmp) => {
       '#!/bin/bash',
       'args="$*"',
       'case "$args" in',
+      /* The AppImage, sliced to whatever range the guard asked for. asset id 77
+         keeps it clear of the 1/2/3 ids the feeds use. */
+      '  *releases/assets/77*)',
+      `    file="${assets}/appimage.bin"`,
+      "    range=$(printf '%s' \"$args\" | sed -n 's/.*Range: bytes=\\([0-9][0-9]*\\)-\\([0-9][0-9]*\\).*/\\1 \\2/p')",
+      '    if [ -n "$range" ]; then',
+      '      start=${range% *}; end=${range#* }',
+      '      tail -c +$((start + 1)) "$file" | head -c $((end - start + 1))',
+      '    else',
+      '      cat "$file"',
+      '    fi',
+      '    ;;',
       `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
+      `  *releases/assets/4*) cat "${assets}/4.yml" ;;`,
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
       `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
       `  *releases/tags/*) cat "\${BSP_RELEASE_JSON}" ;;`,
@@ -286,6 +322,7 @@ const buildFakeGh = (tmp) => {
     missingInstaller: path.join(tmp, 'remote/missing-installer.json'),
     missingBlockmap: path.join(tmp, 'remote/missing-blockmap.json'),
     linuxNoBlockMapSize: path.join(tmp, 'remote/linux-no-blocksize.json'),
+    linuxWrongBlockMapSize: path.join(tmp, 'remote/linux-wrong-blocksize.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -377,6 +414,8 @@ function main() {
         { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
         { name: 'remote Linux feed without a blockMapSize warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxNoBlockMapSize },
         { name: 'remote Linux feed without a blockMapSize fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /blockMapSize/, release: remote.linuxNoBlockMapSize },
+        { name: 'remote Linux feed whose blockMapSize misses the upload trailer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxWrongBlockMapSize },
+        { name: 'remote Linux feed whose blockMapSize misses the upload trailer fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /four-byte length before it says/, release: remote.linuxWrongBlockMapSize },
         { name: 'released feeds match the copies the build kept', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.good },
         { name: 'released feed replaced by another upload', args: ['--tag', TAG, '--remote', '--built', fixtures.builtChanged], exit: 1, release: remote.good },
         { name: '--built directory with no feeds in it', args: ['--tag', TAG, '--remote', '--built', fixtures.builtEmpty], exit: 1, release: remote.good },
@@ -398,8 +437,8 @@ function main() {
 
     console.log(
       `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size, or an ` +
-        'AppImage without a blockMapSize or with one that misses its trailer fails with ' +
-        '--require-blockmaps and warns without it, ' +
+        'AppImage without a blockMapSize or with one that misses the trailer of the build or of ' +
+        'the upload fails with --require-blockmaps and warns without it, ' +
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
         'macOS feed, a released feed that differs from the build, missing feeds, bad sha512, ' +
         'unknown installers, a wrong owner and version drift fail.',

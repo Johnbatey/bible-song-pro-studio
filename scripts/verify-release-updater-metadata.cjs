@@ -49,8 +49,10 @@
  *     warning without it. --dist also reads those bytes out of the built AppImage:
  *     a number that does not land on the trailer and does not inflate to a blockmap
  *     covering the payload is as useless as a missing one, and it is the only kind
- *     of wrong size that costs a real diff. --remote can only see the field, since
- *     reading it there would mean downloading hundreds of megabytes.
+ *     of wrong size that costs a real diff. --remote reads the same bytes out of the
+ *     upload: GitHub serves asset ranges, so the tail comes back in one request of a
+ *     few hundred KB and a corrupt or mismatched upload fails at publish time rather
+ *     than on somebody's install.
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
  * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
@@ -344,6 +346,13 @@ function embeddedBlockmapProblem(file, blockMapSize) {
     fs.closeSync(fd);
   }
 
+  return blockmapTailProblem(buffer, fileSize, blockMapSize);
+}
+
+/* The same judgement on bytes from anywhere: the build output on this runner, or
+   the upload itself, where --remote fetches them with one range request. */
+function blockmapTailProblem(buffer, fileSize, blockMapSize) {
+  const span = blockMapSize + 4;
   const trailer = buffer.readUInt32BE(span - 4);
   if (trailer !== blockMapSize) {
     return (
@@ -374,6 +383,44 @@ function embeddedBlockmapProblem(file, blockMapSize) {
     return `its blockmap covers ${covered} bytes but the payload before it is ${payload}`;
   }
   return null;
+}
+
+/* The uploaded AppImage, read the way the updater reads it and the way --dist
+   reads the build output: GitHub serves byte ranges on release assets, so the last
+   blockMapSize + 4 bytes come back in one small request even from a draft. Returns
+   what is wrong, or null when the upload's tail is the blockmap its size claims. */
+function uploadedBlockmapProblem(slug, asset, fileSize, blockMapSize) {
+  const span = blockMapSize + 4;
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    return 'GitHub does not report its size, so the blockmap cannot be located';
+  }
+  if (span > fileSize) {
+    return `the upload is ${fileSize} bytes, so the last ${span} of it cannot be a blockmap`;
+  }
+
+  const start = fileSize - span;
+  let buffer;
+  try {
+    /* A generous cap only in case a host ignores the range: better a clear failure
+       than a check that tries to pull a quarter of a gigabyte through execFileSync. */
+    buffer = ghApi(
+      [
+        '-H',
+        'Accept: application/octet-stream',
+        '-H',
+        `Range: bytes=${start}-${fileSize - 1}`,
+        `repos/${slug}/releases/assets/${asset.id}`,
+      ],
+      { encoding: 'buffer', maxBuffer: span + 8 * 1024 * 1024 },
+    );
+  } catch (error) {
+    return `GitHub did not return bytes ${start}-${fileSize - 1} of it (${firstLine(error)})`;
+  }
+
+  if (buffer.length !== span) {
+    return `GitHub returned ${buffer.length} bytes for that range instead of ${span}`;
+  }
+  return blockmapTailProblem(buffer, fileSize, blockMapSize);
 }
 
 function checkDist(distDir, platform, requireBlockmaps) {
@@ -484,8 +531,12 @@ function checkDist(distDir, platform, requireBlockmaps) {
   checkPackagedFeed(distDir, platform);
 }
 
-function ghApi(args) {
-  return execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function ghApi(args, options = {}) {
+  return execFileSync('gh', ['api', ...args], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    ...options,
+  });
 }
 
 function firstLine(error) {
@@ -606,14 +657,27 @@ function checkRemote(tag, requireBlockmaps) {
       }
 
       /* The AppImage carries its blockmap inside the file, so the release needs no
-         asset for it — only the size in the feed that says where it starts. */
+         asset for it — only the size in the feed that says where it starts. Whether
+         that number is right is a question about the uploaded bytes, so read them:
+         GitHub serves asset ranges, and a tail that does not match is exactly the
+         corrupt upload nothing else on the release would reveal. */
       if (platform === 'linux' && wanted.toLowerCase().endsWith('.appimage')) {
-        if (!(Number(entry.blockMapSize) > 0)) {
+        const blockMapSize = Number(entry.blockMapSize);
+        if (!(blockMapSize > 0)) {
           complain(
             `${spec.metadata} on ${tag} says no blockMapSize for ${wanted}, so electron-updater ` +
               'cannot find the blockmap embedded in the AppImage and every Linux update ' +
               'downloads the whole AppImage.',
           );
+        } else {
+          const problem = uploadedBlockmapProblem(slug, uploaded, Number(uploaded.size), blockMapSize);
+          if (problem) {
+            complain(
+              `${wanted} on ${tag} declares blockMapSize ${blockMapSize}, but ${problem}: ` +
+                'electron-updater reads its blockmap from exactly those bytes, so every Linux ' +
+                'update downloads the whole AppImage instead of the changed blocks.',
+            );
+          }
         }
       }
     }
