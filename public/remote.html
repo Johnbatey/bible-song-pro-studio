@@ -277,6 +277,20 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 .seek input{flex:1;min-width:0;padding:10px 12px;background:var(--raised);border:1px solid var(--edge);color:var(--screen);transition:border-color var(--d-state) var(--ease),box-shadow var(--d-state) var(--ease)}
 .seek input:focus{border-color:var(--signal);box-shadow:0 0 0 3px var(--signal-wash)}
 .seek input::placeholder{color:var(--mute)}
+/* The rest of a book name the box would complete, drawn faintly after the
+   typed letters — the desk's own preview. A hint only: never submitted and
+   never in the value. The padding is the input's own 12px plus its 1px
+   border, so the preview starts exactly where the typed text ends. */
+.qfield{position:relative;display:flex;flex:1;min-width:0}
+.qghost{
+  position:absolute;inset:0;display:flex;align-items:center;
+  padding:0 13px;pointer-events:none;
+  font-family:inherit;font-size:16px;white-space:pre;
+  overflow:hidden;color:var(--mute);
+}
+.qghost[hidden]{display:none}
+/* The typed text, measured but not drawn: the input above already shows it. */
+.qghost .typed{visibility:hidden}
 .seek button{padding:0 15px;background:var(--signal);color:var(--ink);font-weight:600;border:none;border-radius:var(--r)}
 .seek button:active{background:var(--signal-lift)}
 /* The books a part-typed name could still become, above the search row so the
@@ -463,7 +477,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     <label class="version">
       <select id="version" aria-label="Bible translation"></select>
     </label>
-    <input id="q" type="search" placeholder="John 3:16 or a phrase…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <span class="qfield">
+      <input id="q" type="search" placeholder="John 3:16 or a phrase…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      <span class="qghost" id="qGhost" aria-hidden="true" hidden><span class="typed"></span><span class="rest"></span></span>
+    </span>
     <button id="go">Search</button>
   </div>
   <div class="transport">
@@ -494,6 +511,9 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   const resultsEl = $('results');
   const qEl = $('q');
   const bookSugEl = $('bookSug');
+  const qGhostEl = $('qGhost');
+  const qGhostTyped = qGhostEl.firstElementChild; // the typed text, measured
+  const qGhostRest = qGhostEl.lastElementChild;   // the completion, drawn
   const prevBtn = $('prev');
   const nextBtn = $('next');
   const blackoutBtn = $('blackout');
@@ -1332,11 +1352,41 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     return books.filter((book) => foldName(book.name).startsWith(typed)).slice(0, 8);
   }
 
+  /* The one book the box can be completed to, if any. The desk waits for
+     three letters before it names a book — "am", "he" and "is" are words as
+     often as they are books — and this box searches the text too, so it waits
+     the same way. An optional book number, then letters: a chapter number has
+     already ended the name. */
+  function bookCompletionFor(value, books) {
+    if (!/^[1-3]?[a-z]{3,}$/.test(foldName(value))) return null;
+    const choices = bookChoicesFor(value, books);
+    return choices.length === 1 ? String(choices[0].name || '') : null;
+  }
+
+  /* The letters the box would add after the caret: the desk's own faint
+     preview. Nothing is previewed unless the typed text is a plain prefix of
+     the name — "ps" shares no letters with "Psalms", so previewing it would
+     read as a rewrite of what the operator typed. */
+  function bookSuffixFor(value, name) {
+    const typed = String(value || '');
+    let i = 0;
+    while (i < typed.length && i < name.length && name[i].toLowerCase() === typed[i].toLowerCase()) i += 1;
+    return i === typed.length ? name.slice(i) : '';
+  }
+
+  function paintBookGhost() {
+    const name = bookCompletionFor(qEl.value, bookShelf || []);
+    qGhostTyped.textContent = qEl.value;
+    qGhostRest.textContent = name ? bookSuffixFor(qEl.value, name) : '';
+    qGhostEl.hidden = !qGhostRest.textContent;
+  }
+
   function takeBookName(name) {
     qEl.value = name + ' ';
     qEl.focus();
     qEl.setSelectionRange(qEl.value.length, qEl.value.length);
     bookSugEl.hidden = true;
+    paintBookGhost();
   }
 
   /* Chips for whatever is in the box, loading the book list on first use.
@@ -1360,7 +1410,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
        a translation change repaints a row that is already showing. */
     if (!keepRow && document.activeElement !== qEl) return;
     const choices = bookChoicesFor(qEl.value, bookShelf);
-    bookSugEl.replaceChildren(...choices.map((book) => {
+    /* More than one book left is the row's job. One book left is the ghost's:
+       the box already previews its name and Space takes it, so a lone chip
+       would only repeat what the preview is saying. */
+    bookSugEl.replaceChildren(...(choices.length > 1 ? choices.map((book) => {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'booksug__chip';
@@ -1372,8 +1425,9 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
       chip.addEventListener('pointerdown', (event) => event.preventDefault());
       chip.addEventListener('click', () => takeBookName(book.name));
       return chip;
-    }));
-    bookSugEl.hidden = choices.length === 0;
+    }) : []));
+    bookSugEl.hidden = choices.length <= 1;
+    paintBookGhost();
   }
 
   /* ── book navigator ───────────────────────────────────── */
@@ -2055,15 +2109,15 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   /* ── wiring ───────────────────────────────────────────── */
 
   $('go').addEventListener('click', () => { setTab('bible'); search(qEl.value); });
-  qEl.addEventListener('input', () => { void refreshBookChoices(); });
+  qEl.addEventListener('input', () => { paintBookGhost(); void refreshBookChoices(); });
   qEl.addEventListener('keydown', (e) => {
     /* Space finishes a book only the letters can mean, the way the desk does;
        the chips are for the prefixes that fit several. */
     if (e.key === ' ') {
-      const choices = bookChoicesFor(qEl.value, bookShelf || []);
-      if (choices.length === 1) {
+      const name = bookCompletionFor(qEl.value, bookShelf || []);
+      if (name) {
         e.preventDefault();
-        takeBookName(choices[0].name);
+        takeBookName(name);
         return;
       }
     }

@@ -198,6 +198,32 @@ async function waitForPage(win, timeoutMs = 20000) {
   return false;
 }
 
+/* The faint completion drawn after the typed letters, and where it starts: it
+   has to begin exactly where the typed text ends, or the preview reads as
+   gibberish. The same probe the desk's own script uses. */
+function ghostState(win) {
+  return pageEval(win, `(() => {
+    const ghost = document.getElementById('qGhost');
+    const q = document.getElementById('q');
+    if (!ghost || !q) return null;
+    const style = getComputedStyle(q);
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.font = style.font || (style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily);
+    const typedEnds = q.getBoundingClientRect().left
+      + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft)
+      + ctx.measureText(q.value).width;
+    const rest = ghost.lastElementChild;
+    return {
+      hidden: ghost.hidden || getComputedStyle(ghost).display === 'none',
+      text: rest.textContent,
+      offset: Math.round(rest.getBoundingClientRect().left - typedEnds),
+      colour: getComputedStyle(ghost).color,
+      typedColour: style.color,
+      value: q.value,
+    };
+  })()`);
+}
+
 function chipsState(win) {
   return pageEval(win, `(() => {
     const sug = document.getElementById('bookSug');
@@ -326,6 +352,10 @@ async function refocusSearch(win) {
     JSON.stringify(state.chips) === JSON.stringify(expectedJo) && expectedJo.length > 1,
     `chips ${JSON.stringify(state.chips)} vs server ${JSON.stringify(expectedJo)}`);
   check('the chips are on screen above the search box', !state.hidden, 'the row stayed hidden');
+  /* Several books still fit: a completion would be a guess, so none is drawn. */
+  const ambiguous = await ghostState(win);
+  check('a prefix that fits several books shows no preview',
+    ambiguous && ambiguous.hidden, JSON.stringify(ambiguous));
 
   /* Tapping one fills the name and puts the chips away. */
   const tapped = await tapChip(win, 'Jonah');
@@ -343,7 +373,7 @@ async function refocusSearch(win) {
 
   /* A part-typed name does come back — this is a rule about names already
      accepted, not about silence after the first tap. */
-  await clearAndType(win, 'joe');
+  await clearAndType(win, 'j');
   await refocusSearch(win);
   state = await chipsState(win);
   check('a part-typed name still offers its chips on refocus',
@@ -367,6 +397,36 @@ async function refocusSearch(win) {
   check('and refocusing after it leaves the chips down', state.hidden && state.value === 'Ecclesiastes ',
     `${JSON.stringify({ ...state, backToEcc, pageErrors })}`);
 
+  /* The ghost: the rest of the name, drawn faintly after the typed letters —
+     the desk's own preview, now on the phone. */
+  await clearAndType(win, 'ecc');
+  let ghost = await ghostState(win);
+  check('the rest of the book name is previewed while typing',
+    ghost && !ghost.hidden && ghost.text === 'lesiastes', JSON.stringify(ghost));
+  check('the preview starts where the typed text ends',
+    ghost && Math.abs(ghost.offset) <= 2, JSON.stringify(ghost));
+  check('the preview is fainter than the typed text',
+    ghost && ghost.colour !== ghost.typedColour, JSON.stringify(ghost));
+  await clearAndType(win, 'ecc ');
+  ghost = await ghostState(win);
+  check('the preview goes once the name is accepted', ghost && ghost.hidden, JSON.stringify(ghost));
+
+  /* Two letters are a word as often as a book — "am", "he", "is" — and the
+     desk waits for a third before it names anything. So does the phone. */
+  await clearAndType(win, 'am');
+  ghost = await ghostState(win);
+  check('two letters preview no book, as on the desk', ghost && ghost.hidden, JSON.stringify(ghost));
+  await clearAndType(win, 'am ');
+  state = await chipsState(win);
+  check('and a space after two letters leaves the word as typed',
+    state.value === 'am ', `value ${JSON.stringify(state.value)}`);
+
+  /* An optional leading book number is previewed with the rest of the name. */
+  await clearAndType(win, '1 the');
+  ghost = await ghostState(win);
+  check('numbered books preview too',
+    ghost && !ghost.hidden && ghost.text === 'ssalonians', JSON.stringify(ghost));
+
   /* A translation change repaints the row that is already up: the names on it
      are the new translation's, and no keystroke went in between. The second
      translation is found through the server's own lists, so the check does not
@@ -389,34 +449,49 @@ async function refocusSearch(win) {
   check('the server offers a translation that names the books differently',
     Boolean(otherId), `${versionList.status}, no differing book list`);
 
-  await clearAndType(win, 'ge');
+  /* One book left belongs to the ghost, not the row: the box previews the
+     name and Space takes it, so no chip is drawn for it. */
+  await clearAndType(win, 'gen');
   state = await chipsState(win);
-  const kjvGe = books.filter((book) => foldName(book.name).startsWith('ge')).map((book) => book.name);
-  check('typing ge names the book in the translation on screen',
-    !state.hidden && JSON.stringify(state.chips) === JSON.stringify(kjvGe),
-    `chips ${JSON.stringify(state.chips)} vs server ${JSON.stringify(kjvGe)}`);
+  const kjvGen = books.filter((book) => foldName(book.name).startsWith('gen')).map((book) => book.name);
+  check('a prefix only one book can be leaves the row down',
+    kjvGen.length === 1 && state.hidden,
+    `kjv gen ${JSON.stringify(kjvGen)}, hidden ${state.hidden}, chips ${JSON.stringify(state.chips)}`);
+  ghost = await ghostState(win);
+  check('and the box previews that book instead',
+    ghost && !ghost.hidden && ghost.text === kjvGen[0].slice('gen'.length),
+    JSON.stringify(ghost));
+
+  /* The row itself, in a prefix several books fit — the names have to follow
+     the translation on screen. */
+  await clearAndType(win, 'j');
+  state = await chipsState(win);
+  const kjvJ = books.filter((book) => foldName(book.name).startsWith('j')).map((book) => book.name).slice(0, 8);
+  check('typing j lists the books it could be',
+    !state.hidden && JSON.stringify(state.chips) === JSON.stringify(kjvJ),
+    `chips ${JSON.stringify(state.chips)} vs server ${JSON.stringify(kjvJ)}`);
 
   if (otherId) {
-    const otherGe = otherBooks.filter((book) => foldName(book.name).startsWith('ge')).map((book) => book.name);
+    const otherJ = otherBooks.filter((book) => foldName(book.name).startsWith('j')).map((book) => book.name).slice(0, 8);
     const switched = await switchVersion(win, otherId);
-    state = await waitForChips(win, otherGe);
+    state = await waitForChips(win, otherJ);
     check('switching translation repaints the chips with no keystroke',
-      switched === otherId && JSON.stringify(state.chips) === JSON.stringify(otherGe)
-        && JSON.stringify(otherGe) !== JSON.stringify(kjvGe),
-      `switched ${JSON.stringify(switched)}, chips ${JSON.stringify(state.chips)} vs ${otherId} ${JSON.stringify(otherGe)}`);
+      switched === otherId && JSON.stringify(state.chips) === JSON.stringify(otherJ)
+        && JSON.stringify(otherJ) !== JSON.stringify(kjvJ),
+      `switched ${JSON.stringify(switched)}, chips ${JSON.stringify(state.chips)} vs ${otherId} ${JSON.stringify(otherJ)}`);
     check('the row stays up through the switch and its chips still work',
-      !state.hidden && await tapChip(win, otherGe[0] || ''),
+      !state.hidden && await tapChip(win, otherJ[0] || ''),
       `hidden ${state.hidden}, chips ${JSON.stringify(state.chips)}`);
     state = await chipsState(win);
     check('a chip in the new translation fills in its own name',
-      state.value === `${otherGe[0]} ` && state.hidden,
+      state.value === `${otherJ[0]} ` && state.hidden,
       `value ${JSON.stringify(state.value)}, chips ${JSON.stringify(state.chips)}`);
 
     /* The other half of it: a row that is down is not opened by a switch. */
     await switchVersion(win, 'KJV');
     state = await chipsState(win);
     check('a translation change leaves a row that is down down',
-      state.hidden && state.value === `${otherGe[0]} `,
+      state.hidden && state.value === `${otherJ[0]} `,
       `hidden ${state.hidden}, value ${JSON.stringify(state.value)}, chips ${JSON.stringify(state.chips)}`);
   }
 
@@ -425,6 +500,9 @@ async function refocusSearch(win) {
   state = await chipsState(win);
   check('a chapter number puts the chips away', state.hidden && state.chips.length === 0,
     `hidden ${state.hidden}, chips ${JSON.stringify(state.chips)}`);
+  const referenceGhost = await ghostState(win);
+  check('a chapter number draws no book preview',
+    referenceGhost && referenceGhost.hidden, JSON.stringify(referenceGhost));
 
   win.destroy();
   fs.rmSync(userData, { recursive: true, force: true });
