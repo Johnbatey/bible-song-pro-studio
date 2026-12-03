@@ -13,98 +13,56 @@
        target writes app-update.yml into linux-unpacked, so an AppImage-only
        build must warn rather than fail.
 
-   Fixtures are generated from package.json (version, product name, publish
-   target), so a version bump cannot break them and nothing needs a prior
-   build. The guard runs as a child process because its exit code is what the
-   workflow reads.
+   The shapes themselves come from scripts/release-guard-fixtures.cjs, which the
+   dry-run workflow's fixture writer uses as well: one place reads the version,
+   product name, artifact naming and publish target out of package.json. Nothing
+   here needs a prior build, and a version bump cannot break the fixtures.
+
+   The guard runs as a child process because its exit code is what the workflow
+   reads.
 
    Usage: node scripts/verify-release-guard.cjs
    ========================================================================= */
 'use strict';
 
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const ROOT = path.resolve(__dirname, '..');
+const {
+  FILES,
+  FEED,
+  METADATA,
+  PUBLISH,
+  RESOURCES,
+  SIZE,
+  TAG,
+  metadata,
+  onDisk,
+  safeName,
+  sparse,
+  text,
+} = require('./release-guard-fixtures.cjs');
+
 const GUARD = path.join(__dirname, 'verify-release-updater-metadata.cjs');
-
-const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const VERSION = pkg.version;
-const TAG = `v${VERSION}`;
-const PRODUCT = pkg.build.productName;
-
-const publish = (pkg.build.publish || []).find((entry) => entry && entry.provider === 'github');
-if (!publish) throw new Error('package.json build.publish has no github target');
-const FEED =
-  `owner: ${publish.owner}\nrepo: ${publish.repo}\nprovider: github\n` +
-  'updaterCacheDirName: bible-song-pro-studio-updater\n';
-
-/* 88 characters, what electron-builder writes (base64 sha512). */
-const SHA = crypto.createHash('sha512').update('bible song pro studio').digest('base64');
-
-/* Any value works: the guard compares a declared size with the bytes on disk,
-   never hashes them. */
-const SIZE = 4096;
-
-/* electron-builder's artifactName is "<productName>-<version>-<os>-<arch>.<ext>",
-   with spaces on disk and spaces replaced by dashes in the metadata url. */
-const onDisk = (suffix) => `${PRODUCT}-${VERSION}-${suffix}`;
-const safeName = (suffix) => onDisk(suffix).replace(/ /g, '-');
-
-/* entries are { suffix, size?, sha? }; leaving size out is how Windows looks. */
-const metadata = (entries) =>
-  `version: ${VERSION}\nfiles:\n` +
-  entries
-    .map((entry) => {
-      const lines = [`  - url: ${safeName(entry.suffix)}`, `    sha512: ${entry.sha || SHA}`];
-      if (entry.size != null) lines.push(`    size: ${entry.size}`);
-      return lines.join('\n');
-    })
-    .join('\n') +
-  `\npath: ${safeName(entries[0].suffix)}\nsha512: ${SHA}\n` +
-  "releaseDate: '2026-12-03T00:00:00.000Z'\n";
-
-/* The real per-platform file lists: the .deb target adds its own entry to
-   latest-linux.yml, and macOS metadata lists the zip. */
-const WIN = [{ suffix: 'win-x64.exe' }];
-const LINUX = [
-  { suffix: 'linux-x86_64.AppImage', size: SIZE },
-  { suffix: 'linux-amd64.deb', size: SIZE },
-];
-const MAC = [{ suffix: 'mac-arm64.zip', size: SIZE }];
-
-const sparse = (file, size) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const fd = fs.openSync(file, 'w');
-  fs.ftruncateSync(fd, size);
-  fs.closeSync(fd);
-};
-
-const text = (file, content) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
-};
 
 /* --- fixtures ------------------------------------------------------------ */
 const buildFixtures = (tmp) => {
   const win = path.join(tmp, 'win');
-  text(path.join(win, 'latest.yml'), metadata(WIN));
-  text(path.join(win, 'win-unpacked/resources/app-update.yml'), FEED);
-  sparse(path.join(win, onDisk('win-x64.exe')), SIZE);
+  text(path.join(win, METADATA.win), metadata(FILES.win));
+  text(path.join(win, RESOURCES.win, 'app-update.yml'), FEED);
+  for (const file of FILES.win) sparse(path.join(win, onDisk(file.suffix)), SIZE);
 
   const linux = path.join(tmp, 'linux');
-  text(path.join(linux, 'latest-linux.yml'), metadata(LINUX));
-  text(path.join(linux, 'linux-unpacked/resources/app-update.yml'), FEED);
-  sparse(path.join(linux, onDisk('linux-x86_64.AppImage')), SIZE);
-  sparse(path.join(linux, onDisk('linux-amd64.deb')), SIZE);
+  text(path.join(linux, METADATA.linux), metadata(FILES.linux));
+  text(path.join(linux, RESOURCES.linux, 'app-update.yml'), FEED);
+  for (const file of FILES.linux) sparse(path.join(linux, onDisk(file.suffix)), SIZE);
 
   const mac = path.join(tmp, 'mac');
-  text(path.join(mac, 'latest-mac.yml'), metadata(MAC));
-  text(path.join(mac, `mac-arm64/${PRODUCT}.app/Contents/Resources/app-update.yml`), FEED);
-  sparse(path.join(mac, onDisk('mac-arm64.zip')), SIZE);
+  text(path.join(mac, METADATA.mac), metadata(FILES.mac));
+  text(path.join(mac, RESOURCES.mac, 'app-update.yml'), FEED);
+  for (const file of FILES.mac) sparse(path.join(mac, onDisk(file.suffix)), SIZE);
 
   const copy = (from, name) => {
     const to = path.join(tmp, name);
@@ -113,19 +71,19 @@ const buildFixtures = (tmp) => {
   };
 
   const winNoMetadata = copy(win, 'win-no-metadata');
-  fs.rmSync(path.join(winNoMetadata, 'latest.yml'));
+  fs.rmSync(path.join(winNoMetadata, METADATA.win));
 
   const winBadSize = copy(win, 'win-bad-size');
-  text(path.join(winBadSize, 'latest.yml'), metadata([{ suffix: 'win-x64.exe', size: SIZE - 1 }]));
+  text(path.join(winBadSize, METADATA.win), metadata([{ suffix: 'win-x64.exe', size: SIZE - 1 }]));
 
   const winBadUrl = copy(win, 'win-bad-url');
-  text(path.join(winBadUrl, 'latest.yml'), metadata([{ suffix: 'win-arm64.exe' }]));
+  text(path.join(winBadUrl, METADATA.win), metadata([{ suffix: 'win-arm64.exe' }]));
 
   const winNoFeed = copy(win, 'win-no-feed');
-  fs.rmSync(path.join(winNoFeed, 'win-unpacked/resources/app-update.yml'));
+  fs.rmSync(path.join(winNoFeed, RESOURCES.win, 'app-update.yml'));
 
   const winWrongOwner = copy(win, 'win-wrong-owner');
-  text(path.join(winWrongOwner, 'win-unpacked/resources/app-update.yml'), FEED.replace(publish.owner, 'someone-else'));
+  text(path.join(winWrongOwner, RESOURCES.win, 'app-update.yml'), FEED.replace(PUBLISH.owner, 'someone-else'));
 
   const winNoUnpacked = copy(win, 'win-no-unpacked');
   fs.rmSync(path.join(winNoUnpacked, 'win-unpacked'), { recursive: true });
@@ -134,12 +92,15 @@ const buildFixtures = (tmp) => {
      .deb entry to the metadata and nothing writes app-update.yml into
      linux-unpacked — the AppImage carries its own copy inside its squashfs. */
   const linuxAppImageOnly = copy(linux, 'linux-appimage-only');
-  text(path.join(linuxAppImageOnly, 'latest-linux.yml'), metadata([LINUX[0]]));
-  fs.rmSync(path.join(linuxAppImageOnly, onDisk('linux-amd64.deb')));
-  fs.rmSync(path.join(linuxAppImageOnly, 'linux-unpacked/resources/app-update.yml'));
+  text(path.join(linuxAppImageOnly, METADATA.linux), metadata([FILES.linux[0]]));
+  fs.rmSync(path.join(linuxAppImageOnly, onDisk(FILES.linux[1].suffix)));
+  fs.rmSync(path.join(linuxAppImageOnly, RESOURCES.linux, 'app-update.yml'));
 
   const linuxBadSha = copy(linux, 'linux-bad-sha');
-  text(path.join(linuxBadSha, 'latest-linux.yml'), metadata([{ ...LINUX[0], sha: 'abc' }, LINUX[1]]));
+  text(
+    path.join(linuxBadSha, METADATA.linux),
+    metadata([{ ...FILES.linux[0], sha: 'abc' }, FILES.linux[1]]),
+  );
 
   return { win, linux, mac, winNoMetadata, winBadSize, winBadUrl, winNoFeed, winWrongOwner, winNoUnpacked, linuxAppImageOnly, linuxBadSha };
 };
@@ -147,18 +108,19 @@ const buildFixtures = (tmp) => {
 /* --- fake GitHub, so the --remote path is exercised without a release ----- */
 const buildFakeGh = (tmp) => {
   const assets = path.join(tmp, 'remote/assets');
-  text(path.join(assets, '1.yml'), metadata(WIN));
-  text(path.join(assets, '2.yml'), metadata(LINUX));
-  text(path.join(assets, '3.yml'), metadata(MAC));
+  text(path.join(assets, '1.yml'), metadata(FILES.win));
+  text(path.join(assets, '2.yml'), metadata(FILES.linux));
+  text(path.join(assets, '3.yml'), metadata(FILES.mac));
 
+  /* What a good tag has uploaded: the three feeds, every artifact they name,
+     and the two Mac DMGs the app downloads itself. */
   const released = [
-    { name: 'latest.yml', id: 1 },
-    { name: 'latest-linux.yml', id: 2 },
-    { name: 'latest-mac.yml', id: 3 },
-    { name: safeName('win-x64.exe'), size: SIZE },
-    { name: safeName('linux-x86_64.AppImage'), size: SIZE },
-    { name: safeName('linux-amd64.deb'), size: SIZE },
-    { name: safeName('mac-arm64.zip'), size: SIZE },
+    { name: METADATA.win, id: 1 },
+    { name: METADATA.linux, id: 2 },
+    { name: METADATA.mac, id: 3 },
+    ...Object.values(FILES)
+      .flat()
+      .map((file) => ({ name: safeName(file.suffix), size: SIZE })),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
   ];
@@ -169,7 +131,7 @@ const buildFakeGh = (tmp) => {
   text(path.join(tmp, 'remote/good.json'), release(released));
   text(
     path.join(tmp, 'remote/no-mac-metadata.json'),
-    release(released.filter((asset) => asset.name !== 'latest-mac.yml')),
+    release(released.filter((asset) => asset.name !== METADATA.mac)),
   );
   text(
     path.join(tmp, 'remote/missing-installer.json'),

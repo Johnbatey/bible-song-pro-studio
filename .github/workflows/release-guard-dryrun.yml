@@ -1,0 +1,88 @@
+# Rehearses the release guard on the runners a tag uses, without publishing.
+#
+# release.yml's guard steps only ever execute inside a tag build, so the first
+# time the Windows and Linux invocations run for real is the first time they can
+# block a release. They have been checked against published v3.4.0 metadata and
+# electron-builder's own source, never on a Windows or Linux runner. This job runs
+# the same command lines there against a fixture build instead of a 280 MB
+# electron-builder run: the fake tag first, then --dist/--platform, then the same
+# check again with its metadata removed, to show it can still fail the job.
+#
+# Manual only. It proves the guard and its fixtures, not the app, so it must not
+# run on a push or a pull request.
+
+name: release guard dry run
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    name: Guard dry run (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows x64
+            platform: win
+            metadata: latest.yml
+          - os: ubuntu-latest
+            name: linux x64
+            platform: linux
+            metadata: latest-linux.yml
+
+    # release.yml's steps are bash, and bash is on both runners, so rehearsing
+    # them under the same shell is the point rather than an inconvenience.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # Deliberately no npm ci. The guard, its fixture writer and its harness are
+      # dependency-free so they can run on every runner in the matrix, and a job
+      # that installs nothing is the cheapest way to notice when that stops being
+      # true. A dispatch has no tag, so the pretend tag comes from package.json —
+      # the same value the draft job compares against.
+      - name: Read the packaged version
+        run: |
+          node -e "const fs = require('node:fs'); fs.appendFileSync(process.env.GITHUB_ENV, 'TAG=v' + require('./package.json').version + '\n')"
+
+      - name: Write a fixture build
+        run: node scripts/make-release-guard-fixture.cjs release "${{ matrix.platform }}"
+
+      # The draft job's step, verbatim.
+      - name: The tag matches the packaged version
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG"
+
+      # The build job's step, verbatim, against the fixture instead of a build.
+      - name: Updater metadata is complete
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform "${{ matrix.platform }}"
+
+      # A green guard is only evidence if it can go red here, so take away the
+      # file it reads and require a non-zero exit.
+      - name: The same check fails without its metadata
+        run: |
+          set -euo pipefail
+          mv "release/${{ matrix.metadata }}" parked-metadata.yml
+          if node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform "${{ matrix.platform }}"; then
+            echo "::error::the guard passed with no ${{ matrix.metadata }} on ${{ matrix.name }}"
+            exit 1
+          fi
+          echo "Guard failed as it should with ${{ matrix.metadata }} removed."
+
+      # verify.yml runs the harness on ubuntu only, so the win32 branch — no fake
+      # gh, every fixture and verdict — has never run on any machine. Same
+      # command, no new code.
+      - name: The guard's pinned verdicts
+        run: node scripts/verify-release-guard.cjs
