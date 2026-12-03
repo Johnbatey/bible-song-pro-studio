@@ -46,6 +46,7 @@ const {
   APPIMAGE,
   DIFFERENTIAL,
   ZEROS,
+  sha256,
   sha512,
   windowsBlockmap,
   FEEDS,
@@ -100,9 +101,10 @@ const buildFixtures = (tmp) => {
   const winBadUrl = copy(win, 'win-bad-url');
   text(path.join(winBadUrl, FEEDS.win), metadata([{ suffix: 'win-arm64.exe', size: SIZE }]));
 
-  /* The pre-differential shape: a feed with url and sha512 only. */
+  /* The pre-differential shape: a feed with url and sha512 only, still describing
+     the file it was built from. */
   const winNoSize = copy(win, 'win-no-size');
-  text(path.join(winNoSize, FEEDS.win), metadata([{ suffix: 'win-x64.exe' }]));
+  text(path.join(winNoSize, FEEDS.win), metadata([{ ...FILES.win[0], size: undefined }]));
 
   const winNoBlockmap = copy(win, 'win-no-blockmap');
   for (const name of produced('win').filter((file) => file.endsWith('.blockmap'))) {
@@ -175,9 +177,27 @@ const buildFixtures = (tmp) => {
 
   /* The copies the build jobs keep for --built: one directory as the publish job
      receives it, one with a feed some other upload replaced. */
+  /* What --dist leaves beside the feeds: the sha256 GitHub will report for each
+     upload, which is how --remote checks an installer without downloading it. */
+  /* One record per platform, as the build jobs write them, so the publish job's
+     merged artifact directory holds both without one replacing the other. */
+  const digestFiles = {
+    'asset-digests-win.json': { [safeName('win-x64.exe')]: sha256(ZEROS) },
+    'asset-digests-linux.json': {
+      [safeName('linux-x86_64.AppImage')]: sha256(APPIMAGE.buffer),
+      [safeName('linux-amd64.deb')]: sha256(ZEROS),
+    },
+  };
+  const writeDigests = (dir) => {
+    for (const [name, record] of Object.entries(digestFiles)) {
+      text(path.join(dir, name), `${JSON.stringify(record, null, 2)}\n`);
+    }
+  };
+
   const built = path.join(tmp, 'built');
   text(path.join(built, FEEDS.win), metadata(FILES.win));
   text(path.join(built, FEEDS.linux), metadata(FILES.linux));
+  writeDigests(built);
 
   const builtChanged = path.join(tmp, 'built-changed');
   text(path.join(builtChanged, FEEDS.win), metadata(FILES.win));
@@ -185,6 +205,7 @@ const buildFixtures = (tmp) => {
     path.join(builtChanged, FEEDS.linux),
     metadata([{ ...FILES.linux[0], size: FILES.linux[0].size + 1 }, FILES.linux[1]]),
   );
+  writeDigests(builtChanged);
 
   const builtEmpty = path.join(tmp, 'built-empty');
   fs.mkdirSync(builtEmpty, { recursive: true });
@@ -279,8 +300,11 @@ const buildFakeGh = (tmp) => {
       name: safeName(file.suffix),
       size: file.size,
       id: file.suffix.endsWith('.AppImage') ? 77 : 20 + index,
+      digest: sha256(file.suffix.endsWith('.AppImage') ? APPIMAGE.buffer : ZEROS),
     })),
-    ...(DIFFERENTIAL ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE, id: 78 }] : []),
+    ...(DIFFERENTIAL
+      ? [{ name: `${safeName('win-x64.exe')}.blockmap`, size: SIZE, id: 78, digest: sha256(windowsBlockmap(SIZE)) }]
+      : []),
     { name: safeName('mac-arm64.dmg'), size: SIZE },
     { name: safeName('mac-x64.dmg'), size: SIZE },
   ];
@@ -323,6 +347,18 @@ const buildFakeGh = (tmp) => {
   text(
     path.join(tmp, 'remote/win-wrong-sha.json'),
     release(released.map((asset) => (asset.name === FEEDS.win ? { ...asset, id: 5 } : asset))),
+  );
+  /* The release after somebody replaced the exe: same name and size, and GitHub's
+     digest for the bytes it now stores no longer the one the build recorded. */
+  text(
+    path.join(tmp, 'remote/win-replaced.json'),
+    release(
+      released.map((asset) =>
+        asset.name === safeName('win-x64.exe')
+          ? { ...asset, digest: sha256(Buffer.from('some other build')) }
+          : asset,
+      ),
+    ),
   );
 
   text(
@@ -369,6 +405,7 @@ const buildFakeGh = (tmp) => {
     linuxNoBlockMapSize: path.join(tmp, 'remote/linux-no-blocksize.json'),
     linuxWrongBlockMapSize: path.join(tmp, 'remote/linux-wrong-blocksize.json'),
     winWrongSha: path.join(tmp, 'remote/win-wrong-sha.json'),
+    winReplaced: path.join(tmp, 'remote/win-replaced.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -461,6 +498,7 @@ function main() {
         { name: 'remote release missing the installer blockmap warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.missingBlockmap },
         { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
         { name: 'remote upload whose bytes do not match the declared sha512', args: ['--tag', TAG, '--remote'], exit: 1, expect: /hashes to .* but its feed declares/, release: remote.winWrongSha },
+        { name: 'remote installer replaced after the build fails against the recorded digest', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 1, expect: /is not the file this build wrote/, release: remote.winReplaced },
         { name: 'remote blockmap that does not cover the installer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.winBlockmapShort },
         { name: 'remote blockmap that does not cover the installer fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /covers 4095 bytes but the installer is 4096/, release: remote.winBlockmapShort },
         { name: 'remote Linux feed without a blockMapSize warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxNoBlockMapSize },
@@ -493,8 +531,8 @@ function main() {
         '--require-blockmaps and warns without it, ' +
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
         'macOS feed, a released feed that differs from the build, an upload whose bytes do not ' +
-        'hash to its feed, missing feeds, bad sha512, unknown installers, a wrong owner and ' +
-        'version drift fail.',
+        'hash to its feed or to the digest the build recorded, missing feeds, bad sha512, ' +
+        'unknown installers, a wrong owner and version drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

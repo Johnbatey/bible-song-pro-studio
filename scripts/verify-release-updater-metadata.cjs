@@ -34,8 +34,13 @@
  *   - an uploaded installer whose bytes do not hash to the sha512 its feed declares.
  *     That hash is what the app checks before it installs, so a replaced file is an
  *     update that downloads in full and is then refused as corrupt. GitHub's asset
- *     metadata carries no sha512, so --remote downloads each listed artifact once
- *     and hashes it; a Windows exe, the AppImage and the .deb are ~650 MB together.
+ *     metadata carries no sha512, but it does carry a sha256 digest of the bytes it
+ *     stores, so --dist hashes each build artifact once (it is on local disk) and
+ *     records that sha256 beside the metadata. --remote then compares GitHub's digest
+ *     with the recorded one and downloads nothing: equal sha256 means the upload is
+ *     the file whose sha512 the feed declares. Without the record — --remote on its
+ *     own — it falls back to downloading and hashing, which is the same guarantee at
+ *     ~650 MB.
  *   - a Windows build or release without what a differential update needs, while
  *     nsis.differentialPackage is on: a size in latest.yml for the installer and a
  *     <installer>.blockmap beside/with it. electron-updater lays the block plan out
@@ -95,6 +100,12 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
    so --dist checks it like any other, but the feed must never reach the release
    (publishNever) — both macOS jobs write that one filename, each listing only its
    own arch, and nothing reads it. */
+/* What --dist leaves beside the feeds so --remote can check the uploads without
+   downloading them: the sha256 GitHub will report for each asset it stores. One
+   file per platform, because the publish job merges every build job's artifact
+   into one directory and a shared filename would overwrite the last one. */
+const DIGEST_FILE = 'asset-digests';
+
 const PLATFORMS = {
   win: { metadata: 'latest.yml', installer: '.exe' },
   linux: { metadata: 'latest-linux.yml', installer: '.appimage' },
@@ -455,21 +466,43 @@ function uploadedBlockmapProblem(slug, asset, fileSize, blockMapSize) {
   return blockmapTailProblem(buffer, fileSize, blockMapSize);
 }
 
-/* sha512, base64, exactly as electron-builder writes it into the feeds and the app
-   compares it. Read in chunks so a 284 MB AppImage never sits in memory. */
-function sha512Base64(file) {
-  const hash = crypto.createHash('sha512');
+/* Both hashes this guard needs, in one read: sha512 base64 exactly as
+   electron-builder writes it into the feeds and the app compares it, and the
+   sha256 GitHub reports as an asset's digest. Chunked, so a 284 MB AppImage never
+   sits in memory. */
+function hashFile(file) {
+  const sha512 = crypto.createHash('sha512');
+  const sha256 = crypto.createHash('sha256');
   const buffer = Buffer.allocUnsafe(1024 * 1024);
   const fd = fs.openSync(file, 'r');
   try {
     let read;
     while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
-      hash.update(buffer.subarray(0, read));
+      const chunk = buffer.subarray(0, read);
+      sha512.update(chunk);
+      sha256.update(chunk);
     }
   } finally {
     fs.closeSync(fd);
   }
-  return hash.digest('base64');
+  return { sha512: sha512.digest('base64'), sha256: `sha256:${sha256.digest('hex')}` };
+}
+
+/* The digests the build jobs recorded, merged across platforms, or null when
+   --remote is used on its own. */
+function readDigestRecord(dir) {
+  const root = path.resolve(ROOT, dir);
+  if (!fs.existsSync(root)) return null;
+  const merged = {};
+  for (const name of fs.readdirSync(root)) {
+    if (!/^asset-digests.*\.json$/.test(name)) continue;
+    try {
+      Object.assign(merged, JSON.parse(fs.readFileSync(path.join(root, name), 'utf8')));
+    } catch {
+      /* A malformed record is the same as none: the download path still checks. */
+    }
+  }
+  return Object.keys(merged).length ? merged : null;
 }
 
 /* The upload's bytes against the feed's sha512. The file is streamed straight to
@@ -499,7 +532,7 @@ function uploadedSha512Problem(slug, asset, declared) {
     if (result.error) return `could not be downloaded to hash it (${firstLine(result.error)})`;
     if (result.status !== 0) return `could not be downloaded to hash it (${firstLine(result.stderr)})`;
 
-    const actual = sha512Base64(file);
+    const actual = hashFile(file).sha512;
     if (actual === declared) return null;
     return `hashes to ${actual} but its feed declares ${declared}`;
   } finally {
@@ -557,6 +590,9 @@ function checkDist(distDir, platform, requireBlockmaps) {
 
   const index = artifactIndex(distDir);
   const listed = [];
+  /* What --remote compares GitHub's asset digests with, so the publish job does not
+     have to download ~650 MB to ask the same question. */
+  const digests = new Map();
   for (const entry of metadata.files) {
     if (!entry.url) {
       fail(`${spec.metadata} has a files entry with no url`);
@@ -634,6 +670,25 @@ function checkDist(distDir, platform, requireBlockmaps) {
     if (Number.isFinite(declared) && declared > 0 && declared !== actual) {
       fail(`${name} is ${actual} bytes on disk but ${spec.metadata} says ${declared}`);
     }
+
+    /* The feed's sha512 against the file it was written for, and the sha256 that
+       pins those same bytes for --remote. One read of a local file, no network. */
+    if (entry.sha512 && entry.sha512.length >= 80) {
+      const hashes = hashFile(artifact);
+      if (hashes.sha512 !== entry.sha512) {
+        fail(
+          `${name} hashes to ${hashes.sha512} but ${spec.metadata} says ${entry.sha512}, so the ` +
+            'feed does not describe this file',
+        );
+      }
+      digests.set(decodeName(entry.url), hashes.sha256);
+    }
+  }
+
+  if (digests.size) {
+    const file = path.join(distDir, `${DIGEST_FILE}-${platform}.json`);
+    fs.writeFileSync(file, `${JSON.stringify(Object.fromEntries(digests), null, 2)}\n`);
+    note(`${file} records ${digests.size} asset digest(s) for --remote`);
   }
 
   if (spec.installer && !listed.some((name) => name.endsWith(spec.installer))) {
@@ -661,7 +716,7 @@ function firstLine(error) {
 
 /* The draft release is what the app's /releases/latest check will resolve to, so
    the guard reads the release itself rather than trusting the build logs. */
-function checkRemote(tag, requireBlockmaps) {
+function checkRemote(tag, requireBlockmaps, digestRecord) {
   const complain = differentialComplaint(requireBlockmaps);
   /* Feed text as GitHub serves it, keyed by asset name, so --built can compare
      it with the copy the build wrote. */
@@ -757,15 +812,31 @@ function checkRemote(tag, requireBlockmaps) {
       }
 
       /* The app verifies this hash before installing, so a file replaced on the
-         release is an update that downloads and is then refused. Only the bytes can
-         answer it, which is why the upload is fetched here. */
+         release is an update that downloads and is then refused. GitHub stores a
+         sha256 of what it uploaded; the build job recorded the sha256 of the file
+         whose sha512 it put in the feed, so equal digests settle it without moving
+         the bytes. No record (a bare --remote) falls back to downloading. */
       if (entry.sha512 && entry.sha512.length >= 80) {
-        const problem = uploadedSha512Problem(slug, uploaded, entry.sha512);
-        if (problem) {
-          fail(
-            `${wanted} on ${tag} ${problem}. An install would download it, fail the ` +
-              'sha512 check and refuse the update.',
-          );
+        const recorded = digestRecord ? digestRecord[wanted] : null;
+        const stored = String(uploaded.digest || '');
+        if (recorded && stored) {
+          if (recorded !== stored) {
+            fail(
+              `${wanted} on ${tag} is not the file this build wrote: GitHub stores ${stored} but ` +
+                `the build recorded ${recorded}. An install would download it, fail the sha512 ` +
+                'check and refuse the update.',
+            );
+          } else {
+            note(`${wanted} on ${tag} matches the digest this build recorded, so it was not downloaded`);
+          }
+        } else {
+          const problem = uploadedSha512Problem(slug, uploaded, entry.sha512);
+          if (problem) {
+            fail(
+              `${wanted} on ${tag} ${problem}. An install would download it, fail the ` +
+                'sha512 check and refuse the update.',
+            );
+          }
         }
       }
 
@@ -907,8 +978,10 @@ function main(argv) {
         '  --dist      build output directory to check after electron-builder',
         '  --platform  which platform metadata that directory should contain',
         '  --remote    check the uploaded release instead of a local directory',
-        '  --built     directory of the latest*.yml copies the build jobs kept; each must',
-        '              match what --remote serves',
+        '  --built     directory of the latest*.yml copies the build jobs kept, plus the',
+        '              asset digests they recorded; each feed must match what --remote',
+        '              serves, and the digests let --remote check uploads without',
+        '              downloading them',
         '  --require-blockmaps  fail, not warn, when a Windows build or release lacks the',
         '              installer size or its .blockmap, or an AppImage entry lacks the',
         '              blockMapSize of the blockmap embedded in it',
@@ -919,7 +992,9 @@ function main(argv) {
 
   checkVersion(options.tag);
   if (options.dist) checkDist(path.resolve(ROOT, options.dist), options.platform, options.requireBlockmaps);
-  const served = options.remote ? checkRemote(options.tag, options.requireBlockmaps) : null;
+  const served = options.remote
+    ? checkRemote(options.tag, options.requireBlockmaps, options.built ? readDigestRecord(options.built) : null)
+    : null;
   if (options.built) {
     if (!served) fail('--built compares the released feeds with the build, so it needs --remote');
     else checkBuiltCopy(options.built, options.tag, served);

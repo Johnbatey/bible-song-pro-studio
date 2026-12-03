@@ -144,7 +144,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: updater-metadata-${{ matrix.platform }}
-          path: release/latest*.yml
+          path: |
+            release/latest*.yml
+            release/asset-digests*.json
 
   publish:
     name: Publish the release

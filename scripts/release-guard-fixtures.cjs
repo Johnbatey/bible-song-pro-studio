@@ -81,6 +81,9 @@ const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).
 
 const sha512 = (buffer) => crypto.createHash('sha512').update(buffer).digest('base64');
 
+/* GitHub's asset digest format, which is what --remote compares against. */
+const sha256 = (buffer) => `sha256:${crypto.createHash('sha256').update(buffer).digest('hex')}`;
+
 /* What every sparse artifact holds, so a feed can declare the hash of the bytes an
    upload really has: --remote downloads each one and compares. */
 const ZEROS = Buffer.alloc(SIZE);
@@ -185,6 +188,7 @@ module.exports = {
   SIZE,
   APPIMAGE,
   ZEROS,
+  sha256,
   sha512,
   windowsBlockmap,
   FEEDS,
