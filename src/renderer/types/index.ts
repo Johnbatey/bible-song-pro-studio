@@ -1108,6 +1108,9 @@ declare global {
       };
       updates?: {
         check: () => Promise<UpdateCheckResult>;
+        download: () => Promise<UpdateResult>;
+        install: () => Promise<UpdateResult>;
+        onStatus: (cb: (status: UpdateStatusEvent) => void) => () => void;
       };
       fonts?: {
         getSystemFonts: () => Promise<string[]>;
@@ -1121,10 +1124,24 @@ export interface UpdateCheckResult {
   updateAvailable: boolean;
   currentVersion: string;
   latestVersion?: string;
-  releaseName?: string;
   releaseNotes?: string;
   releaseUrl?: string;
   publishedAt?: string;
+  /** 'auto' installs in place; 'manual' hands the operator an installer file. */
+  installMode?: 'auto' | 'manual';
+  error?: string;
+}
+
+/** One step of a download, as the main process streams it. */
+export interface UpdateStatusEvent {
+  state: 'downloading' | 'downloaded' | 'error';
+  percent?: number | null;
+  message?: string;
+}
+
+/** A download or install request; progress arrives as UpdateStatusEvent. */
+export interface UpdateResult {
+  ok: boolean;
   error?: string;
 }
 

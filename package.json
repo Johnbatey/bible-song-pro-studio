@@ -83,6 +83,13 @@
       "buildResources": "assets",
       "output": "release"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Johnbatey",
+        "repo": "bible-song-pro-studio"
+      }
+    ],
     "files": [
       "dist/**/*",
       "assets/**/*",
@@ -190,6 +197,7 @@
     "@huggingface/transformers": "^3.8.1",
     "dockview": "^7.0.4",
     "dockview-react": "^7.0.4",
+    "electron-updater": "^6.8.11",
     "jszip": "^3.10.1",
     "koffi": "^3.1.2",
     "qrcode-generator": "^2.0.4",

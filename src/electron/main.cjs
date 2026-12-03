@@ -3605,69 +3605,276 @@ app.whenReady().then(async () => {
     }
   });
 
-  // Automatic GitHub Releases update check handler
-  ipcMain.handle('app:checkForUpdates', async () => {
+  /* ── In-app updates ─────────────────────────────────────────────────────
+     The release notes and the version test come from the GitHub API, because
+     that is where the notes are written. The bytes come from electron-builder's
+     own metadata (latest.yml / latest-linux.yml) through electron-updater, so
+     the update lands where the app already lives. macOS is the exception: we
+     ship unsigned, and Squirrel.Mac refuses to apply an update it cannot
+     verify, so a Mac downloads the DMG and the operator drags it across. */
+  const httpsClient = require('https');
+  const UPDATE_REPO = 'Johnbatey/bible-song-pro-studio';
+  const UPDATE_USER_AGENT = 'Bible-Song-Pro-Studio-App';
+
+  /* Kept from the check: the installer URL is already in that payload, and
+     asking GitHub again when Download is clicked is a second chance to be
+     rate-limited on a Sunday morning. */
+  let lastRelease = null;
+  let downloadedInstallerPath = null;
+  let autoUpdaterRef = null;
+
+  const sendUpdateStatus = (payload) => {
     try {
-      const currentVersion = app.getVersion();
-      const https = require('https');
-      
-      const data = await new Promise((resolve, reject) => {
-        const req = https.get(
-          'https://api.github.com/repos/Johnbatey/bible-song-pro-studio/releases/latest',
-          {
-            headers: {
-              'User-Agent': 'Bible-Song-Pro-Studio-App',
-              'Accept': 'application/vnd.github.v3+json',
-            },
-            timeout: 6000,
-          },
-          (res) => {
-            if (res.statusCode < 200 || res.statusCode >= 300) {
-              return reject(new Error(`HTTP ${res.statusCode}`));
-            }
-            let body = '';
-            res.on('data', (chunk) => { body += chunk; });
-            res.on('end', () => {
-              try {
-                resolve(JSON.parse(body));
-              } catch (e) {
-                reject(e);
-              }
-            });
-          }
-        );
-        req.on('error', reject);
-        req.on('timeout', () => {
-          req.destroy();
-          reject(new Error('Request timeout'));
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app:updateStatus', payload);
+      }
+    } catch (_) { /* the window can go away mid-download; the file still lands */ }
+  };
+
+  /* electron-builder writes app-update.yml alongside the app only when it
+     builds an installer target. A build without it has no feed to read, so the
+     download step has to stay manual rather than fail after the click. */
+  const hasUpdateFeed = () => {
+    try {
+      return fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
+    } catch (_) {
+      return false;
+    }
+  };
+
+  /* Windows (NSIS) and a Linux AppImage can replace themselves in place. A
+     .deb install, a dev run and every Mac cannot, and the UI says which. */
+  const canSelfInstall = () =>
+    app.isPackaged &&
+    hasUpdateFeed() &&
+    (process.platform === 'win32' ||
+      (process.platform === 'linux' && Boolean(process.env.APPIMAGE)));
+
+  const pickInstallerAsset = (release) => {
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const patterns = process.platform === 'darwin'
+      ? [(n) => n.endsWith('.dmg') && n.includes(`-${arch}.`), (n) => n.endsWith('.dmg')]
+      : process.platform === 'linux'
+        ? [(n) => n.endsWith('.deb')]
+        : [(n) => n.endsWith('.exe')];
+    for (const matches of patterns) {
+      const asset = assets.find((a) => matches(String(a?.name || '').toLowerCase()));
+      if (asset?.browser_download_url) return asset;
+    }
+    return null;
+  };
+
+  /* GitHub answers an asset download with a redirect to its object store, so
+     the hop has to be followed rather than treated as an error. */
+  const downloadToFile = (url, destPath, redirectsLeft = 5) =>
+    new Promise((resolve, reject) => {
+      const req = httpsClient.get(url, {
+        headers: { 'User-Agent': UPDATE_USER_AGENT, Accept: 'application/octet-stream' },
+        timeout: 30000,
+      }, (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers?.location;
+        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
+          res.resume();
+          resolve(downloadToFile(new URL(location, url).toString(), destPath, redirectsLeft - 1));
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          reject(new Error(`Download failed (HTTP ${status})`));
+          return;
+        }
+        const total = Number(res.headers['content-length']) || 0;
+        let received = 0;
+        const out = fs.createWriteStream(destPath);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          sendUpdateStatus({
+            state: 'downloading',
+            percent: total > 0 ? Math.min(100, (received / total) * 100) : null,
+          });
         });
+        res.on('error', (err) => { out.destroy(); reject(err); });
+        out.on('error', reject);
+        out.on('finish', () => out.close(() => resolve(destPath)));
+        res.pipe(out);
       });
+      req.on('timeout', () => { req.destroy(); reject(new Error('Download timed out')); });
+      req.on('error', reject);
+    });
 
-      const rawTag = (data?.tag_name || '').replace(/^v/, '').trim();
-      if (!rawTag) return { ok: true, updateAvailable: false, currentVersion };
+  /* Only reached after canSelfInstall() has said this build can update itself,
+     so electron-updater is never touched by a dev run or on a Mac. */
+  const getAutoUpdater = () => {
+    if (autoUpdaterRef) return autoUpdaterRef;
+    try {
+      const { autoUpdater } = require('electron-updater');
+      /* Never download on a check: the operator reads the notes first, and the
+         bytes only move when they ask for them. */
+      autoUpdater.autoDownload = false;
+      autoUpdater.autoInstallOnAppQuit = true;
+      autoUpdater.on('download-progress', (p) => sendUpdateStatus({
+        state: 'downloading',
+        percent: Math.max(0, Math.min(100, Number(p?.percent) || 0)),
+      }));
+      autoUpdater.on('update-downloaded', () => sendUpdateStatus({ state: 'downloaded' }));
+      autoUpdater.on('error', (err) => sendUpdateStatus({
+        state: 'error',
+        message: err?.message || String(err),
+      }));
+      autoUpdaterRef = autoUpdater;
+    } catch (err) {
+      console.warn('[update] electron-updater unavailable:', err?.message || err);
+    }
+    return autoUpdaterRef;
+  };
 
-      const parseSemver = (v) => v.split('.').map((n) => parseInt(n, 10) || 0);
-      const [curMaj, curMin, curPat] = parseSemver(currentVersion);
-      const [latestMaj, latestMin, latestPat] = parseSemver(rawTag);
+  const fetchLatestRelease = () => new Promise((resolve, reject) => {
+    const req = httpsClient.get(
+      `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`,
+      {
+        headers: {
+          'User-Agent': UPDATE_USER_AGENT,
+          'Accept': 'application/vnd.github.v3+json',
+        },
+        timeout: 6000,
+      },
+      (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('Request timeout'));
+    });
+  });
 
-      let updateAvailable = false;
-      if (latestMaj > curMaj) updateAvailable = true;
-      else if (latestMaj === curMaj && latestMin > curMin) updateAvailable = true;
-      else if (latestMaj === curMaj && latestMin === curMin && latestPat > curPat) updateAvailable = true;
+  /** True when `candidate` (3.5.0) is a later release than `current` (3.4.2). */
+  const isNewerVersion = (candidate, current) => {
+    const a = String(candidate).split('.').map((n) => parseInt(n, 10) || 0);
+    const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+      const diff = (a[i] || 0) - (b[i] || 0);
+      if (diff !== 0) return diff > 0;
+    }
+    return false;
+  };
 
+  /* The one check the banner, the Settings row and the background poll all
+     use. The notes are GitHub's, because that is where they are written. */
+  ipcMain.handle('app:checkForUpdates', async () => {
+    const currentVersion = app.getVersion();
+    try {
+      const release = await fetchLatestRelease();
+      lastRelease = release;
+
+      const latestVersion = String(release?.tag_name || '').replace(/^v/, '').trim();
       return {
         ok: true,
-        updateAvailable,
+        updateAvailable: Boolean(latestVersion) && isNewerVersion(latestVersion, currentVersion),
         currentVersion,
-        latestVersion: rawTag,
-        releaseName: data?.name || `Version ${rawTag}`,
-        releaseNotes: data?.body || '',
-        releaseUrl: data?.html_url || 'https://github.com/Johnbatey/bible-song-pro-studio/releases/latest',
-        publishedAt: data?.published_at || null,
+        latestVersion,
+        releaseNotes: release?.body || '',
+        releaseUrl: release?.html_url || `https://github.com/${UPDATE_REPO}/releases/latest`,
+        publishedAt: release?.published_at || null,
+        /* 'auto' means this build can download and apply the update itself;
+           'manual' means the operator opens the installer we fetch for them. */
+        installMode: canSelfInstall() ? 'auto' : 'manual',
       };
     } catch (err) {
       console.warn('Update check failed:', err.message || err);
-      return { ok: false, updateAvailable: false, currentVersion: app.getVersion(), error: err.message };
+      return { ok: false, updateAvailable: false, currentVersion, error: err.message };
+    }
+  });
+
+  /* Downloads the update. Windows and an AppImage let electron-updater replace
+     the app in place; everything else fetches the installer asset from the
+     release we just checked, into Downloads, and hands the operator the file. */
+  ipcMain.handle('app:downloadUpdate', async () => {
+    try {
+      if (canSelfInstall()) {
+        const updater = getAutoUpdater();
+        if (!updater) return { ok: false, error: 'This build has no updater attached.' };
+        /* downloadUpdate() answers from the check it made itself, so the two
+           calls belong together even though the notes came from the API. */
+        await updater.checkForUpdates();
+        await updater.downloadUpdate();
+        return { ok: true };
+      }
+
+      if (!lastRelease) {
+        return { ok: false, error: 'Check for updates before downloading.' };
+      }
+      const asset = pickInstallerAsset(lastRelease);
+      if (!asset?.browser_download_url) {
+        return { ok: false, error: 'No installer is attached to this release.' };
+      }
+
+      const fileName = path.basename(String(asset.name || ''))
+        || `Bible-Song-Pro-Studio-${String(lastRelease?.tag_name || 'update').replace(/^v/, '')}`;
+      const destPath = path.join(app.getPath('downloads'), fileName);
+      await downloadToFile(asset.browser_download_url, destPath);
+      downloadedInstallerPath = destPath;
+      sendUpdateStatus({ state: 'downloaded' });
+      return { ok: true };
+    } catch (err) {
+      const message = err?.message || String(err);
+      console.warn('[update] download failed:', message);
+      sendUpdateStatus({ state: 'error', message });
+      return { ok: false, error: message };
+    }
+  });
+
+  ipcMain.handle('app:installUpdate', async () => {
+    try {
+      if (canSelfInstall()) {
+        const updater = getAutoUpdater();
+        if (!updater) return { ok: false, error: 'This build has no updater attached.' };
+        /* Set the flag first: this app's child windows answer close() with
+           hide() unless the quit is already known about, and quitAndInstall
+           is a quit that must not be negotiated with. */
+        app.isQuitting = true;
+        setImmediate(() => {
+          try {
+            updater.quitAndInstall(false, true);
+          } catch (err) {
+            /* The quit never started after all — clear the flag, or every
+               window closed from here on would be destroyed instead of
+               hidden. */
+            app.isQuitting = false;
+            console.error('[update] quitAndInstall failed:', err);
+          }
+        });
+        return { ok: true };
+      }
+
+      if (!downloadedInstallerPath || !fs.existsSync(downloadedInstallerPath)) {
+        /* Moved or deleted between the download and the click — say so, and the
+           Download button comes back. */
+        return { ok: false, error: 'The downloaded installer is no longer on disk.' };
+      }
+      const openError = await shell.openPath(downloadedInstallerPath);
+      return openError ? { ok: false, error: openError } : { ok: true };
+    } catch (err) {
+      const message = err?.message || String(err);
+      console.warn('[update] install failed:', message);
+      return { ok: false, error: message };
     }
   });
 

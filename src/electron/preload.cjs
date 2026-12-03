@@ -388,6 +388,15 @@ contextBridge.exposeInMainWorld('BSP', {
   },
   updates: {
     check: () => ipcRenderer.invoke('app:checkForUpdates'),
+    download: () => ipcRenderer.invoke('app:downloadUpdate'),
+    install: () => ipcRenderer.invoke('app:installUpdate'),
+    /* Progress arrives as events rather than one long promise, so the dialog
+       can move while the bytes do. */
+    onStatus: (cb) => {
+      const handler = (_, status) => cb(status);
+      ipcRenderer.on('app:updateStatus', handler);
+      return () => ipcRenderer.removeListener('app:updateStatus', handler);
+    },
   },
   recordings: {
     getDir: () => ipcRenderer.invoke('recordings:get-dir'),

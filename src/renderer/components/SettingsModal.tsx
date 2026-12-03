@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { AppleToggle } from './AppleToggle';
+import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './UpdatePrompt';
 import { RemoteQrCode } from './RemoteQrCode';
 import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
 import { BackupSystem } from './settings/BackupSystem';
@@ -275,28 +276,24 @@ export function SettingsModal() {
   const [outputAudioDevices, setOutputAudioDevices] = useState<AudioInputDevice[]>([]);
   /** Devices are there but unnamed — Chromium withholds labels until access is granted. */
   const [micNamesHidden, setMicNamesHidden] = useState(false);
-  const [updateChecking, setUpdateChecking] = useState(false);
   const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
+  /* The banner runs the same flow. The downloaded file belongs to the main
+     process, so checking again here does not lose it. */
+  const update = useUpdateFlow();
 
   const handleManualUpdateCheck = async () => {
     if (!window.BSP?.updates?.check) return;
-    setUpdateChecking(true);
     setUpdateStatusText(null);
-    try {
-      const res = await window.BSP.updates.check();
-      if (res?.updateAvailable) {
-        setUpdateStatusText(t('settings.system.updateAvailable', { version: res.latestVersion || '' }));
-        if (res.releaseUrl && window.BSP?.openExternal) {
-          window.BSP.openExternal(res.releaseUrl);
-        }
-      } else {
-        setUpdateStatusText(t('settings.system.latestVersion'));
-      }
-    } catch {
+    const res = await update.check();
+    if (!res || !res.ok) {
       setUpdateStatusText(t('settings.system.updateServerError'));
-    } finally {
-      setUpdateChecking(false);
+      return;
     }
+    setUpdateStatusText(
+      res.updateAvailable
+        ? t('settings.system.updateAvailable', { version: res.latestVersion || '' })
+        : t('settings.system.latestVersion'),
+    );
   };
 
   /* The on-device recogniser. `aiStatus` here is the ONNX engine's own slice of
@@ -786,11 +783,30 @@ export function SettingsModal() {
                       cursor: 'pointer',
                     }}
                     onClick={handleManualUpdateCheck}
-                    disabled={updateChecking}
+                    disabled={update.checking}
                   >
-                    {updateChecking ? t('settings.system.checking') : t('settings.system.checkUpdates')}
+                    {update.checking ? t('settings.system.checking') : t('settings.system.checkUpdates')}
                   </button>
                 </div>
+
+                {update.info?.updateAvailable && (
+                  <div style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    padding: '12px 14px',
+                    border: '1px solid var(--settings-line)',
+                    borderRadius: 8,
+                    background: 'var(--settings-card)',
+                  }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                      {t('update.notesTitle', { version: update.info.latestVersion || '' })}
+                    </div>
+                    <ReleaseNotes notes={update.info.releaseNotes} style={{ maxHeight: 170 }} />
+                    <UpdateProgress flow={update} />
+                    <UpdateActions flow={update} />
+                  </div>
+                )}
 
                 <div style={modalStyles.formRow}>
                   <div>

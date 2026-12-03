@@ -1,0 +1,115 @@
+# Publishes a release when a `v*` tag is pushed.
+#
+# Three things have to exist for the in-app updater to work, and this workflow
+# is what guarantees all three on every tag:
+#   1. the installers themselves (NSIS .exe, AppImage, .deb, .dmg),
+#   2. the metadata electron-updater reads — latest.yml, latest-linux.yml,
+#      latest-mac.yml and the .blockmap files, written by electron-builder,
+#   3. a release whose body is the notes the app shows in its update dialog.
+#
+# Building locally with `--publish always` still works, but it depends on
+# whoever runs it having a GH_TOKEN; a tag does not.
+#
+# The draft release is created first so the four build jobs upload into one
+# release instead of racing each other to create it.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    name: Create the draft release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # The notes are the app's update dialog, so they come from the same
+      # RELEASE_NOTES_vX.Y.Z.md that ships in the repository.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="RELEASE_NOTES_${TAG}.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — the build jobs will attach to it."
+          elif [ -f "$notes" ]; then
+            gh release create "$TAG" --draft \
+              --title "Bible Song Pro Studio $TAG" \
+              --notes-file "$notes"
+          else
+            echo "::warning::$notes not found; generating notes from commits."
+            gh release create "$TAG" --draft \
+              --title "Bible Song Pro Studio $TAG" \
+              --generate-notes
+          fi
+
+  build:
+    name: Build & publish (${{ matrix.name }})
+    needs: draft
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: mac arm64
+            args: --mac --arm64
+          - os: macos-latest
+            name: mac x64
+            args: --mac --x64
+          - os: windows-latest
+            name: windows x64
+            args: --win
+          - os: ubuntu-latest
+            name: linux x64
+            args: --linux
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build renderer
+        run: npm run build:renderer
+
+      # --publish always uploads the installers *and* the update metadata to the
+      # draft release created above. CSC_IDENTITY_AUTO_DISCOVERY=false is the
+      # same unsigned path the local build scripts take: we have no Developer ID,
+      # and macOS users install from the DMG (latest-mac.yml is uploaded but the
+      # app deliberately does not use it).
+      - name: Build and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder ${{ matrix.args }} --publish always
+
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --draft=false --latest
