@@ -1,0 +1,484 @@
+#!/usr/bin/env node
+/* Release guard for the in-app updater.
+ *
+ * The app updates itself from electron-builder's metadata, not from the release
+ * page: latest.yml and latest-linux.yml carry the filename and sha512 of the
+ * installer electron-updater downloads, and app-update.yml inside the package is
+ * what hasUpdateFeed() in main.cjs looks for before it offers a download at all.
+ * When either is wrong the app does not crash — every installed copy silently
+ * fails to update, discovered a week later. So a tag build checks the build
+ * output after electron-builder, and checks the draft release again before it
+ * becomes the feed.
+ *
+ * Two things are deliberately not failures, because real builds do not always
+ * produce them:
+ *   - a missing size. An NSIS build writes latest.yml without one (electron-
+ *     updater treats it as optional: no size means no progress percentage and no
+ *     differential download, not a failed update). Only a size that is present
+ *     and wrong is a problem.
+ *   - a missing app-update.yml under linux-unpacked. Only the .deb target writes
+ *     that copy; the one an AppImage reads is inside its squashfs, out of reach
+ *     here. Its absence warns; a copy naming the wrong repository still fails.
+ *
+ * Naming: GitHub refuses some characters in asset names, so electron-builder
+ * renames "Bible Song Pro Studio-1.0.0-mac-arm64.zip" to the dashed form for
+ * both the upload and the url in the metadata
+ * (computeSafeArtifactNameIfNeeded: "if space is the only problem, just replace
+ * only space to dash"). The file on disk keeps its spaces, so a local url is
+ * resolved against both names; on GitHub both sides are already the safe name.
+ *
+ * Usage:
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0 --dist release --platform mac
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.0 --remote
+ *
+ * Exit code 1 means this release is not publishable.
+ */
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+
+/* One metadata file per platform, named by electron-builder, plus what
+   electron-updater needs from it. macOS has no installer requirement: the app
+   never calls electron-updater there (it is unsigned and downloads the DMG), so
+   latest-mac.yml only has to name files this build actually produced. */
+const PLATFORMS = {
+  win: { metadata: 'latest.yml', installer: '.exe' },
+  linux: { metadata: 'latest-linux.yml', installer: '.appimage' },
+  mac: { metadata: 'latest-mac.yml', installer: null },
+};
+
+const failures = [];
+const warnings = [];
+const notes = [];
+
+const fail = (message) => failures.push(message);
+const warn = (message) => warnings.push(message);
+const note = (message) => notes.push(message);
+
+function parseArgs(argv) {
+  const options = { tag: null, dist: null, platform: null, remote: false, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--remote') options.remote = true;
+    else if (arg === '--help' || arg === '-h') options.help = true;
+    else if (arg === '--tag') options.tag = argv[(i += 1)] ?? null;
+    else if (arg === '--dist') options.dist = argv[(i += 1)] ?? null;
+    else if (arg === '--platform') options.platform = argv[(i += 1)] ?? null;
+    else throw new Error(`unknown argument: ${arg}`);
+  }
+  return options;
+}
+
+/* The publish target in package.json is the source of truth for owner/repo; the
+   workflow must not carry a second copy of them. */
+function publishTarget() {
+  const publish = Array.isArray(pkg.build?.publish) ? pkg.build.publish : [];
+  const github = publish.find((entry) => entry && entry.provider === 'github');
+  return github ? { provider: 'github', owner: github.owner, repo: github.repo } : null;
+}
+
+function decodeName(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/* electron-builder emits a small, fixed YAML shape: top-level scalars, then a
+   `files:` list of url/sha512/size. Parsing that by hand keeps this guard free
+   of a YAML dependency on every platform in the matrix. */
+function parseUpdateMetadata(text) {
+  const metadata = { files: [] };
+  let current = null;
+  let inFiles = false;
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+
+    if (indent === 0 && !line.startsWith('-')) {
+      const separator = line.indexOf(':');
+      if (separator < 0) continue;
+      const key = line.slice(0, separator).trim();
+      const value = unquote(line.slice(separator + 1).trim());
+      inFiles = key === 'files';
+      current = null;
+      if (!inFiles) metadata[key] = value;
+      continue;
+    }
+
+    if (!inFiles) continue;
+
+    if (line.startsWith('- ')) {
+      current = {};
+      metadata.files.push(current);
+      assignEntry(current, line.slice(2).trim());
+      continue;
+    }
+
+    if (current) assignEntry(current, line);
+  }
+  return metadata;
+}
+
+function assignEntry(entry, line) {
+  const separator = line.indexOf(':');
+  if (separator < 0) return;
+  entry[line.slice(0, separator).trim()] = unquote(line.slice(separator + 1).trim());
+}
+
+function unquote(value) {
+  if (value.length > 1 && value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  if (value.length > 1 && value.startsWith('"') && value.endsWith('"')) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+function checkVersion(tag) {
+  if (!tag) {
+    warn('no --tag given, so the tag was not compared with package.json');
+    return;
+  }
+  const fromTag = String(tag).trim().replace(/^v/i, '');
+  if (fromTag !== pkg.version) {
+    fail(
+      `tag ${tag} does not match package.json version ${pkg.version}. ` +
+        'electron-builder would write metadata saying ' +
+        `${pkg.version} while GitHub reports ${tag}, and the app compares those ` +
+        'two — it would keep offering the same update and never stop.',
+    );
+  }
+}
+
+/* Files in the build output, reachable by their real name and by the safe name
+   electron-builder uploads them under. */
+function artifactIndex(distDir) {
+  const index = new Map();
+  for (const entry of fs.readdirSync(distDir)) {
+    const full = path.join(distDir, entry);
+    let stats;
+    try {
+      stats = fs.statSync(full);
+    } catch {
+      continue;
+    }
+    if (stats.isDirectory()) continue;
+    index.set(entry.toLowerCase(), full);
+    const safe = entry.replace(/ /g, '-').toLowerCase();
+    if (!index.has(safe)) index.set(safe, full);
+  }
+  return index;
+}
+
+/* Every place in the build output that holds a packaged app's Resources
+   directory: win-unpacked/, linux-unpacked/, mac-arm64/*.app, mac/*.app. */
+function findUnpackedResources(distDir) {
+  const found = [];
+  for (const entry of fs.readdirSync(distDir)) {
+    const full = path.join(distDir, entry);
+    let stats;
+    try {
+      stats = fs.statSync(full);
+    } catch {
+      continue;
+    }
+    if (!stats.isDirectory()) continue;
+
+    if (entry.endsWith('unpacked')) {
+      const resources = path.join(full, 'resources');
+      if (fs.existsSync(resources)) found.push(resources);
+      continue;
+    }
+
+    if (!entry.startsWith('mac')) continue;
+    for (const inner of fs.readdirSync(full)) {
+      if (!inner.endsWith('.app')) continue;
+      const resources = path.join(full, inner, 'Contents', 'Resources');
+      if (fs.existsSync(resources)) found.push(resources);
+    }
+  }
+  return found;
+}
+
+/* app-update.yml is read from resourcesPath at check time, so a package without
+   it reports "update available" and can never download one. */
+function checkPackagedFeed(distDir, platform) {
+  const expected = publishTarget();
+  if (!expected) {
+    warn('package.json build.publish has no github target, so app-update.yml cannot be checked');
+    return;
+  }
+
+  const resourcesDirs = findUnpackedResources(distDir);
+  if (!resourcesDirs.length) {
+    const message = `no unpacked app was found in ${distDir}, so app-update.yml could not be checked`;
+    if (platform === 'linux') note(`${message} (only the .deb target writes that copy)`);
+    else fail(message);
+    return;
+  }
+
+  for (const resources of resourcesDirs) {
+    const feedPath = path.join(resources, 'app-update.yml');
+    const where = path.relative(distDir, feedPath) || feedPath;
+    if (!fs.existsSync(feedPath)) {
+      if (platform === 'linux') {
+        warn(
+          `${where} is missing; only the .deb target writes that copy, so this is ` +
+            'expected when the AppImage is the only Linux target',
+        );
+      } else {
+        fail(
+          `${where} is missing, so hasUpdateFeed() is false in this build: the app ` +
+            'would show the update and then download nothing.',
+        );
+      }
+      continue;
+    }
+
+    const text = fs.readFileSync(feedPath, 'utf8');
+    const read = (key) => {
+      const match = new RegExp(`^${key}:\\s*(.+)$`, 'm').exec(text);
+      return (match?.[1] || '').trim().replace(/^['"]|['"]$/g, '');
+    };
+    for (const key of ['provider', 'owner', 'repo']) {
+      if (read(key) !== expected[key]) {
+        fail(
+          `${where} says ${key} ${read(key) || '(none)'} instead of ${expected[key]} ` +
+            '— updates would go to the wrong repository',
+        );
+      }
+    }
+  }
+}
+
+function checkDist(distDir, platform) {
+  const spec = PLATFORMS[platform];
+  if (!spec) {
+    fail(`--platform ${platform} is not one of ${Object.keys(PLATFORMS).join(', ')}`);
+    return;
+  }
+  if (!fs.existsSync(distDir)) {
+    fail(`the build output directory ${distDir} does not exist, so nothing was packaged`);
+    return;
+  }
+
+  const metadataPath = path.join(distDir, spec.metadata);
+  if (!fs.existsSync(metadataPath)) {
+    fail(
+      `${spec.metadata} was not produced in ${distDir}. electron-updater has no feed ` +
+        `to read for ${platform}, so the app would offer an update it cannot fetch.`,
+    );
+    return;
+  }
+
+  const metadata = parseUpdateMetadata(fs.readFileSync(metadataPath, 'utf8'));
+  if (metadata.version !== pkg.version) {
+    fail(`${spec.metadata} says version ${metadata.version || '(none)'} but package.json says ${pkg.version}`);
+  }
+  if (!metadata.files.length) {
+    fail(`${spec.metadata} lists no files, so an update would have nothing to download`);
+  }
+
+  const index = artifactIndex(distDir);
+  const listed = [];
+  for (const entry of metadata.files) {
+    if (!entry.url) {
+      fail(`${spec.metadata} has a files entry with no url`);
+      continue;
+    }
+    const name = decodeName(entry.url);
+    listed.push(name.toLowerCase());
+
+    if (!entry.sha512 || entry.sha512.length < 80) {
+      fail(`${spec.metadata} has no usable sha512 for ${name}, so the download could not be verified`);
+    }
+
+    const artifact = index.get(name.toLowerCase());
+    if (!artifact) {
+      fail(`${spec.metadata} points at ${name}, which this build did not produce`);
+      continue;
+    }
+
+    const declared = Number(entry.size);
+    const actual = fs.statSync(artifact).size;
+    if (Number.isFinite(declared) && declared > 0 && declared !== actual) {
+      fail(`${name} is ${actual} bytes on disk but ${spec.metadata} says ${declared}`);
+    }
+  }
+
+  if (spec.installer && !listed.some((name) => name.endsWith(spec.installer))) {
+    fail(
+      `${spec.metadata} lists no ${spec.installer} for ${platform}, so those ` +
+        'installs have nothing electron-updater can install',
+    );
+  }
+
+  checkPackagedFeed(distDir, platform);
+}
+
+function ghApi(args) {
+  return execFileSync('gh', ['api', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+}
+
+function firstLine(error) {
+  const text = String(error?.stderr || error?.message || error).trim();
+  return text.split(/\r?\n/)[0] || 'unknown error';
+}
+
+/* The draft release is what the app's /releases/latest check will resolve to, so
+   the guard reads the release itself rather than trusting the build logs. */
+function checkRemote(tag) {
+  const target = publishTarget();
+  if (!target) {
+    fail('package.json build.publish has no github target, so the release cannot be looked up');
+    return;
+  }
+  if (!tag) {
+    fail('--remote needs --tag, because the release is looked up by tag');
+    return;
+  }
+
+  const slug = `${target.owner}/${target.repo}`;
+  let release;
+  try {
+    release = JSON.parse(ghApi([`repos/${slug}/releases/tags/${tag}`]));
+  } catch (error) {
+    fail(`could not read release ${tag} from ${slug}: ${firstLine(error)}`);
+    return;
+  }
+
+  if (release.tag_name !== tag) {
+    fail(`GitHub reports the release for ${tag} under tag ${release.tag_name}`);
+  }
+  if (!String(release.body || '').trim()) {
+    fail('the release body is empty, and that body is the notes the update dialog shows');
+  }
+  if (release.prerelease) {
+    warn('the release is marked prerelease, so /releases/latest skips it and no install will see it');
+  }
+
+  const assets = new Map((release.assets || []).map((asset) => [String(asset.name), asset]));
+  const assetNames = [...assets.keys()].map((name) => name.toLowerCase());
+
+  for (const [platform, spec] of Object.entries(PLATFORMS)) {
+    const asset = assets.get(spec.metadata);
+    if (!asset) {
+      fail(`${tag} has no ${spec.metadata}, so ${platform} installs have no update feed`);
+      continue;
+    }
+
+    let metadata;
+    try {
+      metadata = parseUpdateMetadata(
+        ghApi(['-H', 'Accept: application/octet-stream', `repos/${slug}/releases/assets/${asset.id}`]),
+      );
+    } catch (error) {
+      fail(`${spec.metadata} on ${tag} could not be read: ${firstLine(error)}`);
+      continue;
+    }
+
+    if (metadata.version !== pkg.version) {
+      fail(`${spec.metadata} on ${tag} says version ${metadata.version || '(none)'} but package.json says ${pkg.version}`);
+    }
+    if (!metadata.files.length) {
+      fail(`${spec.metadata} on ${tag} lists no files`);
+    }
+
+    const listed = [];
+    for (const entry of metadata.files) {
+      if (!entry.url) {
+        fail(`${spec.metadata} on ${tag} has a files entry with no url`);
+        continue;
+      }
+      const wanted = decodeName(entry.url);
+      listed.push(wanted.toLowerCase());
+
+      const uploaded = assets.get(wanted);
+      if (!uploaded) {
+        fail(
+          `${spec.metadata} points at "${wanted}", which is not an asset on ${tag}: ` +
+            'electron-updater would build a url that 404s on every install.',
+        );
+        continue;
+      }
+
+      const declared = Number(entry.size);
+      if (Number.isFinite(declared) && declared > 0 && uploaded.size !== declared) {
+        fail(`${wanted} is ${uploaded.size} bytes on GitHub but ${spec.metadata} says ${declared}, so the upload is incomplete`);
+      }
+    }
+
+    if (spec.installer && !listed.some((name) => name.endsWith(spec.installer))) {
+      fail(`${spec.metadata} on ${tag} lists no ${spec.installer} for ${platform}`);
+    }
+  }
+
+  /* Downloads the app performs itself when it cannot update in place: a .deb
+     install, and every Mac (a .dmg per architecture — pickInstallerAsset()
+     matches "-arm64." / "-x64." in the name, so a missing one is a missing
+     download rather than a fallback). Windows is already covered by the .exe
+     in latest.yml. */
+  if (!assetNames.some((name) => name.endsWith('.deb'))) {
+    fail(`${tag} has no .deb, so a Linux install that cannot update in place has nothing to download`);
+  }
+  for (const arch of ['arm64', 'x64']) {
+    if (!assetNames.some((name) => name.endsWith('.dmg') && name.includes(`-${arch}.`))) {
+      fail(`${tag} has no ${arch} .dmg, so those Macs find no download`);
+    }
+  }
+}
+
+function report() {
+  for (const message of notes) console.log(`note  ${message}`);
+  for (const message of warnings) console.log(`warn  ${message}`);
+  for (const message of failures) console.error(`FAIL  ${message}`);
+
+  if (failures.length) {
+    console.error(`\nUpdater metadata guard: ${failures.length} problem(s) — this release is not publishable.`);
+    return 1;
+  }
+  console.log(`\nUpdater metadata guard: ok${warnings.length ? ` (${warnings.length} warning(s))` : ''}.`);
+  return 0;
+}
+
+function main(argv) {
+  let options;
+  try {
+    options = parseArgs(argv);
+  } catch (error) {
+    console.error(`Updater metadata guard: ${error.message}`);
+    return 1;
+  }
+
+  if (options.help) {
+    console.log(
+      [
+        'Usage: node scripts/verify-release-updater-metadata.cjs --tag vX.Y.Z [--dist <dir> --platform <win|linux|mac>] [--remote]',
+        '',
+        '  --tag       the release tag being built; compared with package.json version',
+        '  --dist      build output directory to check after electron-builder',
+        '  --platform  which platform metadata that directory should contain',
+        '  --remote    check the uploaded release instead of a local directory',
+      ].join('\n'),
+    );
+    return 0;
+  }
+
+  checkVersion(options.tag);
+  if (options.dist) checkDist(path.resolve(ROOT, options.dist), options.platform);
+  if (options.remote) checkRemote(options.tag);
+
+  return report();
+}
+
+process.exitCode = main(process.argv.slice(2));
