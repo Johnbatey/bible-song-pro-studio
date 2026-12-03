@@ -102,6 +102,13 @@ export function CrewChatCard() {
   /* One player for the thread: starting another note stops the first, which is
      what a chat does. */
   const voiceEl = useRef<HTMLAudioElement | null>(null);
+  /* The bar as it was when the press began, held until the pointer is let
+     go: a drag maps against the bar that was grabbed, not the one the row
+     happens to have repainted into. */
+  const scrubbingVoice = useRef<DOMRect | null>(null);
+  /* Which seek is the current one: a seek asked for before the note had data
+     lands when it arrives, unless a later press has taken over. */
+  const seekSerial = useRef(0);
   const [voice, setVoice] = useState({ id: '', playing: false, progress: 0, elapsed: 0, total: 0 });
   useEffect(() => () => { voiceEl.current?.pause(); }, []);
 
@@ -207,6 +214,40 @@ export function CrewChatCard() {
     } catch {
       pushNotice({ id: `crew-voice-${Date.now()}`, text: 'Could not play that voice note', type: 'warning', duration: 4, animation: 'slideDown' });
     }
+  };
+
+  /** A press or a drag on the bar: the note is loaded but not started, so a
+      bar that has never played seeks where it was pressed instead of starting
+      from the top. The bar follows the pointer at once; the media follows as
+      soon as it has data to seek in. */
+  const scrubVoice = (message: CrewMessage, clientX: number, bar: DOMRect) => {
+    const attachment = message.attachment;
+    if (!attachment?.url || !origin || !bar.width) return;
+    const ratio = (clientX - bar.left) / bar.width;
+    const el = voiceEl.current || new Audio();
+    el.preload = 'metadata';
+    voiceEl.current = el;
+    const source = origin + attachment.url;
+    const loaded = el.getAttribute('src') === source;
+    if (!loaded) el.src = source;
+    const at = Math.min(1, Math.max(0, ratio));
+    const known = Number(attachment.duration) || 0;
+    /* Read the length where it is used: a bar pressed on a note that has never
+       played has none yet, and a target worked out now would be a target of
+       zero for good, however long the note turned out to be. */
+    const length = () => (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : known);
+    const paint = () => setVoice({ id: message.id, playing: !el.paused, progress: at * 100, elapsed: at * length(), total: length() });
+    const serial = (seekSerial.current += 1);
+    const land = () => {
+      if (serial !== seekSerial.current) return;
+      try { el.currentTime = at * length(); } catch { /* not seekable yet */ }
+      paint();
+    };
+    /* The bar answers the press at once, and the clock again when the length
+       it is counting along arrives. The seek waits for data, not for the
+       length: a note with a length and no data yet swallows the seek. */
+    if (el.readyState >= 2) land();
+    else { paint(); el.addEventListener('loadeddata', land, { once: true }); }
   };
 
   /** The operator keeping a clip: the file is theirs, wherever they put it. */
@@ -409,14 +450,29 @@ export function CrewChatCard() {
                                   <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
                                 )}
                               </button>
-                              <span className="crewcard-voice-track">
+                              <span
+                                className="crewcard-voice-track"
+                                title="Drag to scrub"
+                                onPointerDown={(event) => {
+                                  scrubbingVoice.current = event.currentTarget.getBoundingClientRect();
+                                  scrubVoice(message, event.clientX, scrubbingVoice.current);
+                                  /* Keeps the moves arriving when the pointer
+                                     slides off the bar mid-drag. */
+                                  try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* older engines */ }
+                                }}
+                                onPointerMove={(event) => {
+                                  if (scrubbingVoice.current) scrubVoice(message, event.clientX, scrubbingVoice.current);
+                                }}
+                                onPointerUp={() => { scrubbingVoice.current = null; }}
+                                onPointerCancel={() => { scrubbingVoice.current = null; }}
+                              >
                                 <span
                                   className="crewcard-voice-fill"
                                   style={{ width: `${voice.id === message.id ? voice.progress : 0}%` }}
                                 />
                               </span>
                               <span className="crewcard-voice-time">
-                                {voice.id === message.id && voice.playing
+                                {voice.id === message.id && (voice.playing || voice.elapsed > 0)
                                   ? `${clockOf(voice.elapsed)} / ${clockOf(voice.total)}`
                                   : clockOf(message.attachment.duration || 0)}
                               </span>
@@ -732,13 +788,21 @@ const CHAT_CSS = `
 .crewcard-bubble.mine .crewcard-quote{background:rgba(0,0,0,.17);border-left-color:rgba(30,14,6,.5)}
 .crewcard-quote b{display:block;font-size:10px;font-weight:600;margin-bottom:1px;color:inherit}
 .crewcard-quote span{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.78}
-.crewcard-voice{display:flex;align-items:center;gap:8px;margin:1px 0 6px;min-width:198px}
+/* Wide enough for the reserved clock column and a bar the pointer can actually
+   scrub: the row grows, so the bar keeps the width it had before the clock
+   stopped changing size. */
+.crewcard-voice{display:flex;align-items:center;gap:8px;margin:1px 0 6px;min-width:246px}
 .crewcard-voice-btn{width:30px;height:30px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:50%;background:var(--chat-control);color:inherit;cursor:pointer}
 .crewcard-bubble.mine .crewcard-voice-btn{background:rgba(0,0,0,.16)}
-.crewcard-voice-track{position:relative;flex:1;height:4px;border-radius:2px;background:var(--chat-track);overflow:hidden}
+.crewcard-voice-track{position:relative;flex:1;height:4px;border-radius:2px;background:var(--chat-track);cursor:pointer;touch-action:none}
+/* Four pixels of colour is a bar to read; the thumb that scrubs it needs a
+   taller target than that. */
+.crewcard-voice-track::before{content:'';position:absolute;left:0;right:0;top:-7px;bottom:-7px}
 .crewcard-bubble.mine .crewcard-voice-track{background:rgba(0,0,0,.18)}
 .crewcard-voice-fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:currentColor;opacity:.8}
-.crewcard-voice-time{flex:0 0 auto;font-size:10px;opacity:.8;font-variant-numeric:tabular-nums}
+/* Wide enough for "0:00 / 0:00" from the start: a clock that grows when the
+   bar is first touched would shrink the bar out from under the pointer. */
+.crewcard-voice-time{flex:0 0 auto;min-width:11ch;text-align:right;font-size:10px;opacity:.8;font-variant-numeric:tabular-nums}
 .crewcard-voice-save{width:20px;height:20px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:4px;background:transparent;color:inherit;opacity:.6;cursor:pointer}
 .crewcard-voice-save:hover{opacity:1}
 .crewcard-media-inline{display:block;margin-bottom:7px}

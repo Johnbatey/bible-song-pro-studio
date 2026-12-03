@@ -385,7 +385,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 .msgline .swipehint{position:absolute;left:0;top:50%;width:28px;height:28px;margin-top:-14px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--raised);color:var(--signal-lift);opacity:0;pointer-events:none}
 .msgline .swipehint svg{width:14px;height:14px}
 /* A voice note is played in the bubble, the way a chat app plays one. */
-#crewThread .note .voice{display:flex;align-items:center;gap:9px;margin:2px 0 4px;min-width:184px}
+/* Wide enough for the reserved clock column and a bar the thumb can actually
+   scrub: the row grows, so the bar keeps the width it had before the clock
+   stopped changing size. */
+#crewThread .note .voice{display:flex;align-items:center;gap:9px;margin:2px 0 4px;min-width:226px}
 #crewThread .note .voice__btn{width:34px;height:34px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:50%;background:rgba(0,0,0,.22);color:inherit}
 #crewThread .note.mine .voice__btn{background:rgba(0,0,0,.16)}
 #crewThread .note .voice__btn svg{width:14px;height:14px}
@@ -395,7 +398,9 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 #crewThread .note .voice__track::before{content:'';position:absolute;left:0;right:0;top:-7px;bottom:-7px}
 #crewThread .note.mine .voice__track{background:rgba(0,0,0,.18)}
 #crewThread .note .voice__fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:currentColor;opacity:.8}
-#crewThread .note .voice__time{flex:0 0 auto;font-family:var(--mono);font-size:10px;opacity:.82;font-variant-numeric:tabular-nums}
+/* Wide enough for "0:00 / 0:00" from the start: a clock that grows when the
+   bar is first touched would shrink the bar out from under the finger. */
+#crewThread .note .voice__time{flex:0 0 auto;min-width:11ch;text-align:right;font-family:var(--mono);font-size:10px;opacity:.82;font-variant-numeric:tabular-nums}
 .filemark{width:28px;height:28px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--raised);color:var(--dim);text-decoration:none}
 .filemark svg{width:13px;height:13px}
 .filemark:active{color:var(--signal)}
@@ -2389,7 +2394,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
   };
   /* One element for the whole thread: a chat plays one voice note at a time. */
-  const crewVoice = { el: null, id: '', box: null };
+  const crewVoice = { el: null, id: '', box: null, seek: 0 };
 
   function storedCrewKey() {
     let key = '';
@@ -2930,8 +2935,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 
     line.addEventListener('pointerdown', (event) => {
       if (event.button !== undefined && event.button > 0) return;
-      /* Links and buttons have their own job: the file mark, the play button. */
-      if (event.target.closest('a, button')) return;
+      /* Links, buttons and the player have their own job: the file mark, the
+         play button, a bar being scrubbed. A scrub that also pulled the
+         bubble would answer the note it was only meant to rewind. */
+      if (event.target.closest('a, button, .voice')) return;
       startX = event.clientX;
       startY = event.clientY;
       dx = 0;
@@ -3095,24 +3102,36 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   }
 
   /* Scrubbing: a press on the bar lands the playhead there and a drag carries
-     it along. The fill and the clock follow the finger at once, while the
-     media follows as soon as it can — not until its metadata has arrived, on a
-     note that has never played. */
-  function crewVoiceSeek(message, box, clientX) {
-    const track = box.querySelector('.voice__track');
-    const rect = track && track.getBoundingClientRect();
-    if (!rect || !rect.width) return;
+     it along. The fill and the clock follow the finger at once; the media
+     follows as soon as it has data to seek in. */
+  function crewVoiceSeek(message, box, clientX, rect) {
+    if (!rect.width) return;
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     const el = crewVoiceLoad(message, box);
-    const total = el.duration || Number(message.attachment.duration) || 0;
-    const at = ratio * total;
-    const land = () => { try { el.currentTime = at; } catch { /* not seekable yet */ } };
-    if (el.readyState >= 1) land();
-    else el.addEventListener('loadedmetadata', land, { once: true });
+    const known = Number(message.attachment.duration) || 0;
+    /* Read the length where it is used, not before: a bar pressed on a note
+       that has never played has no length yet, and the seek it asks for would
+       otherwise be a seek to zero once the length arrives. */
+    const length = () => (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : known);
     const fill = box.querySelector('.voice__fill');
     const time = box.querySelector('.voice__time');
-    if (fill) fill.style.width = ratio * 100 + '%';
-    if (time) time.textContent = crewClock(at) + ' / ' + crewClock(total);
+    const paint = () => {
+      if (fill) fill.style.width = ratio * 100 + '%';
+      if (time) time.textContent = crewClock(ratio * length()) + ' / ' + crewClock(length());
+    };
+    /* A seek asked for before the note had data lands when it arrives — unless
+       the finger has moved on, and a later press has taken over. */
+    const serial = (crewVoice.seek += 1);
+    const land = () => {
+      if (serial !== crewVoice.seek) return;
+      try { el.currentTime = ratio * length(); } catch { /* not seekable yet */ }
+      paint();
+    };
+    /* The bar answers the finger at once, and the clock again when the length
+       it is counting along arrives. The seek waits for data, not for the
+       length: a note with a length and no data yet swallows the seek. */
+    if (el.readyState >= 2) land();
+    else { paint(); el.addEventListener('loadeddata', land, { once: true }); }
   }
 
   function crewVoiceBubble(message) {
@@ -3140,21 +3159,22 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     time.className = 'voice__time';
     time.textContent = crewClock(attachment.duration);
 
-    /* The bar holds the pointer for the whole drag, so a thumb that slides off
-       it keeps scrubbing rather than leaving the playhead where it left. */
-    let scrubbing = false;
+    /* The bar as it was when the press began, held for the whole drag and
+       null when there is none: the row repaints as it is scrubbed, so a bar
+       re-measured under the finger would carry the playhead along with it. */
+    let scrubRect = null;
     track.addEventListener('pointerdown', (event) => {
       event.preventDefault();
-      scrubbing = true;
+      scrubRect = track.getBoundingClientRect();
       try { track.setPointerCapture(event.pointerId); } catch { /* older WebKit */ }
-      crewVoiceSeek(message, box, event.clientX);
+      crewVoiceSeek(message, box, event.clientX, scrubRect);
     });
     track.addEventListener('pointermove', (event) => {
-      if (scrubbing) crewVoiceSeek(message, box, event.clientX);
+      if (scrubRect) crewVoiceSeek(message, box, event.clientX, scrubRect);
     });
     const endScrub = (event) => {
-      if (!scrubbing) return;
-      scrubbing = false;
+      if (!scrubRect) return;
+      scrubRect = null;
       try { track.releasePointerCapture(event.pointerId); } catch { /* already released */ }
     };
     track.addEventListener('pointerup', endScrub);
