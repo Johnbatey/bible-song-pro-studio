@@ -127,19 +127,9 @@ jobs:
         run: |
           node -e "const fs = require('node:fs'); fs.appendFileSync(process.env.GITHUB_ENV, 'TAG=v' + require('./package.json').version + '\n')"
 
-      # The point of this job. electron-builder writes the blockmap only when
-      # nsis.differentialPackage is not false, and the size comes with it; if either
-      # is missing, every Windows update is a full installer download and nothing
-      # says so.
-      - name: The blockmap and the size are written
-        run: |
-          set -euo pipefail
-          installer=$(ls release/*.exe | head -1)
-          echo "installer: $installer"
-          ls -l "$installer.blockmap"
-          grep -qE '^[[:space:]]+size: [0-9]+' release/latest.yml
-          echo "latest.yml declares a size: $(grep -E '^[[:space:]]+size:' release/latest.yml | head -1)"
-
-      # The flag release.yml passes, so this run proves the strict verdict too.
+      # The point of this job, and the flag release.yml passes: the guard fails here
+      # if the build wrote no <installer>.blockmap or left the size out of
+      # latest.yml, which is what decides whether a Windows update diffs or downloads
+      # the whole installer again.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform win --require-blockmaps
