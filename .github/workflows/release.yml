@@ -163,11 +163,21 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'latest-mac.yml'; then
-            gh release delete-asset "$TAG" 'latest-mac.yml' --yes
-            echo "Deleted latest-mac.yml from $TAG."
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name || true)
+          feed_id=$(gh api "repos/$repo/releases/tags/$TAG" \
+            --jq '.assets[] | select(.name == "latest-mac.yml") | .id' 2>/dev/null || true)
+          if [ -z "$feed_id" ]; then
+            echo "No latest-mac.yml on $TAG — nothing to drop."
+            exit 0
+          fi
+          # By id, not by name: `gh release delete-asset` asks for confirmation and
+          # only newer gh versions take --yes, so this form can neither prompt nor be
+          # rejected for an unknown flag. A failure here is not fatal — the guard
+          # below fails the release if the feed is still there, and says why.
+          if gh api -X DELETE "repos/$repo/releases/assets/$feed_id" --silent; then
+            echo "Deleted latest-mac.yml ($feed_id) from $TAG."
           else
-            echo "No latest-mac.yml on $TAG."
+            echo "::warning::could not delete latest-mac.yml ($feed_id); the guard reports it if it is still there."
           fi
 
       # What the guard holds the released feeds against below.
