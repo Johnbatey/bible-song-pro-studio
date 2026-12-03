@@ -45,6 +45,8 @@ const { spawnSync } = require('node:child_process');
 const {
   APPIMAGE,
   DIFFERENTIAL,
+  ZEROS,
+  sha512,
   windowsBlockmap,
   FEEDS,
   FEED,
@@ -144,7 +146,7 @@ const buildFixtures = (tmp) => {
   const linuxNoBlockMapSize = copy(linux, 'linux-no-blockmapsize');
   text(
     path.join(linuxNoBlockMapSize, FEEDS.linux),
-    metadata([{ suffix: FILES.linux[0].suffix, size: FILES.linux[0].size }, FILES.linux[1]]),
+    metadata([{ ...FILES.linux[0], blockMapSize: undefined }, FILES.linux[1]]),
   );
 
   /* A blockMapSize that does not land on the embedded blockmap: the size is
@@ -238,7 +240,7 @@ const buildFakeGh = (tmp) => {
   /* The same Linux feed with the AppImage's blockMapSize dropped. */
   text(
     path.join(assets, '3.yml'),
-    metadata([{ suffix: FILES.linux[0].suffix, size: FILES.linux[0].size }, FILES.linux[1]]),
+    metadata([{ ...FILES.linux[0], blockMapSize: undefined }, FILES.linux[1]]),
   );
   /* And the same feed with a blockMapSize that points eight bytes short of the
      upload's real trailer, which only reading the asset can expose. */
@@ -255,6 +257,15 @@ const buildFakeGh = (tmp) => {
   fs.writeFileSync(path.join(assets, 'appimage.bin'), APPIMAGE.buffer);
   fs.writeFileSync(path.join(assets, 'win.blockmap'), windowsBlockmap(SIZE));
   fs.writeFileSync(path.join(assets, 'win-bad.blockmap'), windowsBlockmap(SIZE - 1));
+  /* The artifacts --remote hashes: the exe and the .deb are the sparse bytes the
+     feeds declare a sha512 for, the AppImage is the one with the embedded map. */
+  fs.writeFileSync(path.join(assets, 'win.exe'), ZEROS);
+  fs.writeFileSync(path.join(assets, 'deb.bin'), ZEROS);
+  /* A Windows feed whose sha512 is well formed and simply wrong for the upload. */
+  text(
+    path.join(assets, '5.yml'),
+    metadata([{ ...FILES.win[0], sha: sha512(Buffer.from('some other build')) }]),
+  );
 
   /* What a good tag has uploaded: the two feeds, every artifact they name, the
      Windows blockmap, and the two Mac DMGs the app downloads itself. */
@@ -263,6 +274,7 @@ const buildFakeGh = (tmp) => {
     { name: FEEDS.linux, id: 2 },
     /* 77 is the AppImage, the one asset --remote reads bytes from; every other
        artifact only needs a name and a size for the guard to compare. */
+    /* ids the shim serves real bytes for: 20 the exe, 22 the .deb, 77 the AppImage. */
     ...[...FILES.win, ...FILES.linux].map((file, index) => ({
       name: safeName(file.suffix),
       size: file.size,
@@ -306,6 +318,12 @@ const buildFakeGh = (tmp) => {
     path.join(tmp, 'remote/linux-wrong-blocksize.json'),
     release(released.map((asset) => (asset.name === FEEDS.linux ? { ...asset, id: 4 } : asset))),
   );
+  /* The release an installer was swapped on: same names and sizes, other bytes and
+     a feed still carrying the sha512 of the build it replaced. */
+  text(
+    path.join(tmp, 'remote/win-wrong-sha.json'),
+    release(released.map((asset) => (asset.name === FEEDS.win ? { ...asset, id: 5 } : asset))),
+  );
 
   text(
     path.join(tmp, 'bin/gh'),
@@ -325,12 +343,15 @@ const buildFakeGh = (tmp) => {
       '      cat "$file"',
       '    fi',
       '    ;;',
-      `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
-      `  *releases/assets/4*) cat "${assets}/4.yml" ;;`,
+      `  *releases/assets/20*) cat "${assets}/win.exe" ;;`,
+      `  *releases/assets/22*) cat "${assets}/deb.bin" ;;`,
       `  *releases/assets/78*) cat "${assets}/win.blockmap" ;;`,
       `  *releases/assets/79*) cat "${assets}/win-bad.blockmap" ;;`,
+      `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
+      `  *releases/assets/5*) cat "${assets}/5.yml" ;;`,
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
       `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
+      `  *releases/assets/4*) cat "${assets}/4.yml" ;;`,
       `  *releases/tags/*) cat "\${BSP_RELEASE_JSON}" ;;`,
       '  *) echo "fake gh: unexpected arguments: $args" >&2; exit 1 ;;',
       'esac',
@@ -347,6 +368,7 @@ const buildFakeGh = (tmp) => {
     winBlockmapShort: path.join(tmp, 'remote/win-blockmap-short.json'),
     linuxNoBlockMapSize: path.join(tmp, 'remote/linux-no-blocksize.json'),
     linuxWrongBlockMapSize: path.join(tmp, 'remote/linux-wrong-blocksize.json'),
+    winWrongSha: path.join(tmp, 'remote/win-wrong-sha.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -438,6 +460,7 @@ function main() {
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
         { name: 'remote release missing the installer blockmap warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.missingBlockmap },
         { name: 'remote release missing the installer blockmap fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, release: remote.missingBlockmap },
+        { name: 'remote upload whose bytes do not match the declared sha512', args: ['--tag', TAG, '--remote'], exit: 1, expect: /hashes to .* but its feed declares/, release: remote.winWrongSha },
         { name: 'remote blockmap that does not cover the installer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.winBlockmapShort },
         { name: 'remote blockmap that does not cover the installer fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /covers 4095 bytes but the installer is 4096/, release: remote.winBlockmapShort },
         { name: 'remote Linux feed without a blockMapSize warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.linuxNoBlockMapSize },
@@ -469,8 +492,9 @@ function main() {
         'the upload, or a Windows blockmap that does not cover its installer, fails with ' +
         '--require-blockmaps and warns without it, ' +
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
-        'macOS feed, a released feed that differs from the build, missing feeds, bad sha512, ' +
-        'unknown installers, a wrong owner and version drift fail.',
+        'macOS feed, a released feed that differs from the build, an upload whose bytes do not ' +
+        'hash to its feed, missing feeds, bad sha512, unknown installers, a wrong owner and ' +
+        'version drift fail.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

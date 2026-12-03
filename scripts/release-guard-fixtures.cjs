@@ -79,6 +79,12 @@ const WINDOWS_BLOCKMAP = windowsBlockmap(SIZE);
 /* 88 characters of base64, the length electron-builder writes. */
 const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).digest('base64');
 
+const sha512 = (buffer) => crypto.createHash('sha512').update(buffer).digest('base64');
+
+/* What every sparse artifact holds, so a feed can declare the hash of the bytes an
+   upload really has: --remote downloads each one and compares. */
+const ZEROS = Buffer.alloc(SIZE);
+
 /* The feed each platform has, and the name macOS must not have. */
 const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.yml' };
 
@@ -86,16 +92,17 @@ const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.y
    builds look. The AppImage entry has a blockMapSize and the .deb entry cannot:
    the AppImage embeds its blockmap in the file, a .deb is downloaded whole. */
 const FILES = {
-  win: [{ suffix: 'win-x64.exe', size: SIZE }],
+  win: [{ suffix: 'win-x64.exe', size: SIZE, sha: sha512(ZEROS) }],
   linux: [
     {
       suffix: 'linux-x86_64.AppImage',
       size: APPIMAGE.size,
       blockMapSize: APPIMAGE.blockMapSize,
+      sha: sha512(APPIMAGE.buffer),
     },
-    { suffix: 'linux-amd64.deb', size: SIZE },
+    { suffix: 'linux-amd64.deb', size: SIZE, sha: sha512(ZEROS) },
   ],
-  mac: [{ suffix: 'mac-arm64.dmg', size: SIZE }],
+  mac: [{ suffix: 'mac-arm64.dmg', size: SIZE, sha: sha512(ZEROS) }],
 };
 
 const RESOURCES = {
@@ -177,6 +184,8 @@ module.exports = {
   PUBLISH,
   SIZE,
   APPIMAGE,
+  ZEROS,
+  sha512,
   windowsBlockmap,
   FEEDS,
   FILES,

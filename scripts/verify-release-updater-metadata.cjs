@@ -31,6 +31,11 @@
  *     what the build wrote.
  *   - a released feed that differs from the copy the build kept. --built is what
  *     catches an overwrite or a stale upload; see checkBuiltCopy().
+ *   - an uploaded installer whose bytes do not hash to the sha512 its feed declares.
+ *     That hash is what the app checks before it installs, so a replaced file is an
+ *     update that downloads in full and is then refused as corrupt. GitHub's asset
+ *     metadata carries no sha512, so --remote downloads each listed artifact once
+ *     and hashes it; a Windows exe, the AppImage and the .deb are ~650 MB together.
  *   - a Windows build or release without what a differential update needs, while
  *     nsis.differentialPackage is on: a size in latest.yml for the installer and a
  *     <installer>.blockmap beside/with it. electron-updater lays the block plan out
@@ -75,10 +80,12 @@
  */
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
@@ -448,6 +455,58 @@ function uploadedBlockmapProblem(slug, asset, fileSize, blockMapSize) {
   return blockmapTailProblem(buffer, fileSize, blockMapSize);
 }
 
+/* sha512, base64, exactly as electron-builder writes it into the feeds and the app
+   compares it. Read in chunks so a 284 MB AppImage never sits in memory. */
+function sha512Base64(file) {
+  const hash = crypto.createHash('sha512');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const fd = fs.openSync(file, 'r');
+  try {
+    let read;
+    while ((read = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, read));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('base64');
+}
+
+/* The upload's bytes against the feed's sha512. The file is streamed straight to
+   disk through gh api — no buffer large enough to matter — hashed in chunks, and
+   deleted whatever happens. Returns what is wrong, or null when they agree. */
+function uploadedSha512Problem(slug, asset, declared) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-guard-asset-'));
+  const file = path.join(dir, 'asset');
+  try {
+    let result;
+    const fd = fs.openSync(file, 'w');
+    try {
+      result = spawnSync(
+        'gh',
+        [
+          'api',
+          '-H',
+          'Accept: application/octet-stream',
+          `repos/${slug}/releases/assets/${asset.id}`,
+        ],
+        { stdio: ['ignore', fd, 'pipe'], encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+      );
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    if (result.error) return `could not be downloaded to hash it (${firstLine(result.error)})`;
+    if (result.status !== 0) return `could not be downloaded to hash it (${firstLine(result.stderr)})`;
+
+    const actual = sha512Base64(file);
+    if (actual === declared) return null;
+    return `hashes to ${actual} but its feed declares ${declared}`;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /* The uploaded .exe.blockmap, read whole: a few hundred KB, and the only way to
    know it belongs to the installer next to it. */
 function uploadedWindowsBlockmapProblem(slug, asset, installerSize) {
@@ -695,6 +754,19 @@ function checkRemote(tag, requireBlockmaps) {
       const declared = Number(entry.size);
       if (Number.isFinite(declared) && declared > 0 && uploaded.size !== declared) {
         fail(`${wanted} is ${uploaded.size} bytes on GitHub but ${spec.metadata} says ${declared}, so the upload is incomplete`);
+      }
+
+      /* The app verifies this hash before installing, so a file replaced on the
+         release is an update that downloads and is then refused. Only the bytes can
+         answer it, which is why the upload is fetched here. */
+      if (entry.sha512 && entry.sha512.length >= 80) {
+        const problem = uploadedSha512Problem(slug, uploaded, entry.sha512);
+        if (problem) {
+          fail(
+            `${wanted} on ${tag} ${problem}. An install would download it, fail the ` +
+              'sha512 check and refuse the update.',
+          );
+        }
       }
 
       if (DIFFERENTIAL && platform === 'win') {
