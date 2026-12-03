@@ -58,6 +58,35 @@ async function loadWithNoSavedLayout(win, url) {
   ));
 }
 
+/**
+ * Presses one panel chip on the welcome canvas by its dock title, then waits for
+ * the dock to appear. The chips open a single panel; a chip that rebuilt the
+ * whole desk would make "I only want Songs" impossible.
+ */
+async function pressPanelChip(win, title) {
+  const clicked = await win.webContents.executeJavaScript(`(async () => {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const chip = Array.from(document.querySelectorAll(
+        '[data-testid="dock-empty"] .dock-empty__section-chips button',
+      )).find((button) => button.textContent.trim() === ${JSON.stringify(title)});
+      if (chip) {
+        chip.click();
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  })()`);
+  if (!clicked) {
+    throw new Error(`Welcome canvas has no "${title}" panel chip`);
+  }
+  await win.webContents.executeJavaScript(waitForSelectorScript(
+    '.dock-tab__title',
+    `Opening "${title}" from the welcome canvas produced no dock`,
+  ));
+}
+
 /** Presses the welcome canvas's "Start from the default layout" chip. */
 async function pressStartFromDefaultLayout(win) {
   const clicked = await win.webContents.executeJavaScript(`(async () => {
@@ -96,6 +125,7 @@ module.exports = {
   LAYOUT_KEY,
   WELCOME_CANVAS,
   loadWithNoSavedLayout,
+  pressPanelChip,
   pressStartFromDefaultLayout,
   startFromDefaultLayout,
 };

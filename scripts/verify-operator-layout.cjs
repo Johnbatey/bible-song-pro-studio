@@ -4,6 +4,7 @@ const { app, BrowserWindow } = require('electron');
 const {
   LAYOUT_KEY,
   loadWithNoSavedLayout,
+  pressPanelChip,
   pressStartFromDefaultLayout,
 } = require('./lib/dock-layout.cjs');
 
@@ -60,7 +61,78 @@ async function main() {
     throw new Error('Welcome canvas has no "Start from the default layout" chip, so first launch has no way into the shipped arrangement');
   }
 
-  // ── State 2: the operator chooses the shipped arrangement ─────────────────
+  // ── State 2: one panel chip opens one dock ────────────────────────────────
+  // Every dock is its own chip. Picking one must open exactly that dock, not
+  // rebuild the whole desk — otherwise "I only want Songs" is impossible from
+  // the one surface offering the choice — and that choice has to save, or the
+  // next launch hands the operator the welcome canvas again.
+  const SINGLE_PANEL = 'Songs';
+  await pressPanelChip(win, SINGLE_PANEL);
+
+  const singlePanel = await win.webContents.executeJavaScript(`(async () => {
+    // The save is debounced by 250ms after the layout change; wait for it
+    // rather than racing the first read.
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      if (localStorage.getItem(${JSON.stringify(LAYOUT_KEY)})) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return {
+      savedLayout: localStorage.getItem(${JSON.stringify(LAYOUT_KEY)}),
+      tabTitles: Array.from(document.querySelectorAll('.dock-tab__title'))
+        .map((el) => el.textContent.trim())
+        .filter(Boolean),
+      groups: document.querySelectorAll('.dv-groupview').length,
+      welcomeCanvas: Boolean(document.querySelector('[data-testid="dock-empty"]')),
+      transcriptPanel: Boolean(document.querySelector('.transcript-panel')),
+      programDock: Boolean(document.querySelector('.pv-dock')),
+    };
+  })()`);
+
+  if (singlePanel.welcomeCanvas) {
+    throw new Error(`Opening one panel left the welcome canvas up (tabs: ${singlePanel.tabTitles.join(', ') || 'none'})`);
+  }
+  if (singlePanel.tabTitles.length !== 1 || singlePanel.tabTitles[0].toLowerCase() !== SINGLE_PANEL.toLowerCase()) {
+    throw new Error(`Opening the "${SINGLE_PANEL}" chip should open exactly that dock, saw ${singlePanel.tabTitles.length}: ${singlePanel.tabTitles.join(', ') || 'none'}`);
+  }
+  if (singlePanel.groups !== 1) {
+    throw new Error(`One panel chip should open one group, saw ${singlePanel.groups} groups`);
+  }
+  if (singlePanel.transcriptPanel || singlePanel.programDock) {
+    throw new Error('Opening one panel chip also opened docks from the default arrangement');
+  }
+  if (!singlePanel.savedLayout) {
+    throw new Error(`Opening "${SINGLE_PANEL}" did not save a layout, so the next launch would start empty`);
+  }
+
+  // The save is only worth anything if the next launch comes back to it.
+  await win.loadURL(targetUrl);
+  const singleRelaunch = await win.webContents.executeJavaScript(`(async () => {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      if (document.querySelector('.dock-tab__title')) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return {
+      savedLayout: localStorage.getItem(${JSON.stringify(LAYOUT_KEY)}),
+      tabTitles: Array.from(document.querySelectorAll('.dock-tab__title'))
+        .map((el) => el.textContent.trim())
+        .filter(Boolean),
+      welcomeCanvas: Boolean(document.querySelector('[data-testid="dock-empty"]')),
+    };
+  })()`);
+
+  if (singleRelaunch.welcomeCanvas || !singleRelaunch.savedLayout) {
+    throw new Error(`Relaunch after opening "${SINGLE_PANEL}" lost the saved layout (welcome canvas: ${singleRelaunch.welcomeCanvas})`);
+  }
+  if (singleRelaunch.tabTitles.length !== 1 || singleRelaunch.tabTitles[0].toLowerCase() !== SINGLE_PANEL.toLowerCase()) {
+    throw new Error(`Relaunch should restore only "${SINGLE_PANEL}", saw ${singleRelaunch.tabTitles.length}: ${singleRelaunch.tabTitles.join(', ') || 'none'}`);
+  }
+
+  // ── State 3: the operator chooses the shipped arrangement ─────────────────
+  // Back to a clean origin first, so the single panel cannot leak into the
+  // arrangement this state measures.
+  await loadWithNoSavedLayout(win, targetUrl);
   await pressStartFromDefaultLayout(win);
   await new Promise((resolve) => setTimeout(resolve, 1000));
 
@@ -143,7 +215,7 @@ async function main() {
     throw new Error('Legacy bottom transcription bar is still rendered');
   }
 
-  // ── State 3: relaunch restores the arrangement it saved ───────────────────
+  // ── State 4: relaunch restores the arrangement it saved ───────────────────
   // Choosing the default layout has to persist: the next launch must come back
   // to it, not to the welcome canvas, and that save is the other half of the
   // first-launch contract.
@@ -175,7 +247,7 @@ async function main() {
     }
   }
 
-  console.log(`Dock layout verified (first launch: welcome canvas \u2192 ${layout.groups.length} groups restored on relaunch: ${relaunch.tabTitles.join(', ')}), screenshot ${pngPath}`);
+  console.log(`Dock layout verified (first launch: welcome canvas \u2192 "${SINGLE_PANEL}" chip opens and restores only that dock \u2192 ${layout.groups.length} groups restored on relaunch: ${relaunch.tabTitles.join(', ')}), screenshot ${pngPath}`);
   win.destroy();
   app.exit(0);
 }
