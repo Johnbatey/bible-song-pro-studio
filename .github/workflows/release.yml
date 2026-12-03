@@ -116,10 +116,11 @@ jobs:
       # --publish always uploads the installers *and* the update metadata to the
       # draft release created above. CSC_IDENTITY_AUTO_DISCOVERY=false is the
       # same unsigned path the local build scripts take: we have no Developer ID,
-      # and macOS users install from the DMG. The mac target is dmg only, and the
-      # zip target was the only thing that wrote latest-mac.yml — with two macOS
-      # jobs on one draft that feed had two authors and the loser's file list
-      # vanished. Nothing reads it: canSelfInstall() is Windows and AppImage only.
+      # and macOS users install from the DMG. The mac target is dmg only: the zip
+      # was a second 256 MB archive of the same app that nothing consumed,
+      # because canSelfInstall() is Windows and AppImage only. electron-builder
+      # still writes latest-mac.yml for the dmg, so the publish job deletes that
+      # feed rather than letting two macOS jobs race to own it.
       - name: Build and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -136,7 +137,8 @@ jobs:
         run: node scripts/verify-release-updater-metadata.cjs --tag "${{ github.ref_name }}" --dist release --platform ${{ matrix.platform }}
 
       # Kept so the publish job can hold the released feed against the one this
-      # runner actually wrote. macOS has no feed to keep.
+      # runner actually wrote. The macOS feed is deleted at publish, so there is
+      # nothing to compare.
       - name: Keep the metadata this build produced
         if: matrix.platform != 'mac'
         uses: actions/upload-artifact@v4
@@ -150,6 +152,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
+      # Both macOS jobs write latest-mac.yml into this one draft, each listing only
+      # its own arch, so leaving it there means the release keeps whichever
+      # finished last. Nothing reads it — macOS downloads the .dmg and
+      # canSelfInstall() is Windows and AppImage only — so it goes, once, here.
+      - name: Drop the macOS feed nothing reads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx 'latest-mac.yml'; then
+            gh release delete-asset "$TAG" 'latest-mac.yml' --yes
+            echo "Deleted latest-mac.yml from $TAG."
+          else
+            echo "No latest-mac.yml on $TAG."
+          fi
 
       # What the guard holds the released feeds against below.
       - name: Collect the feeds the builds produced

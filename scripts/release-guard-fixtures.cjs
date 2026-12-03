@@ -11,8 +11,8 @@
  *     GitHub refuses spaces in asset names;
  *   - app-update.yml names build.publish's owner and repo;
  *   - latest.yml (NSIS) has no size, latest-linux.yml lists the AppImage and the
- *     .deb, and macOS has no feed at all: its build has no zip target, so no
- *     latest-mac.yml is written and the app downloads a .dmg instead;
+ *     .deb, and latest-mac.yml lists the .dmg — the DMG target writes that feed,
+ *     zip target or not, and the release pipeline deletes it before publishing;
  *   - app-update.yml sits in win-unpacked/resources and linux-unpacked/resources,
  *     and inside the .app bundle on macOS.
  *
@@ -49,13 +49,14 @@ const SHA = crypto.createHash('sha512').update(`${PRODUCT} ${VERSION} fixture`).
 const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.yml' };
 
 /* What each feed lists. An NSIS entry has no size — that is how real Windows
-   builds look — and macOS is absent because it has no feed. */
+   builds look. */
 const FILES = {
   win: [{ suffix: 'win-x64.exe' }],
   linux: [
     { suffix: 'linux-x86_64.AppImage', size: SIZE },
     { suffix: 'linux-amd64.deb', size: SIZE },
   ],
+  mac: [{ suffix: 'mac-arm64.dmg', size: SIZE }],
 };
 
 const RESOURCES = {

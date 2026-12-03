@@ -21,14 +21,16 @@
  *     here. Its absence warns; a copy naming the wrong repository still fails.
  *
  * Two things are failures on purpose:
- *   - a macOS update feed. The macOS build has no zip target, and the zip target
- *     is the only thing that writes latest-mac.yml. Two macOS jobs upload into
- *     one draft, so a feed would have two authors and whichever finished second
- *     would silently replace the other's file list. Nothing reads it either:
- *     canSelfInstall() in main.cjs is Windows and AppImage only, and macOS
- *     downloads the .dmg. A feed appearing again is a configuration regression.
- *   - a released feed that differs from the copy the build uploaded. --built is
- *     what catches an overwrite or a stale upload; see checkBuiltCopy().
+ *   - a macOS update feed on the release. The macOS build does write
+ *     latest-mac.yml — the DMG target writes one, listing the .dmg, without any
+ *     zip target involved — and both macOS jobs write that same filename into
+ *     one draft, each listing only its own arch, so the release would keep
+ *     whichever finished last. Nothing reads it: canSelfInstall() in main.cjs is
+ *     Windows and AppImage only, and macOS downloads the .dmg. The publish step
+ *     deletes it and --remote fails if it is still there; --dist still validates
+ *     what the build wrote.
+ *   - a released feed that differs from the copy the build kept. --built is what
+ *     catches an overwrite or a stale upload; see checkBuiltCopy().
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
  * renames "Bible Song Pro Studio-3.5.0-win-x64.exe" to the dashed form for
@@ -55,13 +57,14 @@ const ROOT = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 /* One metadata file per platform, named by electron-builder, plus what
-   electron-updater needs from it. macOS is feedless: the app never calls
-   electron-updater there (it is unsigned and downloads the DMG), so its entry
-   names the file a build must NOT produce. */
+   electron-updater needs from it. macOS is the odd one: it does produce a feed,
+   so --dist checks it like any other, but the feed must never reach the release
+   (publishNever) — both macOS jobs write that one filename, each listing only its
+   own arch, and nothing reads it. */
 const PLATFORMS = {
   win: { metadata: 'latest.yml', installer: '.exe' },
   linux: { metadata: 'latest-linux.yml', installer: '.appimage' },
-  mac: { metadata: 'latest-mac.yml', installer: null, feedless: true },
+  mac: { metadata: 'latest-mac.yml', installer: '.dmg', publishNever: true },
 };
 
 const failures = [];
@@ -285,18 +288,6 @@ function checkDist(distDir, platform) {
   }
 
   const metadataPath = path.join(distDir, spec.metadata);
-  if (spec.feedless) {
-    if (fs.existsSync(metadataPath)) {
-      fail(
-        `${spec.metadata} was produced in ${distDir}, but ${platform} builds must not write a ` +
-          'feed: the zip target that writes it was removed so the two macOS jobs cannot ' +
-          "overwrite each other's file list, and nothing reads it — macOS downloads the .dmg.",
-      );
-    }
-    checkPackagedFeed(distDir, platform);
-    return;
-  }
-
   if (!fs.existsSync(metadataPath)) {
     fail(
       `${spec.metadata} was not produced in ${distDir}. electron-updater has no feed ` +
@@ -343,7 +334,7 @@ function checkDist(distDir, platform) {
   if (spec.installer && !listed.some((name) => name.endsWith(spec.installer))) {
     fail(
       `${spec.metadata} lists no ${spec.installer} for ${platform}, so those ` +
-        'installs have nothing electron-updater can install',
+        'installs have nothing to download',
     );
   }
 
@@ -399,12 +390,12 @@ function checkRemote(tag) {
 
   for (const [platform, spec] of Object.entries(PLATFORMS)) {
     const asset = assets.get(spec.metadata);
-    if (spec.feedless) {
+    if (spec.publishNever) {
       if (asset) {
         fail(
-          `${tag} carries a ${spec.metadata}. macOS builds have no zip target, so this feed ` +
-            "has no author and nothing reads it; on a draft it would also let one macOS job " +
-            "replace the other's file list.",
+          `${tag} still carries a ${spec.metadata}. Both macOS jobs write that one filename, ` +
+            "each listing only its own arch, so the release keeps whichever finished last; " +
+            'nothing reads it, and the publish step removes it.',
         );
       }
       continue;

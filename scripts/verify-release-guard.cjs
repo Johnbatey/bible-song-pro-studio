@@ -12,8 +12,9 @@
      - latest-linux.yml lists the AppImage and the .deb, and only the .deb
        target writes app-update.yml into linux-unpacked, so an AppImage-only
        build must warn rather than fail;
-     - macOS builds no zip target and so writes no feed, which is what keeps the
-       two macOS jobs from overwriting each other's latest-mac.yml;
+     - macOS does write latest-mac.yml (the DMG target writes one, listing the
+       .dmg), so its build output is checked like any other platform's, while the
+       release must not carry that feed: both macOS jobs write the one filename;
      - a released feed must be the one the build wrote, which --built checks
        byte for byte.
 
@@ -63,10 +64,12 @@ const buildFixtures = (tmp) => {
   text(path.join(linux, RESOURCES.linux, 'app-update.yml'), FEED);
   for (const file of FILES.linux) sparse(path.join(linux, onDisk(file.suffix)), SIZE);
 
-  /* A macOS build as electron-builder now produces it: a packaged app with its
-     feed file and no latest-mac.yml. */
+  /* A macOS build as electron-builder really produces it (checked against a
+     dmg-only build): a packaged app and a feed listing the .dmg. */
   const mac = path.join(tmp, 'mac');
+  text(path.join(mac, FEEDS.mac), metadata(FILES.mac));
   text(path.join(mac, RESOURCES.mac, 'app-update.yml'), FEED);
+  for (const file of FILES.mac) sparse(path.join(mac, onDisk(file.suffix)), SIZE);
 
   const copy = (from, name) => {
     const to = path.join(tmp, name);
@@ -106,10 +109,10 @@ const buildFixtures = (tmp) => {
     metadata([{ ...FILES.linux[0], sha: 'abc' }, FILES.linux[1]]),
   );
 
-  /* What a re-added macOS zip target produces: the shape that let one macOS job
-     replace the other's file list. */
-  const macWithFeed = copy(mac, 'mac-with-feed');
-  text(path.join(macWithFeed, FEEDS.mac), metadata([{ suffix: 'mac-arm64.zip', size: SIZE }]));
+  /* A macOS feed naming the archive a re-added zip target would add: nothing the
+     app downloads, so the feed is useless to it. */
+  const macZipOnly = copy(mac, 'mac-zip-only');
+  text(path.join(macZipOnly, FEEDS.mac), metadata([{ suffix: 'mac-arm64.zip', size: SIZE }]));
 
   /* The copies the build jobs keep for --built: one directory as the publish job
      receives it, one with a feed some other upload replaced. */
@@ -127,7 +130,7 @@ const buildFixtures = (tmp) => {
   const builtEmpty = path.join(tmp, 'built-empty');
   fs.mkdirSync(builtEmpty, { recursive: true });
 
-  return { win, linux, mac, built, builtChanged, builtEmpty, winNoMetadata, winBadSize, winBadUrl, winNoFeed, winWrongOwner, winNoUnpacked, linuxAppImageOnly, linuxBadSha, macWithFeed };
+  return { win, linux, mac, built, builtChanged, builtEmpty, winNoMetadata, winBadSize, winBadUrl, winNoFeed, winWrongOwner, winNoUnpacked, linuxAppImageOnly, linuxBadSha, macZipOnly };
 };
 
 /* --- fake GitHub, so the --remote path is exercised without a release ----- */
@@ -210,8 +213,8 @@ function main() {
     const dist = (dir, platform) => ['--tag', TAG, '--dist', dir, '--platform', platform];
 
     const cases = [
-      { name: 'macOS build output without a feed', args: dist(fixtures.mac, 'mac'), exit: 0 },
-      { name: 'macOS build that produced latest-mac.yml', args: dist(fixtures.macWithFeed, 'mac'), exit: 1 },
+      { name: 'macOS build output with its dmg feed', args: dist(fixtures.mac, 'mac'), exit: 0 },
+      { name: 'macOS feed naming no .dmg', args: dist(fixtures.macZipOnly, 'mac'), exit: 1 },
       /* The regression this script exists for: an NSIS latest.yml has no size. */
       { name: 'Windows metadata without a size (NSIS)', args: dist(fixtures.win, 'win'), exit: 0 },
       { name: 'Windows build without latest.yml', args: dist(fixtures.winNoMetadata, 'win'), exit: 1 },

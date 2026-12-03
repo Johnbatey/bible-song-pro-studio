@@ -6,10 +6,10 @@
  * scripts/release-guard-fixtures.cjs, the same module the guard's own test uses,
  * so artifact naming and the publish target are read from package.json once.
  *
- * macOS is absent on purpose: it builds no zip target, writes no feed, and the
- * dry-run workflow only rehearses the two runners that have one.
+ * macOS is included because its DMG target writes a latest-mac.yml too, so
+ * --dist mac has a real shape to check.
  *
- * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux
+ * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac
  */
 'use strict';
 
@@ -29,8 +29,8 @@ const {
 } = require('./release-guard-fixtures.cjs');
 
 const [dir, platform] = process.argv.slice(2);
-if (!dir || !FILES[platform] || !FILES[platform].length) {
-  console.error(`usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux`);
+if (!dir || !FILES[platform]) {
+  console.error('usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac');
   process.exit(1);
 }
 
