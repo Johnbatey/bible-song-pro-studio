@@ -45,10 +45,16 @@
 # --remote --built, and name the release it left for a person — have never run
 # anywhere else. A mistake in them is found after four platform builds are spent,
 # so one job writes the fixture build for every platform and uploads metadata,
-# digests and installers under release.yml's own artifact names, and the next
-# creates a throwaway draft carrying them, deletes the macOS feed the way release
-# does, runs the same guard against the release itself, shows that guard going red
-# with one download taken away, and deletes the draft whatever happened.
+# digests and installers under the artifact names and attempt suffix the publish
+# path downloads, and the next creates a throwaway draft carrying them, deletes the
+# macOS feed the way release does, runs the same guard against the release itself,
+# shows that guard going red with one download taken away, and deletes the draft
+# whatever happened.
+#
+# Their artifact names carry `rehearsal-` rather than `updater-`: both jobs run in
+# the same run as the real builds, whose artifacts are what the collecting job
+# below and the publish job download by pattern, so a fixture feed under an
+# `updater-` name would be collected in place of the real one.
 #
 # The draft cannot use the real tag: that would put fixture installers on the draft
 # a tag build attaches to, and the cleanup would take a real draft with it. Its tag
@@ -460,11 +466,12 @@ jobs:
     runs-on: ubuntu-latest
 
     # What the publish rehearsal checks has to arrive the way it does on a tag:
-    # through upload-artifact under release.yml's own names, downloaded by pattern
-    # from another job. So this job writes the same fixture build the first job
-    # uses — one per platform — and runs --dist against each for the sha256 digests
-    # --remote compares an upload with. No npm ci: the fixtures, the collector and
-    # the guard are dependency-free, which is what lets this run in five minutes.
+    # through upload-artifact under the attempt-suffixed names release.yml gives its
+    # own, downloaded by pattern from another job. So this job writes the same
+    # fixture build the first job uses — one per platform — and runs --dist against
+    # each for the sha256 digests --remote compares an upload with. No npm ci: the
+    # fixtures, the collector and the guard are dependency-free, which is what lets
+    # this run in five minutes.
     defaults:
       run:
         shell: bash
@@ -531,13 +538,15 @@ jobs:
           done
           ls -l rehearsal-assets
 
-      # release.yml's keeping steps, under its names and its attempt suffix — the
-      # suffix because a re-run of this workflow is a second attempt of the same run
-      # and upload-artifact@v4 refuses a name the first attempt took.
+      # release.yml's keeping steps, with its attempt suffix — the suffix because a
+      # re-run of this workflow is a second attempt of the same run, and because the
+      # publish path picks between attempts by it. The names take a `rehearsal-`
+      # prefix instead of `updater-` so the real builds' artifacts in this same run
+      # stay the only `updater-*` ones the collecting job can find.
       - name: Keep the Windows metadata
         uses: actions/upload-artifact@v4
         with:
-          name: updater-metadata-win-${{ github.run_attempt }}
+          name: rehearsal-metadata-win-${{ github.run_attempt }}
           path: |
             rehearsal-build/win/latest.yml
             rehearsal-build/win/asset-digests-win.json
@@ -545,7 +554,7 @@ jobs:
       - name: Keep the Linux metadata
         uses: actions/upload-artifact@v4
         with:
-          name: updater-metadata-linux-${{ github.run_attempt }}
+          name: rehearsal-metadata-linux-${{ github.run_attempt }}
           path: |
             rehearsal-build/linux/latest-linux.yml
             rehearsal-build/linux/asset-digests-linux.json
@@ -553,22 +562,22 @@ jobs:
       - name: Keep the arm64 digests
         uses: actions/upload-artifact@v4
         with:
-          name: updater-digests-mac-arm64-${{ github.run_attempt }}
+          name: rehearsal-digests-mac-arm64-${{ github.run_attempt }}
           path: rehearsal-build/mac-arm64/asset-digests-mac-arm64.json
 
       - name: Keep the x64 digests
         uses: actions/upload-artifact@v4
         with:
-          name: updater-digests-mac-x64-${{ github.run_attempt }}
+          name: rehearsal-digests-mac-x64-${{ github.run_attempt }}
           path: rehearsal-build/mac-x64/asset-digests-mac-x64.json
 
-      # The feed the publish job deletes, on its own: it must not be named updater-*
-      # or it would land in built-metadata, where --built would compare it with the
-      # served asset the publish job has just removed and fail.
+      # The feed the publish job deletes, on its own: it must not be collected into
+      # built-metadata, where --built would compare it with the served asset the
+      # publish job has just removed and fail.
       - name: Keep the macOS feed to drop
         uses: actions/upload-artifact@v4
         with:
-          name: macos-feed-to-drop-${{ github.run_attempt }}
+          name: rehearsal-macos-feed-${{ github.run_attempt }}
           path: rehearsal-build/mac-arm64/latest-mac.yml
 
       - name: Keep the installers to upload
@@ -608,15 +617,23 @@ jobs:
       # needed here twice — for the feeds the draft carries and for the copies
       # --built holds the release against — so they are downloaded once, up front.
       # Every step from the drop onwards keeps release.yml's order.
+      # The publish job's download step, per pattern: every metadata artifact into
+      # its own directory, then the same step for the digests. The two patterns are
+      # what keep this run's real build artifacts out of it.
       - name: Download what the builds uploaded
         uses: actions/download-artifact@v4
         with:
-          pattern: updater-*
+          pattern: rehearsal-metadata-*
           path: built-artifacts
 
       - uses: actions/download-artifact@v4
         with:
-          name: macos-feed-to-drop-${{ github.run_attempt }}
+          pattern: rehearsal-digests-*
+          path: built-artifacts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rehearsal-macos-feed-${{ github.run_attempt }}
           path: rehearsal-extras
 
       - uses: actions/download-artifact@v4
@@ -629,8 +646,8 @@ jobs:
           set -euo pipefail
           mkdir -p upload
           cp rehearsal-assets/* upload/
-          cp built-artifacts/updater-metadata-win-*/latest.yml upload/
-          cp built-artifacts/updater-metadata-linux-*/latest-linux.yml upload/
+          cp built-artifacts/rehearsal-metadata-win-*/latest.yml upload/
+          cp built-artifacts/rehearsal-metadata-linux-*/latest-linux.yml upload/
           cp rehearsal-extras/latest-mac.yml upload/
           ls -l upload
 
