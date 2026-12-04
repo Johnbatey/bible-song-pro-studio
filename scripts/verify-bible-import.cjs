@@ -6,7 +6,7 @@ const initSqlJs = require('sql.js');
 const { importBibleFile, bibleShowData, getVersions, getChapter, deleteVersion, repairStoredBookNumbers } = require('../src/electron/bible-service.cjs');
 
 const userDir = path.join(__dirname, '../userData/bibles');
-const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST'];
+const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST', 'SHARED_XML_TEST'];
 
 /* An EasyWorship "Bible plugin": a header row, one books row and one zlib stream
    per book. A verse's 8-byte verse_info record holds its place in the stream and
@@ -278,7 +278,7 @@ async function run() {
     ['In the beginning God created the heaven and the earth.', 'And the earth was without form, and void.']);
   assert.strictEqual(getChapter('XML_MODULE_TEST', 'Genesis', 2)[0].reference, 'Genesis 2:1');
 
-  // Test 13: two books a language table names alike stay two books
+  // Test 13: two books a language table spells apart stay two books
   const khmerPath = path.join(tmpDir, 'KHMER_XML_TEST.xml');
   fs.writeFileSync(khmerPath, [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -318,9 +318,41 @@ async function run() {
   assert.strictEqual(show.bibleData.Genesis['1']['2'], undefined, 'a verse of whitespace is not a verse');
   assert.deepStrictEqual(show.localizedBookNames.find((b) => b.name === 'Rut'), { number: 8, code: 'RUT', name: 'Rut' });
 
+  // Test 15: no language table gives two books the same name
+  const { BIBLE_BOOK_TRANSLATIONS } = require('../src/electron/bible-translations.cjs');
+  const collisions = [];
+  Object.entries(BIBLE_BOOK_TRANSLATIONS).forEach(([language, table]) => {
+    const seen = new Map();
+    Object.entries(table || {}).forEach(([number, name]) => {
+      const key = String(name).trim().toLowerCase();
+      if (seen.has(key)) collisions.push(`${language}: ${JSON.stringify(name)} for ${seen.get(key)} and ${number}`);
+      else seen.set(key, number);
+    });
+  });
+  assert.deepStrictEqual(collisions, [], 'two books sharing one localized name import as one book');
+
+  // Test 16: a file that spells two books alike still imports both, the second
+  // under its English name, so its verses are neither merged nor lost
+  const sharedPath = path.join(tmpDir, 'SHARED_XML_TEST.xml');
+  fs.writeFileSync(sharedPath, [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<bible translation="Shared Name Test">',
+    '  <book bnumber="63" bname="2 John"><chapter number="1"><verse number="1">The elder unto the elect lady.</verse></chapter></book>',
+    '  <book bnumber="64" bname="2 John"><chapter number="1"><verse number="1">The elder unto the wellbeloved Gaius.</verse></chapter></book>',
+    '</bible>',
+  ].join('\n'), 'utf8');
+  const resShared = await importBibleFile({ filePath: sharedPath });
+  assert.strictEqual(resShared.ok, true, 'the module that repeats a book name should import: ' + (resShared.error || ''));
+  const sharedMeta = getVersions().find((v) => v.id === 'SHARED_XML_TEST');
+  assert.deepStrictEqual(sharedMeta.books.map((b) => b.name), ['2 John', '3 John'],
+    'the second book keeps its own English name instead of sharing 2 John');
+  assert.strictEqual(getChapter('SHARED_XML_TEST', '2 John', 1)[0].text, 'The elder unto the elect lady.');
+  assert.strictEqual(getChapter('SHARED_XML_TEST', '3 John', 1)[0].text, 'The elder unto the wellbeloved Gaius.',
+    'the second book\'s verses must not land in the first');
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   cleanUserDataBibles();
-  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, colliding book names, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
+  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, unique localized book names, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
 }
 
 run().catch((err) => {

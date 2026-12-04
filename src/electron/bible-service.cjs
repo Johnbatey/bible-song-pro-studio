@@ -632,8 +632,10 @@ function isAccessDatabase(buffer) {
     && buffer.subarray(4, 19).toString('latin1') === 'Standard Jet DB';
 }
 
-function parseBibleShowBible(buffer, fallbackName) {
-  const MDBReader = require('mdb-reader').default;
+async function parseBibleShowBible(buffer, fallbackName) {
+  /* mdb-reader is published as an ES module and Electron cannot require() one,
+     so it is loaded the way it is meant to be. */
+  const { default: MDBReader } = await import('mdb-reader');
   const db = new MDBReader(buffer);
   const tables = db.getTableNames();
   /* An Access file that is not a BibleShow library has no verse table to read. */
@@ -746,7 +748,7 @@ async function importBibleFile({ filePath, overwrite = false }) {
   try {
     const buffer = fs.readFileSync(filePath);
     if (isAccessDatabase(buffer)) {
-      const res = parseBibleShowBible(buffer, baseId);
+      const res = await parseBibleShowBible(buffer, baseId);
       if (!res) {
         return {
           ok: false,
