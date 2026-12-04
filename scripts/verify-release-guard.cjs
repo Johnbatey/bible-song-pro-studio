@@ -401,7 +401,22 @@ const buildFakeGh = (tmp) => {
     [
       '#!/bin/bash',
       'args="$*"',
+      'here=$(cd "$(dirname "$0")" && pwd)',
       'case "$args" in',
+      /* The drop step in release.yml speaks REST — .full_name, the release list
+         filtered by --jq, that release's asset list, and a delete by the
+         numeric asset id — and a delete that carries a node id is what GitHub
+         404s on, so a non-numeric id is a 404 here too. These two arms come
+         before the asset-id arms below, which would otherwise take a delete or
+         an asset list for a byte read. */
+      '  *DELETE*releases/assets/*)',
+      '    id=$(printf "%s" "$args" | sed -n "s#.*releases/assets/\\([0-9][0-9]*\\).*#\\1#p")',
+      '    if [ -z "$id" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      '    node "$here/drop-asset.js" "$BSP_DROP_ASSETS" "$id"',
+      '    ;;',
+      '  *releases/*/assets*)',
+      '    node "$here/asset-id.js" "$BSP_DROP_ASSETS"',
+      '    ;;',
       /* The AppImage, sliced to whatever range the guard asked for. asset id 77
          keeps it clear of the 1/2/3 ids the feeds use. */
       '  *releases/assets/77*)',
@@ -423,11 +438,26 @@ const buildFakeGh = (tmp) => {
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
       `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
       `  *releases/assets/4*) cat "${assets}/4.yml" ;;`,
+      /* The rest of what gh is asked for here. The drop step in release.yml
+         speaks REST — .full_name, the release list filtered by --jq, that
+         release's asset list, and a delete by the numeric asset id — and the
+         guard reads a draft from the same list. A delete that carries a node
+         id is what GitHub 404s on, so a non-numeric id is a 404 here too. */
+      /* Patterns cannot carry a space, so the slug gh fills in for
+         {owner}/{repo} is what names the .full_name call; the delete and the
+         asset list are matched above, before the asset-id arms. */
+      '  *repos/{owner}/{repo}*) echo "Johnbatey/bible-song-pro-studio" ;;',
       /* The list endpoint, the only one that answers for a draft, and a tag
          lookup that can 404 the way GitHub's does for one: the guard's
          fallback is then exercised rather than assumed. */
       '  *releases?per_page*)',
-      '    if [ -n "${BSP_RELEASE_LIST_JSON:-}" ]; then cat "$BSP_RELEASE_LIST_JSON"; else echo "[]"; fi',
+      '    if printf "%s" "$args" | grep -q -- "--jq"; then',
+      '      node "$here/tag-id.js" "$BSP_RELEASE_LIST_JSON" "$TAG"',
+      '    elif [ -n "${BSP_RELEASE_LIST_JSON:-}" ]; then',
+      '      cat "$BSP_RELEASE_LIST_JSON"',
+      '    else',
+      '      echo "[]"',
+      '    fi',
       '    ;;',
       '  *releases/tags/*)',
       '    if [ -n "${BSP_RELEASE_TAGS_MISSING:-}" ]; then',
@@ -442,6 +472,29 @@ const buildFakeGh = (tmp) => {
     ].join('\n'),
   );
   fs.chmodSync(path.join(tmp, 'bin/gh'), 0o755);
+
+  /* What those calls ask gh for, done in node so the shim does not have to
+     implement jq: the one release the tag names, the feed on it, and the delete
+     that takes that asset off it. */
+  const helper = (name, lines) => text(path.join(tmp, 'bin', name), `${lines.join('\n')}\n`);
+  helper('tag-id.js', [
+    "const fs = require('node:fs');",
+    "const list = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));",
+    'const release = list.find((entry) => entry.tag_name === process.argv[3]);',
+    'if (release) console.log(release.id);',
+  ]);
+  helper('asset-id.js', [
+    "const fs = require('node:fs');",
+    "const assets = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));",
+    "const feed = assets.find((asset) => asset.name === 'latest-mac.yml');",
+    'if (feed) console.log(feed.id);',
+  ]);
+  helper('drop-asset.js', [
+    "const fs = require('node:fs');",
+    'const [file, id] = process.argv.slice(2);',
+    "const assets = JSON.parse(fs.readFileSync(file, 'utf8'));",
+    'fs.writeFileSync(file, JSON.stringify(assets.filter((asset) => asset.id !== Number(id))));',
+  ]);
 
   return {
     good: path.join(tmp, 'remote/good.json'),
@@ -460,6 +513,37 @@ const buildFakeGh = (tmp) => {
     bin: path.join(tmp, 'bin'),
   };
 };
+
+/* The run: block of one step in release.yml, read as it is written there rather
+   than copied: a step that is renamed or dropped is a failure here, and the
+   shell this pins is the shell a tag will run. */
+function workflowStepScript(workflowPath, stepName) {
+  const lines = fs.readFileSync(workflowPath, 'utf8').split('\n');
+  const start = lines.findIndex((line) => line.trim() === `- name: ${stepName}`);
+  if (start < 0) throw new Error(`no step named "${stepName}" in ${workflowPath}`);
+
+  const runIndex = lines.findIndex(
+    (line, index) => index > start && /^\s+run: \|\s*$/.test(line),
+  );
+  if (runIndex < 0) throw new Error(`the step "${stepName}" has no run: | block`);
+
+  const runIndent = lines[runIndex].match(/^\s*/)[0].length;
+  const body = [];
+  for (let index = runIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (!line.trim()) {
+      body.push('');
+      continue;
+    }
+    if (line.match(/^\s*/)[0].length <= runIndent) break;
+    body.push(line);
+  }
+
+  const coded = body.filter((line) => line.trim());
+  if (!coded.length) throw new Error(`the step "${stepName}" has an empty run: | block`);
+  const blockIndent = Math.min(...coded.map((line) => line.match(/^\s*/)[0].length));
+  return `${body.map((line) => line.slice(blockIndent)).join('\n')}\n`;
+}
 
 /* --- cases --------------------------------------------------------------- */
 function runCase(testCase, remote) {
@@ -499,6 +583,59 @@ function runCase(testCase, remote) {
         ? complaints.join('\n        ')
         : `exit ${result.status}, want ${testCase.exit}`,
   };
+}
+
+/* The workflow's own shell rather than a copy of it: the drop step's run: block
+   is lifted out of release.yml and run against the fake gh, where the tag
+   endpoint 404s the way it does for a draft. The delete has to reach the REST
+   asset id, because the node id gh prints for a draft is what 404s, and the
+   state the shim keeps is what says the feed is gone. */
+function runDropStep(tmp, remote) {
+  const name = 'the Drop the macOS feed step deletes the feed through its REST lookup';
+  const statePath = path.join(tmp, 'remote/drop-assets.json');
+  const listPath = path.join(tmp, 'remote/drop-releases.json');
+  text(listPath, JSON.stringify([{ id: 468519228, tag_name: TAG }]));
+  const writeAssets = (assets) => text(statePath, JSON.stringify(assets));
+
+  const script = workflowStepScript(
+    path.join(ROOT, '.github', 'workflows', 'release.yml'),
+    'Drop the macOS feed nothing reads',
+  );
+  const env = {
+    ...process.env,
+    PATH: `${remote.bin}${path.delimiter}${process.env.PATH}`,
+    TAG,
+    BSP_RELEASE_LIST_JSON: listPath,
+    BSP_DROP_ASSETS: statePath,
+  };
+  const run = () => spawnSync('bash', ['-c', script], { encoding: 'utf8', env });
+  const output = (result) => `${result.stdout || ''}${result.stderr || ''}`.trim();
+  const problems = [];
+
+  writeAssets([{ id: 3, name: FEEDS.mac, size: 375 }]);
+  const first = run();
+  const leftAfterFirst = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const second = run();
+  const leftAfterSecond = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+
+  if (first.status !== 0) {
+    problems.push(`the first run exited ${first.status}: ${output(first)}`);
+  } else if (!/Deleted latest-mac\.yml \(3\) from /.test(first.stdout || '')) {
+    problems.push(`the first run did not report the delete: ${output(first)}`);
+  }
+  if (leftAfterFirst.some((asset) => asset.name === FEEDS.mac)) {
+    problems.push('the feed is still on the release after the step ran');
+  }
+  if (second.status !== 0) {
+    problems.push(`the second run exited ${second.status}: ${output(second)}`);
+  } else if (!/No latest-mac\.yml/.test(second.stdout || '')) {
+    problems.push(`the second run did not say there was nothing to drop: ${output(second)}`);
+  }
+  if (leftAfterSecond.length) {
+    problems.push('the second run left an asset on the release');
+  }
+
+  return { name, passed: problems.length === 0, detail: problems.join(' | ') };
 }
 
 function main() {
@@ -577,11 +714,13 @@ function main() {
       console.log('note  remote cases skipped: the fake gh shim is a POSIX script');
     }
 
+    const results = cases.map((testCase) => ({ name: testCase.name, ...runCase(testCase, remote) }));
+    if (remote) results.push(runDropStep(tmp, remote));
+
     const failures = [];
-    for (const testCase of cases) {
-      const { passed, detail } = runCase(testCase, remote);
-      console.log(`${passed ? 'ok  ' : 'FAIL'}  ${testCase.name}`);
-      if (!passed) failures.push(`${testCase.name}\n        ${detail}`);
+    for (const result of results) {
+      console.log(`${result.passed ? 'ok  ' : 'FAIL'}  ${result.name}`);
+      if (!result.passed) failures.push(`${result.name}\n        ${result.detail}`);
     }
 
     if (failures.length) {
@@ -589,7 +728,7 @@ function main() {
     }
 
     console.log(
-      `\nRelease guard verified: ${cases.length} cases — a missing Windows blockmap or size, or an ` +
+      `\nRelease guard verified: ${results.length} cases — a missing Windows blockmap or size, or an ` +
         'AppImage without a blockMapSize or with one that misses the trailer of the build or of ' +
         'the upload, or a Windows blockmap that does not cover its installer, fails with ' +
         '--require-blockmaps and warns without it, ' +
@@ -597,8 +736,9 @@ function main() {
         'macOS feed, a released feed that differs from the build, an upload whose bytes do not ' +
         'hash to its feed or to the digest the build recorded, a .dmg with no digest in that ' +
         'record, missing feeds, bad sha512, unknown installers, a wrong owner and version ' +
-        'drift fail; and a draft read from the release list passes, while one that still ' +
-        'carries the macOS feed, or that neither lookup serves, fails.',
+        'drift fail; a draft read from the release list passes, while one that still carries ' +
+        'the macOS feed, or that neither lookup serves, fails; and the drop step in release.yml ' +
+        'deletes that feed through its REST lookup and then finds nothing to drop.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
