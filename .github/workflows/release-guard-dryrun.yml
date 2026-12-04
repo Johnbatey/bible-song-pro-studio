@@ -38,6 +38,26 @@
 # named apart only by the attempt, and the step that picks between them — or refuses
 # to — is worth proving on a runner.
 #
+# The last two jobs are the publish job itself, which only ever runs on a tag: its
+# steps — find the draft through the list endpoints because /releases/tags answers
+# only for a published release, delete latest-mac.yml by asset id, download the
+# attempt-named artifacts, collect them, hold the release to them with
+# --remote --built, and name the release it left for a person — have never run
+# anywhere else. A mistake in them is found after four platform builds are spent,
+# so one job writes the fixture build for every platform and uploads metadata,
+# digests and installers under release.yml's own artifact names, and the next
+# creates a throwaway draft carrying them, deletes the macOS feed the way release
+# does, runs the same guard against the release itself, shows that guard going red
+# with one download taken away, and deletes the draft whatever happened.
+#
+# The draft cannot use the real tag: that would put fixture installers on the draft
+# a tag build attaches to, and the cleanup would take a real draft with it. Its tag
+# and version are `0.0.0-publish-rehearsal`, written into package.json on the runner
+# so every feed and artifact name follows it, and without a leading `v` so the `v*`
+# trigger cannot fire on it. The guard's tag rule still runs — it compares that tag
+# with that version — and the installers are fixtures only because the builds keep
+# no 250-284 MB files for a release to be checked against.
+#
 # The third job is the same evidence for Linux, where the shape is different: an
 # AppImage embeds its blockmap at the end of the file and latest-linux.yml records
 # only its size, so that number is where electron-updater's range request starts.
@@ -53,6 +73,21 @@ on:
 
 permissions:
   contents: read
+
+# The rehearsal claims one tag, so two dispatches must not share it: a second run
+# would find the first one's draft and delete it mid-rehearsal. Queued rather than
+# cancelled, because a cancelled rehearsal is the run that leaves a draft behind.
+concurrency:
+  group: release-guard-dryrun
+  cancel-in-progress: false
+
+# The rehearsal's tag and version are the same string on purpose: the guard compares
+# the tag with package.json's version, and neither carries the leading `v` a real
+# release tag has, so no `v*` trigger can ever match it. Every other job here reads
+# the real tag from package.json as it always has.
+env:
+  REHEARSAL_VERSION: 0.0.0-publish-rehearsal
+  REHEARSAL_TAG: 0.0.0-publish-rehearsal
 
 jobs:
   dry-run:
@@ -419,3 +454,317 @@ jobs:
           console.log(`windows: ${win} — ${digests('asset-digests-win.json', win)} recorded digest(s)`);
           console.log(`linux:   ${linux} — ${digests('asset-digests-linux.json', linux)} recorded digest(s)`);
           NODE
+
+  publish-rehearsal-build:
+    name: Fixture artifacts under the release names
+    runs-on: ubuntu-latest
+
+    # What the publish rehearsal checks has to arrive the way it does on a tag:
+    # through upload-artifact under release.yml's own names, downloaded by pattern
+    # from another job. So this job writes the same fixture build the first job
+    # uses — one per platform — and runs --dist against each for the sha256 digests
+    # --remote compares an upload with. No npm ci: the fixtures, the collector and
+    # the guard are dependency-free, which is what lets this run in five minutes.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # Everything the guard and the fixtures know about the release — the feeds'
+      # version, the artifact names, the tag the guard compares — is derived from
+      # package.json, so giving this checkout the rehearsal's version moves all of
+      # them together. See the version note above.
+      - name: Give the rehearsal its own version
+        run: node -e "const fs = require('node:fs'); const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')); pkg.version = process.env.REHEARSAL_VERSION; fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n'); if (require('./package.json').version !== process.env.REHEARSAL_VERSION) throw new Error('the rehearsal version did not take');"
+
+      - name: Write a fixture build for every platform
+        run: |
+          set -euo pipefail
+          node scripts/make-release-guard-fixture.cjs rehearsal-build/win win
+          node scripts/make-release-guard-fixture.cjs rehearsal-build/linux linux
+          # macOS writes one feed per arch, listing only that arch's DMG, and the
+          # publish guard refuses a release missing either — so both are written
+          # here, as release.yml's two macOS jobs build them.
+          node scripts/make-release-guard-fixture.cjs rehearsal-build/mac-arm64 mac arm64
+          node scripts/make-release-guard-fixture.cjs rehearsal-build/mac-x64 mac x64
+
+      # --dist is what records the sha256 GitHub will report for each upload. The
+      # rehearsal uploads these very files, so the record and the release agree only
+      # when the upload is faithful — which is the comparison the publish job makes.
+      - name: Record the digests the publish guard compares uploads with
+        run: |
+          set -euo pipefail
+          node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --dist rehearsal-build/win --platform win --require-blockmaps
+          node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --dist rehearsal-build/linux --platform linux --require-blockmaps
+          node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --dist rehearsal-build/mac-arm64 --platform mac --require-blockmaps
+          node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --dist rehearsal-build/mac-x64 --platform mac --require-blockmaps
+
+      # release.yml's macOS step, for the same reason: both macOS jobs write that one
+      # digest filename, so it is renamed after the arch before it is uploaded.
+      - name: Name the macOS digests after the arch
+        run: |
+          set -euo pipefail
+          mv rehearsal-build/mac-arm64/asset-digests-mac.json rehearsal-build/mac-arm64/asset-digests-mac-arm64.json
+          mv rehearsal-build/mac-x64/asset-digests-mac.json rehearsal-build/mac-x64/asset-digests-mac-x64.json
+
+      # GitHub refuses the spaces in the on-disk names, so electron-builder uploads
+      # the dashed form and every feed's url names it. The guard looks an asset up by
+      # the name in the feed, so the rehearsal has to upload it under that name.
+      - name: Name the installers the way the feed will
+        run: |
+          set -euo pipefail
+          mkdir -p rehearsal-assets
+          for dir in rehearsal-build/win rehearsal-build/linux rehearsal-build/mac-arm64 rehearsal-build/mac-x64; do
+            find "$dir" -maxdepth 1 -type f -print0 | while IFS= read -r -d '' file; do
+              name=$(basename "$file")
+              case "$name" in
+                *.yml|asset-digests*.json) continue ;;
+              esac
+              cp "$file" "rehearsal-assets/${name// /-}"
+            done
+          done
+          ls -l rehearsal-assets
+
+      # release.yml's keeping steps, under its names and its attempt suffix — the
+      # suffix because a re-run of this workflow is a second attempt of the same run
+      # and upload-artifact@v4 refuses a name the first attempt took.
+      - name: Keep the Windows metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-metadata-win-${{ github.run_attempt }}
+          path: |
+            rehearsal-build/win/latest.yml
+            rehearsal-build/win/asset-digests-win.json
+
+      - name: Keep the Linux metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-metadata-linux-${{ github.run_attempt }}
+          path: |
+            rehearsal-build/linux/latest-linux.yml
+            rehearsal-build/linux/asset-digests-linux.json
+
+      - name: Keep the arm64 digests
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-digests-mac-arm64-${{ github.run_attempt }}
+          path: rehearsal-build/mac-arm64/asset-digests-mac-arm64.json
+
+      - name: Keep the x64 digests
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-digests-mac-x64-${{ github.run_attempt }}
+          path: rehearsal-build/mac-x64/asset-digests-mac-x64.json
+
+      # The feed the publish job deletes, on its own: it must not be named updater-*
+      # or it would land in built-metadata, where --built would compare it with the
+      # served asset the publish job has just removed and fail.
+      - name: Keep the macOS feed to drop
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-feed-to-drop-${{ github.run_attempt }}
+          path: rehearsal-build/mac-arm64/latest-mac.yml
+
+      - name: Keep the installers to upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-assets-${{ github.run_attempt }}
+          path: rehearsal-assets/*
+
+  publish-rehearsal:
+    name: Rehearse the publish job against a throwaway draft
+    needs: publish-rehearsal-build
+    runs-on: ubuntu-latest
+
+    # The only job in this file that writes to the repository: it puts a draft
+    # release and its assets there and removes them again. contents is scoped to
+    # this job, and actions: read is what download-artifact needs — a permissions
+    # block turns every scope it does not name off.
+    permissions:
+      contents: write
+      actions: read
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      - name: Give the rehearsal its own version
+        run: node -e "const fs = require('node:fs'); const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')); pkg.version = process.env.REHEARSAL_VERSION; fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n'); if (require('./package.json').version !== process.env.REHEARSAL_VERSION) throw new Error('the rehearsal version did not take');"
+
+      # release.yml downloads after it has dropped the feed; the same artifacts are
+      # needed here twice — for the feeds the draft carries and for the copies
+      # --built holds the release against — so they are downloaded once, up front.
+      # Every step from the drop onwards keeps release.yml's order.
+      - name: Download what the builds uploaded
+        uses: actions/download-artifact@v4
+        with:
+          pattern: updater-*
+          path: built-artifacts
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-feed-to-drop-${{ github.run_attempt }}
+          path: rehearsal-extras
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: rehearsal-assets-${{ github.run_attempt }}
+          path: rehearsal-assets
+
+      - name: Gather what the draft should carry
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+          cp rehearsal-assets/* upload/
+          cp built-artifacts/updater-metadata-win-*/latest.yml upload/
+          cp built-artifacts/updater-metadata-linux-*/latest-linux.yml upload/
+          cp rehearsal-extras/latest-mac.yml upload/
+          ls -l upload
+
+      # release.yml's draft job, with the assets uploaded in the same call as the
+      # release: gh reaches a draft through the list endpoint, and a release created
+      # a moment earlier can take a second to be findable by tag. --draft keeps it
+      # out of /releases/latest, which is what every installed copy checks.
+      - name: Create the throwaway draft with its assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # A cancelled rehearsal leaves its draft behind, and this tag is only ever
+          # a rehearsal's, so it is cleared rather than treated as a failure.
+          if gh release view "$REHEARSAL_TAG" >/dev/null 2>&1; then
+            echo "::warning::removing the throwaway release an earlier rehearsal left behind"
+            gh release delete "$REHEARSAL_TAG" --yes --cleanup-tag
+          fi
+          gh release create "$REHEARSAL_TAG" --draft \
+            --target "$GITHUB_SHA" \
+            --title "Publish rehearsal (throwaway)" \
+            --notes "Throwaway draft created by release-guard-dryrun.yml to rehearse the publish job end to end. Nothing here was built for anyone to install." \
+            upload/*
+
+      # The drop step exits 0 with nothing to drop, so in a rehearsal that would
+      # prove nothing. This says the feed is there first.
+      - name: The draft carries the feed the publish job drops
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          found=$(gh api "repos/$repo/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name == \"$REHEARSAL_TAG\") | .assets[] | select(.name == \"latest-mac.yml\")] | length")
+          if [ "$found" != "1" ]; then
+            echo "::error::the draft has $found latest-mac.yml asset(s), so the drop below would find nothing to do"
+            exit 1
+          fi
+
+      # release.yml's step, verbatim apart from the tag it reads.
+      - name: Drop the macOS feed nothing reads
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          # A draft has no /releases/tags entry, and the id `gh release view
+          # --json assets` reports is the GraphQL node id, not the REST id a
+          # delete takes, so both the release and its assets come from the list
+          # endpoints — the only ones that answer for a draft.
+          release_id=$(gh api "repos/$repo/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$REHEARSAL_TAG\") | .id")
+          if [ -z "$release_id" ]; then
+            echo "No draft release for $REHEARSAL_TAG — nothing to drop."
+            exit 0
+          fi
+          feed_id=$(gh api "repos/$repo/releases/$release_id/assets" \
+            --jq '.[] | select(.name == "latest-mac.yml") | .id')
+          if [ -z "$feed_id" ]; then
+            echo "No latest-mac.yml on $REHEARSAL_TAG — nothing to drop."
+            exit 0
+          fi
+          if gh api -X DELETE "repos/$repo/releases/assets/$feed_id" --silent; then
+            echo "Deleted latest-mac.yml ($feed_id) from $REHEARSAL_TAG."
+          else
+            echo "::warning::could not delete latest-mac.yml ($feed_id); the guard reports it if it is still there."
+          fi
+
+      # release.yml's collection, verbatim.
+      - name: Keep the newest attempt of each
+        run: node scripts/collect-release-artifacts.cjs built-artifacts built-metadata
+
+      # release.yml's guard step, verbatim apart from the tag: --remote reads the
+      # release itself, and --built holds what it serves against the copies the
+      # builds kept. This is the line that has never run outside a tag.
+      - name: Updater metadata is publishable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --remote --built built-metadata --require-blockmaps
+
+      # release.yml's notice, verbatim apart from the tag, because its only evidence
+      # is the line a person reads in the log.
+      - name: Read the draft the way the publish job reports it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          url=$(gh release view "$REHEARSAL_TAG" --json url --jq .url)
+          echo "::notice::$REHEARSAL_TAG is still a draft on $url — publish it with: gh release edit \"$REHEARSAL_TAG\" --draft=false --latest"
+          echo "(A rehearsal names the same command the publish job prints; this draft is deleted below.)"
+
+      # A guard that passes here only means something if it can fail on the same
+      # release. The harness pins the verdicts against a fake gh; this takes a
+      # download off a real draft and requires the red that follows.
+      - name: The same check fails when a download is missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          release_id=$(gh api "repos/$repo/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$REHEARSAL_TAG\") | .id")
+          deb_id=$(gh api "repos/$repo/releases/$release_id/assets" \
+            --jq '.[] | select(.name | endswith(".deb")) | .id')
+          if [ -z "$deb_id" ]; then
+            echo "::error::the draft has no .deb to take away, so the release was incomplete before this step"
+            exit 1
+          fi
+          gh api -X DELETE "repos/$repo/releases/assets/$deb_id" --silent
+          if output=$(node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --remote --built built-metadata --require-blockmaps 2>&1); then
+            echo "::error::the guard passed a release with no .deb, so passing above meant nothing"
+            exit 1
+          fi
+          if ! printf '%s' "$output" | grep -q 'has no \.deb'; then
+            echo "::error::the guard failed for another reason, so the .deb was not what it saw:"
+            printf '%s\n' "$output"
+            exit 1
+          fi
+          echo "Guard failed as it should once the .deb was gone."
+
+      # always(): the draft this job made is this job's to remove, whether the
+      # guard passed, failed or the run was interrupted before the guard.
+      - name: Remove the throwaway draft
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          if gh release view "$REHEARSAL_TAG" >/dev/null 2>&1; then
+            gh release delete "$REHEARSAL_TAG" --yes --cleanup-tag
+            echo "Removed the throwaway draft $REHEARSAL_TAG and its tag."
+          fi
+          if gh api "repos/$repo/git/refs/tags/$REHEARSAL_TAG" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$repo/git/refs/tags/$REHEARSAL_TAG" --silent
+            echo "Removed the tag $REHEARSAL_TAG."
+          fi

@@ -12,7 +12,10 @@
  * blockmap and length trailer electron-builder appends to it, because the guard
  * reads the bytes its blockMapSize points at rather than trusting the number.
  *
- * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac
+ * macOS takes an optional arch, because its two jobs each write a feed and a DMG and
+ * the publish guard wants both arches a release carries.
+ *
+ * Usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac [arm64|x64]
  */
 'use strict';
 
@@ -24,24 +27,33 @@ const {
   FEED,
   RESOURCES,
   ROOT,
+  macFixture,
   metadata,
   produced,
   text,
   writeArtifacts,
 } = require('./release-guard-fixtures.cjs');
 
-const [dir, platform] = process.argv.slice(2);
+const [dir, platform, arch] = process.argv.slice(2);
 if (!dir || !FILES[platform]) {
-  console.error('usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac');
+  console.error('usage: node scripts/make-release-guard-fixture.cjs <dir> win|linux|mac [arm64|x64]');
+  process.exit(1);
+}
+if (arch && (platform !== 'mac' || !['arm64', 'x64'].includes(arch))) {
+  console.error('the arch is macOS only, and it is arm64 or x64');
   process.exit(1);
 }
 
+const perArch = arch ? macFixture(arch) : null;
+const files = perArch ? perArch.files : FILES[platform];
+const resources = perArch ? perArch.resources : RESOURCES[platform];
+
 const out = path.resolve(ROOT, dir);
-text(path.join(out, FEEDS[platform]), metadata(FILES[platform]));
-text(path.join(out, RESOURCES[platform], 'app-update.yml'), FEED);
-writeArtifacts(out, platform);
+text(path.join(out, FEEDS[platform]), metadata(files));
+text(path.join(out, resources, 'app-update.yml'), FEED);
+writeArtifacts(out, platform, files);
 
 console.log(
-  `Fixture for ${platform} in ${path.relative(ROOT, out) || '.'}: ` +
-    `${FEEDS[platform]}, ${produced(platform).length} artifact(s), ${RESOURCES[platform]}`,
+  `Fixture for ${platform}${arch ? ` ${arch}` : ''} in ${path.relative(ROOT, out) || '.'}: ` +
+    `${FEEDS[platform]}, ${produced(platform, files).length} artifact(s), ${resources}`,
 );

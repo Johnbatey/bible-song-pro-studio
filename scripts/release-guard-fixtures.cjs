@@ -91,6 +91,15 @@ const ZEROS = Buffer.alloc(SIZE);
 /* The feed each platform has, and the name macOS must not have. */
 const FEEDS = { win: 'latest.yml', linux: 'latest-linux.yml', mac: 'latest-mac.yml' };
 
+/* macOS writes one latest-mac.yml per arch, listing only that arch's DMG, and both
+   jobs use that one filename — which is why release.yml deletes the feed before it
+   checks a release. The publish guard still wants a DMG for each arch, so a fixture
+   has to be writable for a chosen one; arm64 is what the other callers get. */
+const macFixture = (arch) => ({
+  files: [{ suffix: `mac-${arch}.dmg`, size: SIZE, sha: sha512(ZEROS) }],
+  resources: path.join(`mac-${arch}`, `${PRODUCT}.app`, 'Contents', 'Resources'),
+});
+
 /* What each feed lists. An NSIS entry has no size — that is how real Windows
    builds look. The AppImage entry has a blockMapSize and the .deb entry cannot:
    the AppImage embeds its blockmap in the file, a .deb is downloaded whole. */
@@ -105,13 +114,13 @@ const FILES = {
     },
     { suffix: 'linux-amd64.deb', size: SIZE, sha: sha512(ZEROS) },
   ],
-  mac: [{ suffix: 'mac-arm64.dmg', size: SIZE, sha: sha512(ZEROS) }],
+  mac: macFixture('arm64').files,
 };
 
 const RESOURCES = {
   win: path.join('win-unpacked', 'resources'),
   linux: path.join('linux-unpacked', 'resources'),
-  mac: path.join('mac-arm64', `${PRODUCT}.app`, 'Contents', 'Resources'),
+  mac: macFixture('arm64').resources,
 };
 
 const FEED =
@@ -127,8 +136,8 @@ const DIFFERENTIAL = pkg.build?.nsis?.differentialPackage !== false;
    on Windows the blockmaps that go with them. Linux gets no .blockmap: an
    AppImage carries its own inside the file (ArchiveTarget appends it, a .deb has
    none), which is why the feed records a size instead of naming an asset. */
-const produced = (platform) => {
-  const artifacts = FILES[platform].map((file) => onDisk(file.suffix));
+const produced = (platform, files = FILES[platform]) => {
+  const artifacts = files.map((file) => onDisk(file.suffix));
   if (platform !== 'win' || !DIFFERENTIAL) return artifacts;
   return [...artifacts, ...artifacts.map((name) => `${name}.blockmap`)];
 };
@@ -167,8 +176,8 @@ const sparse = (file, size) => {
 /* Writes the artifacts a platform's feed lists. Everything is sparse except the
    AppImage, which gets its embedded blockmap and length trailer so the guard can
    read the bytes its blockMapSize points at. */
-const writeArtifacts = (dir, platform) => {
-  for (const name of produced(platform)) {
+const writeArtifacts = (dir, platform, files = FILES[platform]) => {
+  for (const name of produced(platform, files)) {
     if (name.endsWith('.AppImage')) {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, name), APPIMAGE.buffer);
@@ -194,6 +203,7 @@ module.exports = {
   FEEDS,
   FILES,
   RESOURCES,
+  macFixture,
   FEED,
   DIFFERENTIAL,
   produced,
