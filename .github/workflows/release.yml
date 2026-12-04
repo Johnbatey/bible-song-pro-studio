@@ -157,12 +157,15 @@ jobs:
 
       # Kept so the publish job can hold the draft's feed against the one this
       # runner actually wrote. The macOS feed is deleted before it checks, so
-      # there is nothing to compare.
+      # there is nothing to compare. The attempt is part of the name because
+      # upload-artifact@v4 refuses a name that already exists in the run, and a
+      # re-run of the tag is a second attempt of the same run: with it, a full
+      # re-run rebuilds and uploads fresh instead of failing on the name.
       - name: Keep the metadata this build produced
         if: matrix.platform != 'mac'
         uses: actions/upload-artifact@v4
         with:
-          name: updater-metadata-${{ matrix.platform }}
+          name: updater-metadata-${{ matrix.platform }}-${{ github.run_attempt }}
           path: |
             release/latest*.yml
             release/asset-digests*.json
@@ -175,10 +178,12 @@ jobs:
         if: matrix.platform == 'mac'
         run: mv release/asset-digests-mac.json "release/asset-digests-mac-${{ matrix.arch }}.json"
 
+      # Named after the attempt for the same reason the feeds are: a re-run of
+      # the tag must not be refused the name the first attempt took.
       - uses: actions/upload-artifact@v4
         if: matrix.platform == 'mac'
         with:
-          name: updater-digests-mac-${{ matrix.arch }}
+          name: updater-digests-mac-${{ matrix.arch }}-${{ github.run_attempt }}
           path: release/asset-digests*.json
 
   publish:
@@ -225,13 +230,22 @@ jobs:
             echo "::warning::could not delete latest-mac.yml ($feed_id); the guard reports it if it is still there."
           fi
 
-      # What the guard holds the released feeds against below.
-      - name: Collect the feeds and digests the builds produced
+      # What the guard holds the released feeds against below. Each artifact is
+      # kept in its own directory here rather than merged: a re-run leaves one per
+      # attempt under the same name up to the trailing number, and merging them
+      # would let an older attempt's feed or DMG digest win on a filename.
+      - name: Download what the builds uploaded
         uses: actions/download-artifact@v4
         with:
           pattern: updater-*
-          path: built-metadata
-          merge-multiple: true
+          path: built-artifacts
+
+      # The newest attempt of each artifact is the one whose files the release's
+      # assets were built from, so that is what the guard reads — including when
+      # this job was re-run on its own and the builds' artifacts are the ones an
+      # earlier attempt left.
+      - name: Keep the newest attempt of each
+        run: node scripts/collect-release-artifacts.cjs built-artifacts built-metadata
 
       # The same guard against the release the app will read from GitHub once a
       # person publishes it: every feed is there, every file it names was

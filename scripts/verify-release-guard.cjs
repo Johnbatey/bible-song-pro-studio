@@ -821,6 +821,76 @@ function runDraftStep(tmp, remote) {
   return results;
 }
 
+/* The publish job's collection step, for the case it exists for: a full re-run of
+   a tag leaves two of every artifact, named apart by the attempt that uploaded
+   them, and the guard has to read the newest. An older attempt's DMG digest does
+   not describe the DMG the later attempt uploaded, and a re-run of the publish
+   job alone leaves only the attempt that did build. */
+function runCollectStep(tmp) {
+  const script = path.join(ROOT, 'scripts', 'collect-release-artifacts.cjs');
+  const results = [];
+  const add = (name, problems) => results.push({ name, passed: problems.length === 0, detail: problems.join(' | ') });
+
+  const downloaded = (artifacts) => {
+    const dir = fs.mkdtempSync(path.join(tmp, 'collect-'));
+    for (const [artifact, files] of Object.entries(artifacts)) {
+      for (const [file, body] of Object.entries(files)) text(path.join(dir, artifact, file), body);
+    }
+    const out = `${dir}-collected`;
+    const result = spawnSync('node', [script, dir, out], { encoding: 'utf8' });
+    const read = (file) => {
+      const at = path.join(out, file);
+      return fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : null;
+    };
+    return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}`, read };
+  };
+
+  const rerun = downloaded({
+    'updater-metadata-win-1': { 'latest.yml': 'attempt one\n', 'asset-digests-win.json': '{"one":true}\n' },
+    'updater-metadata-win-2': { 'latest.yml': 'attempt two\n', 'asset-digests-win.json': '{"two":true}\n' },
+    'updater-metadata-linux-2': { 'latest-linux.yml': 'linux\n' },
+    'updater-digests-mac-arm64-2': { 'asset-digests-mac-arm64.json': '{}\n' },
+    'updater-digests-mac-x64-2': { 'asset-digests-mac-x64.json': '{}\n' },
+  });
+  const newest = [];
+  if (rerun.status !== 0) newest.push(`exited ${rerun.status}: ${rerun.output}`);
+  if (rerun.read('latest.yml') !== 'attempt two\n') {
+    newest.push(`latest.yml is ${JSON.stringify(rerun.read('latest.yml'))}, not the second attempt's`);
+  }
+  if (rerun.read('asset-digests-win.json') !== '{"two":true}\n') {
+    newest.push(`the Windows digests are ${JSON.stringify(rerun.read('asset-digests-win.json'))}, not the second attempt's`);
+  }
+  if (rerun.read('latest-linux.yml') == null || rerun.read('asset-digests-mac-x64.json') == null) {
+    newest.push(`an artifact only the second attempt has is missing: ${rerun.output}`);
+  }
+  if (!/ignored updater-metadata-win-1/.test(rerun.output)) {
+    newest.push(`the attempt left behind was not reported: ${rerun.output}`);
+  }
+  add('the collection keeps the newest attempt of each artifact after a full re-run', newest);
+
+  const alone = downloaded({
+    'updater-metadata-win-1': { 'latest.yml': 'only attempt\n' },
+    'updater-metadata-linux-1': { 'latest-linux.yml': 'linux\n' },
+  });
+  const single = [];
+  if (alone.status !== 0) single.push(`exited ${alone.status}: ${alone.output}`);
+  if (alone.read('latest.yml') !== 'only attempt\n') {
+    single.push(`latest.yml is ${JSON.stringify(alone.read('latest.yml'))}, not the only attempt's`);
+  }
+  add('the collection takes the only attempt when the publish job is re-run on its own', single);
+
+  const clash = downloaded({
+    'updater-metadata-win-1': { 'latest.yml': 'feed\n' },
+    'updater-digests-mac-1': { 'latest.yml': 'not a feed\n' },
+  });
+  const collision = [];
+  if (clash.status === 0) collision.push('two artifacts carrying one filename were accepted, so one would have silently won');
+  if (!/both carry latest\.yml/.test(clash.output)) collision.push(`the collision was not reported: ${clash.output}`);
+  add('the collection refuses two artifacts carrying one filename', collision);
+
+  return results;
+}
+
 function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-release-guard-'));
   try {
@@ -902,6 +972,7 @@ function main() {
     const results = cases.map((testCase) => ({ name: testCase.name, ...runCase(testCase, remote) }));
     results.push(...runDropStep(tmp, remote));
     results.push(...runDraftStep(tmp, remote));
+    results.push(...runCollectStep(tmp));
 
     const failures = [];
     for (const result of results) {
@@ -928,7 +999,10 @@ function main() {
         'deletes that feed through its REST lookup, then finds nothing to drop, and warns ' +
         'rather than failing when the delete is refused; and the draft step creates a draft for a ' +
         'new tag, attaches to one that is still a draft, and refuses a tag whose release is already ' +
-        'published, so re-pushing a tag cannot overwrite live installers.',
+        'published, so re-pushing a tag cannot overwrite live installers; and the publish job\'s ' +
+        'collection keeps the newest attempt of each artifact, so a full re-run is read from the ' +
+        'attempt that built the assets on the draft, while refusing two artifacts that would ' +
+        'overwrite one another on a filename.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

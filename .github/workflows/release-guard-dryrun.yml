@@ -239,9 +239,12 @@ jobs:
       - name: Name the digests after the arch
         run: mv release/asset-digests-mac.json "release/asset-digests-mac-${{ matrix.arch }}.json"
 
+      # release.yml's name, verbatim: the attempt is on the end because a re-run of
+      # the tag is a second attempt of the same run, and upload-artifact@v4 refuses
+      # a name the first attempt already made.
       - uses: actions/upload-artifact@v4
         with:
-          name: updater-digests-mac-${{ matrix.arch }}
+          name: updater-digests-mac-${{ matrix.arch }}-${{ github.run_attempt }}
           path: release/asset-digests*.json
 
   macos-digest-collect:
@@ -256,15 +259,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # The publish job's collection step, verbatim: pattern updater-*, merged into
-      # one directory. A record that does not survive this is a record the publish
-      # job never sees, so this is the part worth proving on a runner.
-      - name: Collect the feeds and digests the builds produced
+      # The publish job's collection, verbatim: every updater-* artifact downloaded
+      # into its own directory, then the newest attempt of each kept. A record that
+      # does not survive this is a record the publish job never sees, so this is the
+      # part worth proving on a runner.
+      - name: Download what the builds uploaded
         uses: actions/download-artifact@v4
         with:
           pattern: updater-*
-          path: built-metadata
-          merge-multiple: true
+          path: built-artifacts
+
+      - name: Keep the newest attempt of each
+        run: node scripts/collect-release-artifacts.cjs built-artifacts built-metadata
 
       - name: Both macOS digests arrived, each naming its own DMG
         run: |
