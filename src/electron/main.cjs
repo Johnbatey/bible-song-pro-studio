@@ -112,6 +112,7 @@ const { createSettingsService } = require('./settings-service.cjs');
 const { createDeepgramService } = require('./deepgram-service.cjs');
 const { createObsService } = require('./obs-service.cjs');
 const { listenWithFallback } = require('./listen-with-fallback.cjs');
+const { certificateFor, createSecureProxy } = require('./remote-tls.cjs');
 const lexiconService = require('./lexicon-service.cjs');
 const { stripHugeDataUrls } = require('./strip-data-urls.cjs');
 const { initRecordingsService } = require('./recordings-service.cjs');
@@ -146,6 +147,13 @@ let httpServer = null;
 const HTTP_PORT_BASE = 8942;
 const HTTP_PORT_ATTEMPTS = 8;
 let displayPort = HTTP_PORT_BASE;
+/* The https twin of the remote, and why it is missing when it is. A phone's
+   microphone only exists on a secure page, so this is what makes voice notes
+   work on an iPhone; when it cannot start, /api/status says so instead of the
+   remote promising a microphone it has no way to reach. */
+const HTTPS_PORT_BASE = HTTP_PORT_BASE + HTTP_PORT_ATTEMPTS;
+let remoteSecurePort = 0;
+let remoteSecureError = '';
 
 /* ── The key that gates everything the network can reach ────────────────────
  *
@@ -971,15 +979,21 @@ function sendAuthRequired(res) {
 <p>The key changes every time the app starts, so a bookmark or an OBS source saved at an earlier service has to be updated once.</p></main></body></html>`);
 }
 
-/** The address a phone on the same network should use — 127.0.0.1 is this machine only. */
-function lanAddress() {
+/** Every address a phone on the same network could reach — loopback is this machine only. */
+function lanAddresses() {
+  const found = [];
   const interfaces = os.networkInterfaces();
   for (const name of Object.keys(interfaces)) {
     for (const entry of interfaces[name] || []) {
-      if (entry.family === 'IPv4' && !entry.internal) return entry.address;
+      if (entry.family === 'IPv4' && !entry.internal) found.push(entry.address);
     }
   }
-  return '127.0.0.1';
+  return found;
+}
+
+/** The address a phone on the same network should use — 127.0.0.1 is this machine only. */
+function lanAddress() {
+  return lanAddresses()[0] || '127.0.0.1';
 }
 
 /* ── What a renderer is allowed to become ──────────────────────────────────
@@ -1626,6 +1640,9 @@ const apiHandlers = {
     session: sessionHistory?.getStatus() || { active: false },
     endArm: endArmState(),
     ai: transcriptionService?.status() || { ok: false },
+    /* The phone's own microphone is only there on the secure address, so the
+       remote needs to know which port that is. */
+    securePort: remoteSecurePort || null,
   }),
   /* The phone's own thread: what it sent, and what the desk said back to it
      or to everyone. Keyed by the device, so one media member's notes are not
@@ -1676,6 +1693,43 @@ const apiHandlers = {
  * ────────────────────────────────────────────────────────────────────────── */
 const API_BODY_LIMIT = 2 * 1024 * 1024;
 const CREW_BODY_LIMIT = Math.ceil((MAX_CREW_ATTACHMENT_BYTES * 4) / 3) + 64 * 1024;
+
+/**
+ * The https address a phone needs before it will hand over its microphone.
+ *
+ * The certificate is made for the LAN addresses this machine has right now,
+ * so it is re-made when DHCP moves it. The listener forwards into the plain
+ * server on loopback, which is why the token check and every route are the
+ * same over both addresses.
+ */
+function startRemoteSecure(plainPort) {
+  const material = certificateFor({
+    dir: path.join(app.getPath('userData'), 'remote-tls'),
+    hosts: lanAddresses(),
+  });
+  if (!material || !material.cert) {
+    remoteSecureError = (material && material.error) || 'The secure link could not be created';
+    console.warn(`BSP Server: secure remote unavailable — ${remoteSecureError}`);
+    return;
+  }
+
+  const secure = createSecureProxy({ key: material.key, cert: material.cert, targetPort: plainPort });
+  listenWithFallback(secure, {
+    basePort: HTTPS_PORT_BASE,
+    attempts: HTTP_PORT_ATTEMPTS,
+    onListening: (securePort) => {
+      remoteSecurePort = securePort;
+      remoteSecureError = '';
+      console.log(`BSP Server: secure remote https://0.0.0.0:${securePort}/remote.html`);
+    },
+    onError: (message) => {
+      remoteSecurePort = 0;
+      remoteSecureError = message;
+      console.error(`BSP Server: secure remote unavailable — ${message}`);
+    },
+  });
+}
+
 function startHttpServer() {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -1794,6 +1848,7 @@ function startHttpServer() {
       displayPort = port;
       httpServerError = null;
       console.log(`BSP Server: http://0.0.0.0:${port}/display.html | Remote: http://0.0.0.0:${port}/remote.html`);
+      startRemoteSecure(port);
     },
     onError: (message) => {
       httpServerError = message;
@@ -2729,6 +2784,11 @@ app.whenReady().then(async () => {
        of a remote: 127.0.0.1 on a phone is the phone. */
     browserUrl: httpServerError ? null : `http://127.0.0.1:${displayPort}/display.html?token=${remoteToken}`,
     remoteUrl: httpServerError ? null : `http://${lanAddress()}:${displayPort}/remote.html?token=${remoteToken}`,
+    /* Same page, same token, a secure address: the only form a phone will
+       grant a microphone to. */
+    secureRemoteUrl: !remoteSecurePort ? null : `https://${lanAddress()}:${remoteSecurePort}/remote.html?token=${remoteToken}`,
+    securePort: remoteSecurePort || null,
+    secureError: remoteSecureError || null,
     port: httpServerError ? null : displayPort,
     serverError: httpServerError,
     clients: wss ? wss.clients.size : 0,

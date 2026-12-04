@@ -651,6 +651,10 @@ export interface DisplayState {
     url: string;
     browserUrl?: string;
     remoteUrl?: string;
+    /** The same remote over https, the only form a phone grants a mic to. */
+    secureRemoteUrl?: string | null;
+    securePort?: number | null;
+    secureError?: string | null;
     clients: number;
     updatedAt: number;
   };
@@ -892,7 +896,7 @@ declare global {
         sendState: (state: any) => Promise<any>;
         getState: () => Promise<any>;
         isOpen: () => Promise<boolean>;
-        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string; clients: number; updatedAt: number }>;
+        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string; secureRemoteUrl?: string | null; securePort?: number | null; secureError?: string | null; clients: number; updatedAt: number }>;
         onMessage: (cb: (message: any) => void) => () => void;
         /** FS/LT for the audience screen, from the phone remote. Returns an unsubscribe. */
         onOutputMode?: (cb: (mode: 'fullscreen' | 'lowerThird') => void) => () => void;

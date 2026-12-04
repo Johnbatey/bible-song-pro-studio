@@ -265,6 +265,10 @@ export function SettingsModal() {
   /* The output links are built by the main process (port, LAN address, this
      session's key) and arrive with the display status. */
   const outputStatus = useAppStore((s) => s.display.outputStatus);
+  /* A phone is only allowed a microphone on a secure page, so the code and the
+     copy button hand over the https address when there is one. http stays the
+     fallback for a machine whose certificate could not be made. */
+  const phoneRemoteUrl = outputStatus.secureRemoteUrl || outputStatus.remoteUrl;
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(activeCategoryValue || 'scripture');
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -1341,8 +1345,9 @@ export function SettingsModal() {
                     <div style={modalStyles.rowTitle}>Browser &amp; Phone Output</div>
                     <div style={modalStyles.rowSub}>
                       Paste the browser link into OBS as a Browser Source, or scan the code to open the
-                      remote on a phone on the same network. Both carry a key for this session, so they
-                      change every time the app starts.
+                      remote on a phone on the same network. The code uses the secure (https) address,
+                      so answer the phone's certificate warning once and its microphone works. Both
+                      links carry a key for this session, so they change every time the app starts.
                     </div>
                   </div>
                   {outputStatus.browserUrl ? (
@@ -1361,20 +1366,27 @@ export function SettingsModal() {
                       The output server is not running, so there is no link to show. Check the port, then reopen Settings.
                     </div>
                   )}
-                  {outputStatus.remoteUrl && (
+                  {phoneRemoteUrl && (
                     <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                      <RemoteQrCode url={outputStatus.remoteUrl} size={132} />
+                      <RemoteQrCode url={phoneRemoteUrl} size={132} />
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
                         <input
                           type="text"
                           readOnly
-                          value={outputStatus.remoteUrl}
+                          value={phoneRemoteUrl}
                           onFocus={(e) => e.currentTarget.select()}
                           style={{ ...modalStyles.textInput, width: '100%' }}
                         />
                         <div>
-                          <SettingsCopyButton textToCopy={outputStatus.remoteUrl} label="Copy remote link" style={modalStyles.actionBtn} />
+                          <SettingsCopyButton textToCopy={phoneRemoteUrl} label="Copy remote link" style={modalStyles.actionBtn} />
                         </div>
+                        {!outputStatus.secureRemoteUrl && (
+                          <div style={modalStyles.rowSub}>
+                            The secure link a phone needs for voice notes could not be made on this machine
+                            {outputStatus.secureError ? `: ${outputStatus.secureError}` : ''}. Everything else works
+                            over this one.
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
