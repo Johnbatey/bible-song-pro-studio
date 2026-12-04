@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Theme Studio Chrome**: Labels remain readable in every locale, the studio bottom bar fits on one row, and stage style chips are written in theme ink.
 - **Alert Crawl Speed**: Crawling alerts run at one reading speed and ease off screen instead of being cut.
 - **Multilingual Localization Update**: Readability pill wording is shared across English (`en`), Spanish (`es`), French (`fr`) and Portuguese (`pt`), and the new update controls are translated. Crew chat is English-only for now.
-- **Tag-Driven Releases**: A `v*` tag builds every platform, publishes the update metadata those builds read, and takes `RELEASE_NOTES_vX.Y.Z.md` as the release body the update dialog shows.
+- **Tag-Driven Releases**: A `v*` tag builds every platform and uploads the installers and the update metadata those builds read to a draft release, taking `RELEASE_NOTES_vX.Y.Z.md` as the body the update dialog shows; publishing that draft is now a manual step, so a tag cannot take a release live by itself.
 - **Release Guard on Uploaded Files**: A tag build fails when the updater metadata is missing, and the uploaded installers are checked against the feed and by digest, so a replaced download is caught.
 - **Verification & CI Hardening**: `verify:all` now runs the Bible import check; CI runs the real app on Windows and requires the process to exit (#24); `npm install` no longer fails on the unpublished CUDA tarball, with the CUDA provider staying an explicit opt-in; and display checks report a headless runner from one shared helper instead of passing a failed setup as a headless pass.
 

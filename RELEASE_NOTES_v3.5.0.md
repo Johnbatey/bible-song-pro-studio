@@ -28,7 +28,7 @@
 🔄 5. Updates That Install Themselves
 - Install From the App: The update banner's Download button used to open the release page. It now downloads through the builder feed and installs in place: a Windows or AppImage build restarts into the new version, and an unsigned Mac build gets the DMG in Downloads to drag across, with the banner saying so. The banner and the Settings row share one flow, and a two-hour poll catches a release published while the console is open.
 - Smaller Windows Downloads: Differential updates are on, so a Windows update downloads the difference from the build already installed instead of the whole installer. The first update after this release is still a full download, because the build being replaced has no file to diff against.
-- One Tag Announces and Delivers: A `v*` tag now builds every platform, publishes the update metadata those builds read, and takes this release page as the release body — the same notes the app shows in its update dialog.
+- A Tag Builds a Draft: A `v*` tag builds every platform and uploads the installers and the update metadata those builds read to a draft release, whose body is this page — the same notes the app shows in its update dialog. A tag does not publish: the release stays a draft until it is published by hand, because going live is the one step a rerun cannot take back, and `/releases/latest` — the check every installed copy makes — cannot see a draft at all.
 
 🎛️ 6. Audio Output & Service Session Polish
 - Voice Notes on the Chat Output: A crew voice note plays to the output the chat is set to, never the program feed, and follows a monitor output chosen in Settings after launch rather than the one the desk had at startup. An output Chromium has not named yet is no longer invented, so both lists hold real devices only.
@@ -50,7 +50,7 @@
 🧪 7. CI, Verification & Localization
 - Release Guard on the Draft: A tag build now fails when the updater metadata is missing, instead of publishing installers no installed copy can update from. The guard checks the feed against what each runner built, and the uploaded installers by digest, so a replaced download is caught.
 - Differential Update Guard: The guard requires the Windows blockmap and the size in `latest.yml` while differential updates are on, and requires neither when they are off.
-- One macOS Feed: Both macOS jobs wrote `latest-mac.yml` into the same draft, so the release kept whichever finished last. Nothing reads that feed — macOS installs from the DMG — so it is dropped at publish, and the DMGs are held to the digests recorded for them.
+- One macOS Feed: Both macOS jobs wrote `latest-mac.yml` into the same draft, so the release kept whichever finished last. Nothing reads that feed — macOS installs from the DMG — so it is dropped before the draft is checked, and the DMGs are held to the digests recorded for them.
 - Crew Voice Check: `npm run verify:crew-voice` drives voice note scrubbing on both the desk card and the phone page.
 - Bible Import in CI: `verify:all` now runs the Bible import check automatically.
 - Real-App Exit Check on Windows: CI runs the real app on Windows and requires the process to exit (#24).
