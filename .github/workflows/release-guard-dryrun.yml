@@ -29,6 +29,15 @@
 # a rename that lost one of them would leave a DMG unverified and nothing here would
 # say so.
 #
+# That collecting job takes the Windows and Linux uploads as well, which this file
+# now makes: every build job keeps its latest*.yml and asset digests under the
+# attempt-suffixed name release.yml gives them, so the collector has to hand the
+# publish guard one directory holding both feeds and one digest record per platform.
+# The download-and-collect half of the publish job had only ever run against
+# artifacts a single attempt made; a re-run of a tag gives every artifact a sibling
+# named apart only by the attempt, and the step that picks between them — or refuses
+# to — is worth proving on a runner.
+#
 # The third job is the same evidence for Linux, where the shape is different: an
 # AppImage embeds its blockmap at the end of the file and latest-linux.yml records
 # only its size, so that number is where electron-updater's range request starts.
@@ -152,6 +161,19 @@ jobs:
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform win --require-blockmaps
 
+      # release.yml's keeping step, verbatim apart from the platform being this job
+      # rather than a matrix entry. It runs after the guard for the same reason there:
+      # what is kept is what the guard just read, and the attempt is on the end of the
+      # name because upload-artifact@v4 refuses a name an earlier attempt of the run
+      # already made.
+      - name: Keep the metadata this build produced
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-metadata-win-${{ github.run_attempt }}
+          path: |
+            release/latest*.yml
+            release/asset-digests*.json
+
   appimage-build:
     name: AppImage embedded blockmap size (linux x64)
     runs-on: ubuntu-latest
@@ -189,6 +211,18 @@ jobs:
       # or electron-updater cannot find the map and every update is the full 284 MB.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform linux --require-blockmaps
+
+      # The same keeping step as the Windows job and release.yml, so the collecting
+      # job below has a Linux feed to check against latest-linux.yml's real shape
+      # rather than a fixture. release/latest*.yml is latest-linux.yml here and latest.yml
+      # there, which is why one pattern covers both in release.yml.
+      - name: Keep the metadata this build produced
+        uses: actions/upload-artifact@v4
+        with:
+          name: updater-metadata-linux-${{ github.run_attempt }}
+          path: |
+            release/latest*.yml
+            release/asset-digests*.json
 
   macos-build:
     name: Unsigned DMG, mac guard and digest upload (macOS ${{ matrix.arch }})
@@ -247,9 +281,9 @@ jobs:
           name: updater-digests-mac-${{ matrix.arch }}-${{ github.run_attempt }}
           path: release/asset-digests*.json
 
-  macos-digest-collect:
-    name: Collect the macOS digest (the publish path)
-    needs: macos-build
+  collect-artifacts:
+    name: Collect what the builds kept (the publish path)
+    needs: [macos-build, windows-build, appimage-build]
     runs-on: ubuntu-latest
 
     defaults:
@@ -310,4 +344,78 @@ jobs:
             if (!seen.has(arch)) throw new Error(`no digest record for ${arch}`);
             console.log(`${arch}: ${seen.get(arch)}`);
           }
+          NODE
+
+      # The feed half of the same download, from the two platforms that keep a feed.
+      # release.yml deletes latest-mac.yml before it checks and the guard fails a
+      # release that still serves one, so the two feeds and three digest records below
+      # are exactly what the publish guard may find in this directory: anything absent
+      # is a draft it would refuse to call publishable, and a feed that should not be
+      # here is one it would refuse for the opposite reason.
+      - name: Both platform feeds arrived, each with its installer's digest
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const dir = 'built-metadata';
+          const version = require('./package.json').version;
+
+          /* The urls a feed names, unquoted: electron-builder quotes only when YAML
+             needs it, and either way the name has to survive the download intact. */
+          function feed(file, installer) {
+            const at = `${dir}/${file}`;
+            if (!fs.existsSync(at)) {
+              throw new Error(`${file} did not reach ${dir}, so the publish job would check a release with no ${file} beside it`);
+            }
+            const text = fs.readFileSync(at, 'utf8');
+
+            const declared = text.split(/\r?\n/).find((line) => /^version:/.test(line));
+            const recorded = (declared || '').slice('version:'.length).trim().replace(/^['"]|['"]$/g, '');
+            if (recorded !== version) {
+              throw new Error(`${file} declares version ${JSON.stringify(recorded)}, not ${version}`);
+            }
+            if (!/^sha512: [A-Za-z0-9+/=]{80,}$/m.test(text)) {
+              throw new Error(`${file} carries no sha512 for the installer it names`);
+            }
+
+            const urls = text
+              .split(/\r?\n/)
+              .filter((line) => /^\s*-\s*url:/.test(line))
+              .map((line) => line.replace(/^\s*-\s*url:\s*/, '').replace(/^['"]|['"]$/g, ''));
+            const named = urls.find((url) => url.toLowerCase().endsWith(installer));
+            if (!named) {
+              throw new Error(`${file} names no ${installer}: ${urls.join(', ')}`);
+            }
+            return named;
+          }
+
+          /* The record the guard reads instead of downloading an upload. It has to
+             name the installer the feed points at, or the published asset is one
+             nothing verified. */
+          function digests(file, named) {
+            const at = `${dir}/${file}`;
+            if (!fs.existsSync(at)) {
+              throw new Error(`${file} did not reach ${dir}, so ${named} went to the release unverified`);
+            }
+            const record = JSON.parse(fs.readFileSync(at, 'utf8'));
+            const keys = Object.keys(record);
+            for (const key of keys) {
+              if (!/^sha256:[0-9a-f]{64}$/.test(record[key])) {
+                throw new Error(`${file} has no sha256 for ${key}: ${record[key]}`);
+              }
+            }
+            if (record[named] === undefined) {
+              throw new Error(`${file} does not record ${named}, the installer its feed uploads: ${keys.join(', ')}`);
+            }
+            return keys.length;
+          }
+
+          const win = feed('latest.yml', '.exe');
+          const linux = feed('latest-linux.yml', '.appimage');
+          if (fs.existsSync(`${dir}/latest-mac.yml`)) {
+            throw new Error('latest-mac.yml reached the publish directory, so the guard would hold it against a release whose feed was deleted');
+          }
+
+          console.log(`windows: ${win} — ${digests('asset-digests-win.json', win)} recorded digest(s)`);
+          console.log(`linux:   ${linux} — ${digests('asset-digests-linux.json', linux)} recorded digest(s)`);
           NODE
