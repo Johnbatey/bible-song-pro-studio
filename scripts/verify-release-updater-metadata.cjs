@@ -518,16 +518,19 @@ function uploadedSha512Problem(slug, asset, declared) {
     let result;
     const fd = fs.openSync(file, 'w');
     try {
-      result = spawnSync(
-        'gh',
-        [
-          'api',
-          '-H',
-          'Accept: application/octet-stream',
-          `repos/${slug}/releases/assets/${asset.id}`,
-        ],
-        { stdio: ['ignore', fd, 'pipe'], encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
-      );
+      /* The same command ghApi uses: a fake gh here is reached through bash
+         too, or this stream would go to the real gh and refuse to run. */
+      const { command, argv } = ghCommand([
+        'api',
+        '-H',
+        'Accept: application/octet-stream',
+        `repos/${slug}/releases/assets/${asset.id}`,
+      ]);
+      result = spawnSync(command, argv, {
+        stdio: ['ignore', fd, 'pipe'],
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024,
+      });
     } finally {
       fs.closeSync(fd);
     }
@@ -704,16 +707,21 @@ function checkDist(distDir, platform, requireBlockmaps) {
   checkPackagedFeed(distDir, platform);
 }
 
-/* The harness runs this against a fake gh. On Windows a fake gh cannot be a
-   command called `gh`: an extensionless script is not an executable there, and
-   the name resolves to the real gh.exe. BSP_GH_SHIM names the script instead,
-   spawned through bash, which both a Windows runner and a Mac have; unset, the
-   real gh is spawned as before. */
+/* The command and the arguments for one gh call. The harness runs this against
+   a fake gh, and on Windows a fake gh cannot be a command called `gh`: an
+   extensionless script is not an executable there, and the name resolves to the
+   real gh.exe. BSP_GH_SHIM names the script instead, spawned through bash,
+   which both a Windows runner and a Mac have; unset, gh itself is spawned. */
 const GH_SHIM = process.env.BSP_GH_SHIM || '';
 
+function ghCommand(args) {
+  return GH_SHIM
+    ? { command: 'bash', argv: [GH_SHIM, ...args] }
+    : { command: 'gh', argv: args };
+}
+
 function ghApi(args, options = {}) {
-  const command = GH_SHIM ? 'bash' : 'gh';
-  const argv = GH_SHIM ? [GH_SHIM, 'api', ...args] : ['api', ...args];
+  const { command, argv } = ghCommand(['api', ...args]);
   return execFileSync(command, argv, {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
