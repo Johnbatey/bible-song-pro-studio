@@ -737,10 +737,22 @@ function checkRemote(tag, requireBlockmaps, digestRecord) {
   const slug = `${target.owner}/${target.repo}`;
   let release;
   try {
-    release = JSON.parse(ghApi([`repos/${slug}/releases/tags/${tag}`]));
+    release = JSON.parse(
+      ghApi([`repos/${slug}/releases/tags/${tag}`], { stdio: ['ignore', 'pipe', 'pipe'] }),
+    );
   } catch (error) {
-    fail(`could not read release ${tag} from ${slug}: ${firstLine(error)}`);
-    return served;
+    /* /releases/tags answers only for a published release, and a draft is
+       exactly what a tag build leaves behind, so the tag endpoint 404s on the
+       one release this guard reads. The list endpoint includes drafts, so the
+       same tag is looked for there before anything is called unreadable. */
+    try {
+      const list = JSON.parse(ghApi([`repos/${slug}/releases?per_page=100`]));
+      release = (Array.isArray(list) ? list : []).find((entry) => entry.tag_name === tag);
+      if (!release) throw error;
+    } catch (fallbackError) {
+      fail(`could not read release ${tag} from ${slug}: ${firstLine(fallbackError)}`);
+      return served;
+    }
   }
 
   if (release.tag_name !== tag) {

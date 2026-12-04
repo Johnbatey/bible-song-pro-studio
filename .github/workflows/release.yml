@@ -1,4 +1,4 @@
-# Publishes a release when a `v*` tag is pushed.
+# Builds a release when a `v*` tag is pushed, and stops at a draft.
 #
 # Three things have to exist for the in-app updater to work, and this workflow
 # is what guarantees all three on every tag:
@@ -12,11 +12,15 @@
 # green with no latest.yml, or with metadata pointing at an asset GitHub stored
 # under another name, and the only symptom is every installed copy quietly
 # failing to update. scripts/verify-release-updater-metadata.cjs runs after the
-# build and again against the draft release before it is published, so a bad
-# tag stays a draft instead of becoming the feed.
+# build and again against the draft release, so a bad tag leaves a draft that
+# nobody can install rather than the feed every installed copy reads.
 #
-# Building locally with `--publish always` still works, but it depends on
-# whoever runs it having a GH_TOKEN; a tag does not.
+# A tag never publishes. The draft carries the installers and their metadata,
+# the publish job holds it to what the runners uploaded, and a person publishes
+# it by hand: publishing is the one step a rerun cannot take back, and
+# `/releases/latest` — the check every installed copy makes — cannot see a
+# draft at all. Building locally with `--publish always` still publishes
+# directly, because whoever runs it is the person deciding to.
 #
 # The draft release is created first so the four build jobs upload into one
 # release instead of racing each other to create it.
@@ -76,7 +80,7 @@ jobs:
           fi
 
   build:
-    name: Build & publish (${{ matrix.name }})
+    name: Build & upload to the draft (${{ matrix.name }})
     needs: draft
     runs-on: ${{ matrix.os }}
     strategy:
@@ -130,17 +134,18 @@ jobs:
         run: npx electron-builder ${{ matrix.args }} --publish always
 
       # --publish always uploads before this runs, so the assets are already on
-      # the draft. That is fine: nothing becomes the update feed until the
-      # publish job flips the draft, and a failure here stops that job. This
-      # checks what this runner produced — latest.yml or latest-linux.yml, the
+      # the draft. That is fine: a draft is not something the app checks, and a
+      # failure here fails the run before the publish job reports the draft as
+      # ready. This checks what this runner produced — latest.yml or
+      # latest-linux.yml, the
       # sha512 and size it claims, the files it names, the Windows blockmap that a
       # differential update diffs against, and app-update.yml inside the package.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "${{ github.ref_name }}" --dist release --platform ${{ matrix.platform }} --require-blockmaps
 
-      # Kept so the publish job can hold the released feed against the one this
-      # runner actually wrote. The macOS feed is deleted at publish, so there is
-      # nothing to compare.
+      # Kept so the publish job can hold the draft's feed against the one this
+      # runner actually wrote. The macOS feed is deleted before it checks, so
+      # there is nothing to compare.
       - name: Keep the metadata this build produced
         if: matrix.platform != 'mac'
         uses: actions/upload-artifact@v4
@@ -165,7 +170,7 @@ jobs:
           path: release/asset-digests*.json
 
   publish:
-    name: Publish the release
+    name: Check the draft (publish by hand)
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -181,9 +186,19 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          repo=$(gh api repos/{owner}/{repo} --jq .full_name || true)
-          feed_id=$(gh api "repos/$repo/releases/tags/$TAG" \
-            --jq '.assets[] | select(.name == "latest-mac.yml") | .id' 2>/dev/null || true)
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          # A draft has no /releases/tags entry, and the id `gh release view
+          # --json assets` reports is the GraphQL node id, not the REST id a
+          # delete takes, so both the release and its assets come from the list
+          # endpoints — the only ones that answer for a draft.
+          release_id=$(gh api "repos/$repo/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\") | .id")
+          if [ -z "$release_id" ]; then
+            echo "No draft release for $TAG — nothing to drop."
+            exit 0
+          fi
+          feed_id=$(gh api "repos/$repo/releases/$release_id/assets" \
+            --jq '.[] | select(.name == "latest-mac.yml") | .id')
           if [ -z "$feed_id" ]; then
             echo "No latest-mac.yml on $TAG — nothing to drop."
             exit 0
@@ -206,20 +221,28 @@ jobs:
           path: built-metadata
           merge-multiple: true
 
-      # The same guard against the release the app will read from GitHub: every
-      # feed is there, every file it names was uploaded, any size it claims
-      # matches the bytes on GitHub, the downloads the app falls back to (both
-      # Mac DMGs, the .deb) exist under the names pickInstallerAsset() looks for,
-      # macOS carries no feed, and each feed is the one its build kept. A draft
-      # that fails here stays a draft.
+      # The same guard against the release the app will read from GitHub once a
+      # person publishes it: every feed is there, every file it names was
+      # uploaded, any size it claims matches the bytes on GitHub, the downloads
+      # the app falls back to (both Mac DMGs, the .deb) exist under the names
+      # pickInstallerAsset() looks for, macOS carries no feed, and each feed is
+      # the one its build kept. A failure fails the run and leaves the draft as
+      # it is.
       - name: Updater metadata is publishable
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --remote --built built-metadata --require-blockmaps
 
-      - name: Publish the draft
+      # Deliberately not `gh release edit --draft=false`: a tag build cannot
+      # undo a publish, and `/releases/latest` is what every installed copy
+      # checks, so going live is a person's decision. This job only says the
+      # draft is ready and names the command that publishes it.
+      - name: Leave the draft for a person to publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
-        run: gh release edit "$TAG" --draft=false --latest
+        run: |
+          set -euo pipefail
+          url=$(gh release view "$TAG" --json url --jq .url)
+          echo "::notice::$TAG is still a draft on $url — publish it with: gh release edit \"$TAG\" --draft=false --latest"
