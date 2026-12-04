@@ -1,11 +1,55 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const initSqlJs = require('sql.js');
 const { importBibleFile, getVersions, getChapter, deleteVersion, repairStoredBookNumbers } = require('../src/electron/bible-service.cjs');
 
 const userDir = path.join(__dirname, '../userData/bibles');
-const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST'];
+const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB'];
+
+/* An EasyWorship "Bible plugin": a header row, one books row and one zlib stream
+   per book. A verse's 8-byte verse_info record holds its place in the stream and
+   its length (characters, not bytes), then the verse, chapter, book and
+   translation numbers scaled by 4, 4, 4 and 2. The stream opens with the
+   translation id, and every verse ends with a space. */
+function buildEasyWorshipBible(SQL, { id, name, abbreviation, language, books }) {
+  /* Only what the reader reads: the header, book names and per-verse records. */
+  const db = new SQL.Database();
+  db.run('CREATE TABLE header (rowid INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, id INT8 NOT NULL, key INT8 NOT NULL, name TEXT NOT NULL, abbrev_name TEXT NOT NULL, lang_code TEXT NOT NULL, plugin_version INT8 NOT NULL, format_version INT8 NOT NULL, copyright TEXT NULL, license TEXT NULL);');
+  db.run('CREATE TABLE books (rowid INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, abbrev_name TEXT NOT NULL, alt_name TEXT NULL, book_info BLOB NULL, verse_info BLOB);');
+  db.run('CREATE TABLE streams (rowid INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, stream BLOB NOT NULL);');
+  db.run('INSERT INTO header (id, key, name, abbrev_name, lang_code, plugin_version, format_version) VALUES (?, 0, ?, ?, ?, 1, 1);',
+    [String(id), name, abbreviation, language]);
+
+  books.forEach((book, bookIndex) => {
+    const bookNumber = book.number || bookIndex + 1;
+    let stream = String.fromCharCode(0) + String.fromCharCode(id);
+    const verseInfo = [];
+    book.chapters.forEach((verses, chapterIndex) => {
+      verses.forEach((text, verseIndex) => {
+        const start = stream.length - 2;
+        const packed = start * 1024 + text.length + 1;
+        const verse = (verseIndex + 1) * 4;
+        verseInfo.push(
+          packed & 0xff, (packed >> 8) & 0xff, (packed >> 16) & 0xff, (packed >>> 24) & 0xff,
+          verse & 0xff,
+          ((chapterIndex + 1) * 4 + (verse >> 8)) & 0xff,
+          (bookNumber * 4) & 0xff,
+          (id * 2) & 0xff,
+        );
+        stream += text + ' ';
+      });
+    });
+    db.run('INSERT INTO books (name, abbrev_name, alt_name, verse_info) VALUES (?, ?, ?, ?);',
+      [book.name, book.name.slice(0, 3), book.altName || '', Uint8Array.from(verseInfo)]);
+    db.run('INSERT INTO streams (stream) VALUES (?);', [new Uint8Array(zlib.deflateSync(Buffer.from(stream, 'utf8')))]);
+  });
+
+  const bytes = Buffer.from(db.export());
+  db.close();
+  return bytes;
+}
 
 function cleanUserDataBibles() {
   if (!fs.existsSync(userDir)) return;
@@ -140,9 +184,68 @@ async function run() {
   assert.deepStrictEqual(legacy.localizedBookNames[0], { number: 9, code: '1SA', name: '1 Samuel' }, 'A stored English book name should recover its number');
   assert.deepStrictEqual(legacy.localizedBookNames[1], { number: 9, code: '1SA', name: 'サムエル記上' }, 'A stored local book name should recover its number from the language tables');
 
+  // Test 9: an EasyWorship .ewb plugin reads back verse by verse
+  const ewbPath = path.join(tmpDir, 'EWB_TEST.ewb');
+  fs.writeFileSync(ewbPath, buildEasyWorshipBible(SQL, {
+    id: 200,
+    name: 'EasyWorship Test Bible',
+    abbreviation: 'EWT',
+    language: 'EN',
+    books: [
+      {
+        name: 'Genesis',
+        chapters: [
+          ['In the beginning God created the heaven and the earth.', 'And the earth was without form, and void.'],
+          ['Thus the heavens and the earth were finished.'],
+        ],
+      },
+      { name: 'Kejadian', altName: 'Exodus', number: 2, chapters: [['Now these are the names.']] },
+    ],
+  }));
+  const resEwb = await importBibleFile({ filePath: ewbPath });
+  assert.strictEqual(resEwb.ok, true, 'EasyWorship import should succeed: ' + (resEwb.error || ''));
+  assert.strictEqual(resEwb.versionId, 'EWB_TEST');
+  assert.strictEqual(resEwb.versionName, 'EasyWorship Test Bible', 'the plugin names its translation');
+  const ewbMeta = getVersions().find((v) => v.id === 'EWB_TEST');
+  assert.ok(ewbMeta && ewbMeta.isUser, 'an imported plugin is a user version');
+  assert.strictEqual(ewbMeta.abbreviation, 'EWT', 'the plugin abbreviation is listed, not one guessed from the name');
+  assert.strictEqual(ewbMeta.language, 'en');
+  assert.deepStrictEqual(
+    getChapter('EWB_TEST', 'Genesis', 1).map((v) => v.text),
+    ['In the beginning God created the heaven and the earth.', 'And the earth was without form, and void.']);
+  assert.strictEqual(getChapter('EWB_TEST', 'Genesis', 1)[0].reference, 'Genesis 1:1');
+  assert.deepStrictEqual(getChapter('EWB_TEST', 'Genesis', 2).map((v) => v.text), ['Thus the heavens and the earth were finished.']);
+  const ewbSaved = JSON.parse(fs.readFileSync(path.join(userDir, 'EWB_TEST.json'), 'utf8'));
+  assert.deepStrictEqual(ewbSaved.localizedBookNames.find((b) => b.name === 'Kejadian'), { number: 2, code: 'EXO', name: 'Kejadian' });
+  assert.ok(getChapter('EWB_TEST', 'Exodus', 1).length === 1, 'an English name finds the book the plugin spells its own way');
+
+  // Test 10: a plugin named after a bundled translation is kept under its own id
+  const kjvEwbPath = path.join(tmpDir, 'KJV.ewb');
+  fs.writeFileSync(kjvEwbPath, buildEasyWorshipBible(SQL, {
+    id: 17,
+    name: 'King James Version',
+    abbreviation: 'KJV',
+    language: 'EN',
+    books: [{ name: 'Genesis', chapters: [['In the beginning the plugin text runs.']] }],
+  }));
+  const resKjvEwb = await importBibleFile({ filePath: kjvEwbPath });
+  assert.strictEqual(resKjvEwb.ok, true, 'KJV.ewb should import rather than be refused: ' + (resKjvEwb.error || ''));
+  assert.strictEqual(resKjvEwb.versionId, 'KJV_EWB');
+  assert.match(getChapter('KJV_EWB', 'Genesis', 1)[0].text, /plugin text/);
+  const resKjvEwbAgain = await importBibleFile({ filePath: kjvEwbPath });
+  assert.strictEqual(resKjvEwbAgain.exists, true);
+  assert.strictEqual(resKjvEwbAgain.versionId, 'KJV_EWB', 'a second import finds the copy, not the bundled text it shares a name with');
+
+  // Test 11: the older binary .ewb is refused with a reason, not handed to the JSON parser
+  const legacyEwbPath = path.join(tmpDir, 'LEGACY_EWB.ewb');
+  fs.writeFileSync(legacyEwbPath, Buffer.concat([Buffer.from('EasyWorship Bible Text'), Buffer.alloc(64)]));
+  const resLegacyEwb = await importBibleFile({ filePath: legacyEwbPath });
+  assert.strictEqual(resLegacyEwb.ok, false, 'the old binary format cannot be read');
+  assert.match(resLegacyEwb.error, /old EasyWorship Bible format/);
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   cleanUserDataBibles();
-  console.log('✓ Custom Bible import, SQLite import, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
+  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb import, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
 }
 
 run().catch((err) => {

@@ -2985,7 +2985,8 @@ app.whenReady().then(async () => {
       title: 'Import Bible Translation',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Bible Files (*.xml, *.osis, *.usfx, *.xmm, *.usfm, *.sfm, *.json, *.csv, *.sqlite, *.db)', extensions: ['xml', 'osis', 'usfx', 'xmm', 'usfm', 'sfm', 'json', 'csv', 'sqlite', 'db', 'bible'] },
+        { name: 'Bible Files (*.ewb, *.xml, *.osis, *.usfx, *.xmm, *.usfm, *.sfm, *.json, *.csv, *.sqlite, *.db)', extensions: ['ewb', 'xml', 'osis', 'usfx', 'xmm', 'usfm', 'sfm', 'json', 'csv', 'sqlite', 'db', 'bible'] },
+        { name: 'EasyWorship Bible Plugins (*.ewb)', extensions: ['ewb'] },
         { name: 'XML / OSIS / USFX / OpenSong (*.xml, *.osis, *.usfx, *.xmm)', extensions: ['xml', 'osis', 'usfx', 'xmm'] },
         { name: 'USFM Scripture Files (*.usfm, *.sfm)', extensions: ['usfm', 'sfm'] },
         { name: 'JSON & CSV Files (*.json, *.csv)', extensions: ['json', 'csv'] },

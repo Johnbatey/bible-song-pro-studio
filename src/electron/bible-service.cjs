@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { ALL_BOOKS } = require('./scripture-reference.cjs');
 const {
   CANONICAL_BOOKS,
@@ -265,18 +266,24 @@ function getAllVersionMeta() {
         const existing = metaList.find((m) => m.id.toLowerCase() === baseId.toLowerCase());
         if (!existing) {
           let metaName = baseId;
+          let metaAbbreviation = '';
+          let metaLanguage = '';
           const filePath = path.join(userDir, file);
           try {
             if (file.endsWith('.json')) {
               const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
               if (parsed && parsed.name) metaName = parsed.name;
+              /* An EasyWorship import knows its own abbreviation and language;
+                 without them a Thai or Chinese name shortens to gibberish. */
+              if (parsed && parsed.abbreviation) metaAbbreviation = String(parsed.abbreviation).trim();
+              if (parsed && parsed.language) metaLanguage = String(parsed.language).trim();
             }
           } catch (_) {}
           metaList.push({
             id: baseId,
             name: metaName,
-            abbreviation: shortenBibleVersionName(metaName || baseId),
-            language: 'en',
+            abbreviation: metaAbbreviation || shortenBibleVersionName(metaName || baseId),
+            language: metaLanguage || 'en',
             file,
             type: file.endsWith('.xml') ? 'xml' : 'json',
             isUser: true,
@@ -445,6 +452,111 @@ function bookNameForNumber(value) {
   return canonical ? canonical.name : '';
 }
 
+/* ── EasyWorship bibles ───────────────────────────────────
+ * EasyWorship keeps a translation in a "Bible plugin": since EasyWorship 6 an
+ * SQLite file with a header row, a books row and a zlib stream per book. Each
+ * verse owns an 8-byte record in books.verse_info: the position of the verse in
+ * the decompressed stream (bits 10 and up) above its length, then the verse,
+ * chapter, book and translation numbers multiplied by 4, 4, 4 and 2. Positions
+ * count characters, not bytes, so the stream is decoded to a string before it is
+ * sliced. A 19-bit position is more than any stream needs, and the bits above it
+ * carry noise in some plugins. */
+const EWB_STREAM_PREFIX = 2;
+const EWB_POSITION_MASK = 0x7ffff;
+
+/** The next chapter after `previous` that the record's chapter byte can mean. */
+function ewbNextChapter(chapterLow, previous) {
+  let packed = chapterLow + 256 * Math.floor((previous * 4) / 256);
+  while (packed <= previous * 4) packed += 256;
+  const chapter = packed >>> 2;
+  /* A plugin that drops a whole chapter must not push every later verse into
+     the wrong one: a jump of more than a few is a bad byte, not a gap. */
+  return chapter > previous + 5 ? previous + 1 : chapter;
+}
+
+function ewbChapterText(verseInfo, streamText) {
+  const records = [];
+  for (let at = 0; at + 8 <= verseInfo.length; at += 8) {
+    const packed = (verseInfo[at] | (verseInfo[at + 1] << 8)
+      | (verseInfo[at + 2] << 16) | (verseInfo[at + 3] << 24)) >>> 0;
+    const versePacked = verseInfo[at + 4] + ((verseInfo[at + 5] & 0x03) << 8);
+    records.push({
+      start: ((packed >>> 10) & EWB_POSITION_MASK) + EWB_STREAM_PREFIX,
+      verse: versePacked >>> 2,
+      chapterLow: (verseInfo[at + 5] - (versePacked >>> 8)) & 0xff,
+    });
+  }
+
+  const chapters = {};
+  let chapter = 0;
+  let chapterLow = -1;
+  records.forEach((record, index) => {
+    if (!chapter || record.chapterLow !== chapterLow) {
+      chapter = chapter ? ewbNextChapter(record.chapterLow, chapter) : Math.max(1, record.chapterLow >>> 2);
+      chapterLow = record.chapterLow;
+    }
+    /* The next verse's position ends this one, and the last runs to the end of
+       the stream. The record's own length is no help: EasyWorship lets it
+       overflow into the position bits on verses longer than 1023 characters. */
+    const end = index + 1 < records.length ? records[index + 1].start : streamText.length;
+    const text = streamText.slice(record.start, Math.max(record.start, end)).replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if (!chapters[chapter]) chapters[chapter] = {};
+    chapters[chapter][String(Math.max(1, record.verse))] = text;
+  });
+  return chapters;
+}
+
+function parseEasyWorshipTables(db, fallbackName) {
+  const header = sqliteRows(db, 'SELECT * FROM header LIMIT 1')[0] || {};
+  const streams = new Map();
+  sqliteRows(db, 'SELECT rowid, stream FROM streams').forEach((row) => {
+    streams.set(Number(row.rowid), row.stream);
+  });
+
+  const bibleData = {};
+  const localizedBookNames = [];
+  const bookRows = sqliteRows(db, 'SELECT rowid, name, alt_name, verse_info FROM books ORDER BY rowid');
+  bookRows.forEach((row) => {
+    const bookRowId = Number(row.rowid);
+    const verseInfo = row.verse_info;
+    const stream = streams.get(bookRowId);
+    if (!verseInfo || !stream) return;
+
+    const rawName = String(row.name || '').trim();
+    /* alt_name holds the English name of a localized plugin, which is what
+       places the book in the canon when the name itself is Thai or Serbian. */
+    const canonical = matchCanonicalBook(String(row.alt_name || ''))
+      || matchCanonicalBook(rawName)
+      || (bookRowId >= 1 && bookRowId <= CANONICAL_BOOKS.length ? CANONICAL_BOOKS[bookRowId - 1] : null);
+    const bookName = rawName || (canonical ? canonical.name : `Book ${bookRowId}`);
+
+    let chapters = {};
+    try {
+      chapters = ewbChapterText(verseInfo, zlib.inflateSync(Buffer.from(stream)).toString('utf8'));
+    } catch (_) {
+      return; /* a stream this engine cannot inflate is not a reason to fail the import */
+    }
+    if (!Object.keys(chapters).length) return;
+
+    /* The bilingual view pairs on the canonical number, so a localized name has
+       to be recorded with it or the pairing falls back to book order. */
+    if (canonical && fold(bookName) !== fold(canonical.name)) {
+      localizedBookNames.push({ number: canonical.number, code: canonical.code, name: bookName });
+    }
+    bibleData[bookName] = chapters;
+  });
+
+  return {
+    format: 'easyworship',
+    name: String(header.name || '').trim() || fallbackName,
+    abbreviation: String(header.abbrev_name || '').trim(),
+    language: String(header.lang_code || '').trim().toLowerCase(),
+    bibleData,
+    localizedBookNames,
+  };
+}
+
 async function parseSqliteBibleFile(buffer, fallbackName) {
   const SQL = await loadSqlEngine();
   const db = new SQL.Database(buffer);
@@ -452,6 +564,11 @@ async function parseSqliteBibleFile(buffer, fallbackName) {
     const tables = sqliteRows(db, "SELECT name FROM sqlite_master WHERE type='table'")
       .map((row) => String(row.name || ''))
       .filter(Boolean);
+    /* EasyWorship's own plugin tables are not a verse table, so they are read
+       by their own reader before the generic one looks and gives up. */
+    if (['header', 'books', 'streams'].every((table) => tables.includes(table))) {
+      return parseEasyWorshipTables(db, fallbackName);
+    }
     const verseTable = tables.find((table) => {
       const cols = sqliteColumns(db, table);
       return cols.includes('chapter') && cols.includes('verse')
@@ -525,6 +642,9 @@ async function importBibleFile({ filePath, overwrite = false }) {
   const ext = path.extname(filePath).toLowerCase();
   let baseId = path.basename(filePath, ext).replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase() || 'CUSTOM';
   let versionName = baseId;
+  let abbreviation = '';
+  let language = '';
+  let easyWorship = false;
   let booksData = {};
   let localizedBookNames = [];
 
@@ -533,8 +653,18 @@ async function importBibleFile({ filePath, overwrite = false }) {
     if (isSqliteDatabase(buffer)) {
       const res = await parseSqliteBibleFile(buffer, baseId);
       versionName = res.name || baseId;
+      abbreviation = res.abbreviation || '';
+      language = res.language || '';
+      easyWorship = res.format === 'easyworship';
       booksData = res.bibleData;
       localizedBookNames = res.localizedBookNames;
+    } else if (ext === '.ewb') {
+      /* EasyWorship 2009 and the paid plugins keep scripture in a closed binary
+         container; only the SQLite plugins the newer versions save can be read. */
+      return {
+        ok: false,
+        error: 'That .ewb file is in the old EasyWorship Bible format, which cannot be read. EasyWorship 6 and later save the .ewb this app imports, and XML, USFM and JSON Bibles work too.',
+      };
     } else if (ext === '.db' || ext === '.sqlite' || ext === '.sqlite3') {
       /* The picker offers these extensions, so a database that is not SQLite has
          to say so rather than be handed to a JSON parser. */
@@ -572,13 +702,23 @@ async function importBibleFile({ filePath, overwrite = false }) {
      saw (the bundled KJV wins), leaving a file the operator could not use or
      delete. Refuse it and say what to do instead. */
   const idCollision = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase());
-  if (idCollision && !idCollision.isUser) {
-    return {
-      ok: false,
-      error: `"${idCollision.name}" is a built-in translation, so a file cannot be added under the id ${baseId}. Save it as ${baseId}_Custom (or any other name) and import it again.`,
-    };
+  const collidedWithBundled = Boolean(idCollision && !idCollision.isUser);
+  if (collidedWithBundled) {
+    if (!easyWorship) {
+      return {
+        ok: false,
+        error: `"${idCollision.name}" is a built-in translation, so a file cannot be added under the id ${baseId}. Save it as ${baseId}_Custom (or any other name) and import it again.`,
+      };
+    }
+    /* An EasyWorship plugin is named after its translation, so the likeliest
+       file to import is the one whose id the bundled text already owns. Both
+       can be kept, under a suffixed id, instead of refusing the file. */
+    baseId = `${baseId}_EWB`;
   }
-  const existing = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase() || m.name.toLowerCase() === versionName.toLowerCase());
+  const existing = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase()
+    /* A suffixed plugin shares its name with the bundled translation, so
+       matching on that name would point at the wrong version. */
+    || (!collidedWithBundled && m.name.toLowerCase() === versionName.toLowerCase()));
 
   if (existing && !overwrite) {
     return {
@@ -592,7 +732,7 @@ async function importBibleFile({ filePath, overwrite = false }) {
 
   const userDir = getUserBibleDir();
   const targetPath = path.join(userDir, `${baseId}.json`);
-  const abbr = shortenBibleVersionName(versionName || baseId);
+  const abbr = abbreviation || shortenBibleVersionName(versionName || baseId);
   const payload = {
     id: baseId,
     name: versionName,
@@ -600,6 +740,7 @@ async function importBibleFile({ filePath, overwrite = false }) {
     books: booksData,
     localizedBookNames,
   };
+  if (language) payload.language = language;
 
   fs.writeFileSync(targetPath, JSON.stringify(payload, null, 2), 'utf8');
   cache = null;
