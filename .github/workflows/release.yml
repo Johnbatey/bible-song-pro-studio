@@ -22,6 +22,14 @@
 # draft at all. Building locally with `--publish always` still publishes
 # directly, because whoever runs it is the person deciding to.
 #
+# A tag that is already published never gets a second build. The build jobs
+# upload with `--publish always`, and GitHub replaces an asset of the same name,
+# so attaching to a published release would swap the installers people are
+# downloading — and deleting its feed along with them. The draft job stops
+# instead, and `scripts/verify-release-guard.cjs` runs that step against a fake
+# gh so the refusal cannot be quietly dropped. Only a draft is attached to: it
+# is what an earlier run of the same tag left, and nothing reads one.
+#
 # The draft release is created first so the four build jobs upload into one
 # release instead of racing each other to create it.
 
@@ -66,8 +74,12 @@ jobs:
         run: |
           set -euo pipefail
           notes="RELEASE_NOTES_${TAG}.md"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — the build jobs will attach to it."
+          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$state" != "true" ]; then
+              echo "::error::$TAG is already published. A tag build uploads with --publish always, and GitHub replaces assets of the same name, so attaching to it would overwrite the installers on a release people are downloading. Nothing was built. Tag a new version, or delete the published release first if it really is being replaced."
+              exit 1
+            fi
+            echo "Release $TAG is a draft — the build jobs will attach to it."
           elif [ -f "$notes" ]; then
             gh release create "$TAG" --draft \
               --title "Bible Song Pro Studio $TAG" \

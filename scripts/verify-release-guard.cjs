@@ -407,6 +407,22 @@ const buildFakeGh = (tmp) => {
       '#!/bin/bash',
       'args="$*"',
       'case "$args" in',
+      /* The draft job's two calls: whether a release for the tag exists and what
+         state it is in, then the create a first push of the tag makes. The
+         state is what the step decides on, so the case supplies it. */
+      '  release\\ view*)',
+      '    case "${BSP_RELEASE_STATE:-absent}" in',
+      '      absent) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;',
+      '      draft) state=true ;;',
+      '      published) state=false ;;',
+      '      *) echo "fake gh: unknown BSP_RELEASE_STATE $BSP_RELEASE_STATE" >&2; exit 1 ;;',
+      '    esac',
+      '    if printf "%s" "$args" | grep -q -- "--jq"; then echo "$state"; else echo "Bible Song Pro Studio $TAG"; fi',
+      '    ;;',
+      '  release\\ create*)',
+      '    printf "%s\\n" "$args" >> "$BSP_CREATE_LOG"',
+      '    echo "https://github.com/Johnbatey/bible-song-pro-studio/releases/tag/$TAG"',
+      '    ;;',
       /* The drop step in release.yml speaks REST — .full_name, the release list
          filtered by --jq, that release's asset list, and a delete by the
          numeric asset id — and a delete that carries a node id is what GitHub
@@ -692,6 +708,85 @@ function runDropStep(tmp, remote) {
   return results;
 }
 
+/* The draft job's own shell, lifted from release.yml the same way: a tag whose
+   release is already published has to stop the run before a single build job
+   starts, because those upload with --publish always and GitHub replaces an
+   asset of the same name — the installers people are downloading. A tag that is
+   still a draft is the one case that may attach, and a tag with no release at
+   all creates the draft the builds upload into. */
+function runDraftStep(tmp, remote) {
+  const createLog = path.join(tmp, 'remote/created-releases.log');
+  const script = workflowStepScript(
+    path.join(ROOT, '.github', 'workflows', 'release.yml'),
+    'Create the draft release',
+  );
+  const run = (state) => {
+    text(createLog, '');
+    const result = spawnSync('bash', ['-c', script], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${remote.bin}${path.delimiter}${process.env.PATH}`,
+        TAG,
+        BSP_RELEASE_STATE: state,
+        BSP_CREATE_LOG: slashes(createLog),
+      },
+    });
+    return {
+      status: result.status,
+      output: `${result.stdout || ''}${result.stderr || ''}`.trim(),
+      created: fs.readFileSync(createLog, 'utf8').trim(),
+    };
+  };
+
+  const results = [];
+  const add = (name, problems) => results.push({ name, passed: problems.length === 0, detail: problems.join(' | ') });
+
+  const absent = run('absent');
+  const createdDraft = [];
+  if (absent.status !== 0) {
+    createdDraft.push(`the run exited ${absent.status}: ${absent.output}`);
+  }
+  if (!/release create v[0-9.]+ --draft/.test(absent.created)) {
+    createdDraft.push(`no draft was created: ${absent.created || '(no gh release create call)'}`);
+  }
+  if (!/--notes-file RELEASE_NOTES_v[0-9.]+\.md/.test(absent.created)) {
+    createdDraft.push(`the notes the app shows in its update dialog were not passed: ${absent.created}`);
+  }
+  add('the draft step creates a draft for a tag with no release', createdDraft);
+
+  const draft = run('draft');
+  const attaching = [];
+  if (draft.status !== 0) {
+    attaching.push(`the run exited ${draft.status}: ${draft.output}`);
+  }
+  if (!/is a draft — the build jobs will attach to it/.test(draft.output)) {
+    attaching.push(`the step did not say it attaches to the draft: ${draft.output}`);
+  }
+  if (draft.created) {
+    attaching.push(`the step created a second release: ${draft.created}`);
+  }
+  add('the draft step attaches to a release that is still a draft', attaching);
+
+  const published = run('published');
+  const refused = [];
+  if (published.status === 0) {
+    refused.push('the step succeeded against a published release, so the build jobs would have overwritten it');
+  }
+  if (!/::error::v[0-9.]+ is already published/.test(published.output)) {
+    refused.push(`the step did not report the refusal as an error: ${published.output}`);
+  }
+  if (/attach to it/.test(published.output)) {
+    refused.push(`the step still said it would attach: ${published.output}`);
+  }
+  if (published.created) {
+    refused.push(`the step tried to create a release: ${published.created}`);
+  }
+  add('the draft step refuses a tag whose release is already published', refused);
+
+  return results;
+}
+
 function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-release-guard-'));
   try {
@@ -768,6 +863,7 @@ function main() {
 
     const results = cases.map((testCase) => ({ name: testCase.name, ...runCase(testCase, remote) }));
     results.push(...runDropStep(tmp, remote));
+    results.push(...runDraftStep(tmp, remote));
 
     const failures = [];
     for (const result of results) {
@@ -791,7 +887,9 @@ function main() {
         'drift fail; a draft read from the release list passes, while one that still carries ' +
         'the macOS feed, or that neither lookup serves, fails; and the drop step in release.yml ' +
         'deletes that feed through its REST lookup, then finds nothing to drop, and warns ' +
-        'rather than failing when the delete is refused.',
+        'rather than failing when the delete is refused; and the draft step creates a draft for a ' +
+        'new tag, attaches to one that is still a draft, and refuses a tag whose release is already ' +
+        'published, so re-pushing a tag cannot overwrite live installers.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
