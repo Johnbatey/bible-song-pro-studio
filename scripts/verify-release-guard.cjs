@@ -300,6 +300,14 @@ const buildFakeGh = (tmp) => {
      feeds declare a sha512 for, the AppImage is the one with the embedded map. */
   fs.writeFileSync(path.join(assets, 'win.exe'), ZEROS);
   fs.writeFileSync(path.join(assets, 'deb.bin'), ZEROS);
+  /* The two Mac downloads as GitHub would serve them, for the case where GitHub
+     reports no digest of its own and the guard has to hash the upload: 30 and 31
+     are the bytes the build recorded, 32 the x64 DMG with one byte changed. */
+  fs.writeFileSync(path.join(assets, 'mac-arm64.dmg'), ZEROS);
+  fs.writeFileSync(path.join(assets, 'mac-x64.dmg'), ZEROS);
+  const swappedDmg = Buffer.alloc(ZEROS.length);
+  swappedDmg[0] = 1;
+  fs.writeFileSync(path.join(assets, 'mac-x64-swapped.dmg'), swappedDmg);
   /* A Windows feed whose sha512 is well formed and simply wrong for the upload. */
   text(
     path.join(assets, '5.yml'),
@@ -390,6 +398,24 @@ const buildFakeGh = (tmp) => {
       ),
     ),
   );
+  /* GitHub reports no digest of its own for the Mac downloads (the field is
+     nullable). The build's record still holds them to their bytes, so they have
+     to be hashed from the upload rather than declared unverifiable — and the
+     same release with x64's bytes swapped has to be caught by that hash. */
+  text(
+    path.join(tmp, 'remote/mac-no-digest.json'),
+    release(
+      released.map((asset) => (asset.name.endsWith('.dmg') ? { ...asset, digest: null } : asset)),
+    ),
+  );
+  text(
+    path.join(tmp, 'remote/mac-no-digest-swapped.json'),
+    release(
+      released.map((asset) =>
+        asset.name === safeName('mac-x64.dmg') ? { ...asset, id: 32, digest: null } : asset,
+      ),
+    ),
+  );
   text(
     path.join(tmp, 'remote/win-replaced.json'),
     release(
@@ -456,6 +482,12 @@ const buildFakeGh = (tmp) => {
       `  *releases/assets/22*) cat "${assets}/deb.bin" ;;`,
       `  *releases/assets/78*) cat "${assets}/win.blockmap" ;;`,
       `  *releases/assets/79*) cat "${assets}/win-bad.blockmap" ;;`,
+      /* Served whole, for the case where GitHub reports no digest and the guard
+         hashes the upload instead. These come before the 3* arm below, which
+         would otherwise read 30 and 31 as the Linux feed. */
+      `  *releases/assets/30*) cat "${assets}/mac-arm64.dmg" ;;`,
+      `  *releases/assets/31*) cat "${assets}/mac-x64.dmg" ;;`,
+      `  *releases/assets/32*) cat "${assets}/mac-x64-swapped.dmg" ;;`,
       `  *releases/assets/1*) cat "${assets}/1.yml" ;;`,
       `  *releases/assets/5*) cat "${assets}/5.yml" ;;`,
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
@@ -532,6 +564,8 @@ const buildFakeGh = (tmp) => {
     winWrongSha: path.join(tmp, 'remote/win-wrong-sha.json'),
     winReplaced: path.join(tmp, 'remote/win-replaced.json'),
     macReplaced: path.join(tmp, 'remote/mac-replaced.json'),
+    macNoDigest: path.join(tmp, 'remote/mac-no-digest.json'),
+    macNoDigestSwapped: path.join(tmp, 'remote/mac-no-digest-swapped.json'),
     listDraft: path.join(tmp, 'remote/list-draft.json'),
     listWithMacFeed: path.join(tmp, 'remote/list-with-mac-feed.json'),
     listEmpty: path.join(tmp, 'remote/list-empty.json'),
@@ -842,6 +876,10 @@ function main() {
         { name: 'remote upload whose bytes do not match the declared sha512', args: ['--tag', TAG, '--remote'], exit: 1, expect: /hashes to .* but its feed declares/, release: remote.winWrongSha },
         { name: 'remote installer replaced after the build fails against the recorded digest', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 1, expect: /is not the file this build wrote/, release: remote.winReplaced },
         { name: 'remote .dmg replaced after the build fails against the recorded digest', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 1, expect: /is not the file this build wrote/, release: remote.macReplaced },
+        /* A null digest on GitHub is not the build's fault, and the DMG is still
+           checkable, so it is downloaded and hashed instead of failing. */
+        { name: 'remote .dmg GitHub reports no digest for is hashed from the upload', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.macNoDigest },
+        { name: 'remote .dmg with no digest on GitHub whose upload was swapped fails', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 1, expect: /is not the file this build wrote/, release: remote.macNoDigestSwapped },
         { name: 'build with no .dmg digest fails at publish', args: ['--tag', TAG, '--remote', '--built', fixtures.builtNoDmg], exit: 1, expect: /has no digest in the build's record/, release: remote.good },
         { name: 'remote blockmap that does not cover the installer warns without the flag', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.winBlockmapShort },
         { name: 'remote blockmap that does not cover the installer fails with --require-blockmaps', args: ['--tag', TAG, '--remote', '--require-blockmaps'], exit: 1, expect: /covers 4095 bytes but the installer is 4096/, release: remote.winBlockmapShort },
@@ -883,7 +921,8 @@ function main() {
         'nothing is expected while differential is off, a .deb is never asked for one, and a ' +
         'macOS feed, a released feed that differs from the build, an upload whose bytes do not ' +
         'hash to its feed or to the digest the build recorded, a .dmg with no digest in that ' +
-        'record, missing feeds, bad sha512, unknown installers, a wrong owner and version ' +
+        'record, a .dmg GitHub reports no digest of its own for (hashed from the upload, so only ' +
+        'swapped bytes fail), missing feeds, bad sha512, unknown installers, a wrong owner and version ' +
         'drift fail; a draft read from the release list passes, while one that still carries ' +
         'the macOS feed, or that neither lookup serves, fails; and the drop step in release.yml ' +
         'deletes that feed through its REST lookup, then finds nothing to drop, and warns ' +

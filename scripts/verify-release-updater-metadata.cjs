@@ -508,39 +508,63 @@ function readDigestRecord(dir) {
   return Object.keys(merged).length ? merged : null;
 }
 
-/* The upload's bytes against the feed's sha512. The file is streamed straight to
-   disk through gh api — no buffer large enough to matter — hashed in chunks, and
-   deleted whatever happens. Returns what is wrong, or null when they agree. */
-function uploadedSha512Problem(slug, asset, declared) {
+/* An upload streamed straight to disk through gh api — no buffer large enough to
+   matter — so a hash of the bytes GitHub actually stored can be read off it. The
+   caller removes the directory it returns, whatever happens. */
+function fetchUpload(slug, asset) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-guard-asset-'));
   const file = path.join(dir, 'asset');
+  let result;
+  const fd = fs.openSync(file, 'w');
   try {
-    let result;
-    const fd = fs.openSync(file, 'w');
-    try {
-      /* The same command ghApi uses: a fake gh here is reached through bash
-         too, or this stream would go to the real gh and refuse to run. */
-      const { command, argv } = ghCommand([
-        'api',
-        '-H',
-        'Accept: application/octet-stream',
-        `repos/${slug}/releases/assets/${asset.id}`,
-      ]);
-      result = spawnSync(command, argv, {
-        stdio: ['ignore', fd, 'pipe'],
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-      });
-    } finally {
-      fs.closeSync(fd);
-    }
+    /* The same command ghApi uses: a fake gh here is reached through bash
+       too, or this stream would go to the real gh and refuse to run. */
+    const { command, argv } = ghCommand([
+      'api',
+      '-H',
+      'Accept: application/octet-stream',
+      `repos/${slug}/releases/assets/${asset.id}`,
+    ]);
+    result = spawnSync(command, argv, {
+      stdio: ['ignore', fd, 'pipe'],
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+    });
+  } finally {
+    fs.closeSync(fd);
+  }
 
-    if (result.error) return `could not be downloaded to hash it (${firstLine(result.error)})`;
-    if (result.status !== 0) return `could not be downloaded to hash it (${firstLine(result.stderr)})`;
+  if (result.error) return { dir, problem: `could not be downloaded to hash it (${firstLine(result.error)})` };
+  if (result.status !== 0) {
+    return { dir, problem: `could not be downloaded to hash it (${firstLine(result.stderr)})` };
+  }
+  return { dir, file };
+}
 
+/* The upload's bytes against the feed's sha512. */
+function uploadedSha512Problem(slug, asset, declared) {
+  const { dir, file, problem } = fetchUpload(slug, asset);
+  try {
+    if (problem) return problem;
     const actual = hashFile(file).sha512;
     if (actual === declared) return null;
     return `hashes to ${actual} but its feed declares ${declared}`;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/* The same for the one asset GitHub may report no digest of its own for: the
+   field is nullable, and a .dmg has no feed to fall back on, so the bytes are
+   hashed against the sha256 the build recorded rather than the DMG going out
+   unverified. */
+function uploadedSha256Problem(slug, asset, recorded) {
+  const { dir, file, problem } = fetchUpload(slug, asset);
+  try {
+    if (problem) return problem;
+    const actual = hashFile(file).sha256;
+    if (actual === recorded) return null;
+    return `hashes to ${actual} but the build recorded ${recorded}`;
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -947,7 +971,7 @@ function checkRemote(tag, requireBlockmaps, digestRecord) {
       fail(`${tag} has no ${arch} .dmg, so those Macs find no download`);
       continue;
     }
-    const problem = dmgDigestProblem(byName.get(dmg), tag, digestRecord);
+    const problem = dmgDigestProblem(slug, byName.get(dmg), tag, digestRecord);
     if (problem) fail(problem);
   }
 
@@ -959,7 +983,7 @@ function checkRemote(tag, requireBlockmaps, digestRecord) {
    missing from the record is fatal too, because then nothing verifies it. Without
    a record (a bare --remote, e.g. against a release that predates this) there is
    nothing to compare against, and saying so is better than a false pass. */
-function dmgDigestProblem(asset, tag, digestRecord) {
+function dmgDigestProblem(slug, asset, tag, digestRecord) {
   const name = String(asset?.name || '');
   const stored = String(asset?.digest || '');
   const recorded = digestRecord ? digestRecord[name] : null;
@@ -976,9 +1000,27 @@ function dmgDigestProblem(asset, tag, digestRecord) {
   }
 
   if (digestRecord) {
+    if (!recorded) {
+      return (
+        `${name} on ${tag} has no digest in the build's record, so nothing verifies the DMG ` +
+        'a Mac downloads.'
+      );
+    }
+
+    /* GitHub reported no digest of its own for this asset — the field is
+       nullable — so the upload is hashed instead of the DMG being called
+       unverified: the record still holds it to the bytes this build wrote. */
+    const problem = uploadedSha256Problem(slug, asset, recorded);
+    if (!problem) {
+      note(
+        `${name} on ${tag} has no digest of its own on GitHub, so it was downloaded and ` +
+        'its bytes are the ones the build recorded',
+      );
+      return null;
+    }
     return (
-      `${name} on ${tag} has no digest in the build's record, so nothing verifies the DMG ` +
-      'a Mac downloads.'
+      `${name} on ${tag} is not the file this build wrote: ${problem}. ` +
+      'A Mac install would download it and mount it.'
     );
   }
 
