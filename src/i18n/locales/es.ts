@@ -1107,5 +1107,5 @@ export const es: MessageCatalog = {
   'theme.openColorPicker': "Haz clic para abrir el selector de color",
   'theme.previewTooSmall': "Demasiado pequeño · {px} px",
   'theme.previewTooSmallDetail': "El ajuste automático redujo este pasaje a {px} px para mantenerlo en el marco de 1920×1080 — por debajo de los {floor} px que se leen al fondo de la sala. Usa un pasaje más corto.",
-  'theme.previewTooSmallTheme': "El tamaño de fuente del tema pone este versículo a {px} px en la salida 1920×1080 — por debajo de los {floor} px que se leen al fondo de la sala. Sube el tamaño de fuente.",
+  'theme.previewTooSmallTheme': "El tamaño de fuente del tema deja este versículo en {px} px en la salida 1920×1080 — por debajo de los {floor} px que se leen al fondo de la sala. Sube el tamaño de fuente.",
 };
