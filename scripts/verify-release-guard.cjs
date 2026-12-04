@@ -330,6 +330,17 @@ const buildFakeGh = (tmp) => {
     path.join(tmp, 'remote/with-mac-feed.json'),
     release([...released, { name: FEEDS.mac, id: 3 }]),
   );
+  /* A tag build leaves a draft, and /releases/tags answers only for a
+     published release, so the same two releases are also served the way the
+     guard reads a draft: through the list endpoint, one with the feed the
+     publish job drops and one still carrying it. */
+  const listed = (releaseJson) => JSON.stringify([JSON.parse(releaseJson)]);
+  text(path.join(tmp, 'remote/list-draft.json'), listed(release(released)));
+  text(
+    path.join(tmp, 'remote/list-with-mac-feed.json'),
+    listed(release([...released, { name: FEEDS.mac, id: 3 }])),
+  );
+  text(path.join(tmp, 'remote/list-empty.json'), '[]');
   text(
     path.join(tmp, 'remote/missing-installer.json'),
     release(released.filter((asset) => asset.name !== safeName('win-x64.exe'))),
@@ -412,7 +423,19 @@ const buildFakeGh = (tmp) => {
       `  *releases/assets/2*) cat "${assets}/2.yml" ;;`,
       `  *releases/assets/3*) cat "${assets}/3.yml" ;;`,
       `  *releases/assets/4*) cat "${assets}/4.yml" ;;`,
-      `  *releases/tags/*) cat "\${BSP_RELEASE_JSON}" ;;`,
+      /* The list endpoint, the only one that answers for a draft, and a tag
+         lookup that can 404 the way GitHub's does for one: the guard's
+         fallback is then exercised rather than assumed. */
+      '  *releases?per_page*)',
+      '    if [ -n "${BSP_RELEASE_LIST_JSON:-}" ]; then cat "$BSP_RELEASE_LIST_JSON"; else echo "[]"; fi',
+      '    ;;',
+      '  *releases/tags/*)',
+      '    if [ -n "${BSP_RELEASE_TAGS_MISSING:-}" ]; then',
+      '      echo "gh: Not Found (HTTP 404)" >&2',
+      '      exit 1',
+      '    fi',
+      '    cat "$BSP_RELEASE_JSON"',
+      '    ;;',
       '  *) echo "fake gh: unexpected arguments: $args" >&2; exit 1 ;;',
       'esac',
       '',
@@ -431,6 +454,9 @@ const buildFakeGh = (tmp) => {
     winWrongSha: path.join(tmp, 'remote/win-wrong-sha.json'),
     winReplaced: path.join(tmp, 'remote/win-replaced.json'),
     macReplaced: path.join(tmp, 'remote/mac-replaced.json'),
+    listDraft: path.join(tmp, 'remote/list-draft.json'),
+    listWithMacFeed: path.join(tmp, 'remote/list-with-mac-feed.json'),
+    listEmpty: path.join(tmp, 'remote/list-empty.json'),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -438,10 +464,14 @@ const buildFakeGh = (tmp) => {
 /* --- cases --------------------------------------------------------------- */
 function runCase(testCase, remote) {
   const env = { ...process.env };
-  if (remote && testCase.release) {
+  if (remote && (testCase.release || testCase.list || testCase.tagsMissing)) {
     env.PATH = `${remote.bin}${path.delimiter}${process.env.PATH}`;
-    env.BSP_RELEASE_JSON = testCase.release;
   }
+  if (remote && testCase.release) env.BSP_RELEASE_JSON = testCase.release;
+  /* A draft is served by the list endpoint only, and a case says which of the
+     two lookups answers rather than the shim guessing from the tag. */
+  if (remote && testCase.list) env.BSP_RELEASE_LIST_JSON = testCase.list;
+  if (remote && testCase.tagsMissing) env.BSP_RELEASE_TAGS_MISSING = '1';
   const guard = testCase.guard || GUARD;
   const result = spawnSync(process.execPath, [guard, ...testCase.args], { encoding: 'utf8', env });
   const complaints = `${result.stdout || ''}${result.stderr || ''}`
@@ -535,6 +565,13 @@ function main() {
         { name: 'released feeds match the copies the build kept', args: ['--tag', TAG, '--remote', '--built', fixtures.built], exit: 0, release: remote.good },
         { name: 'released feed replaced by another upload', args: ['--tag', TAG, '--remote', '--built', fixtures.builtChanged], exit: 1, release: remote.good },
         { name: '--built directory with no feeds in it', args: ['--tag', TAG, '--remote', '--built', fixtures.builtEmpty], exit: 1, release: remote.good },
+        /* The draft a tag build leaves is not served by /releases/tags at all,
+           so these three cases are the new lookup: read from the release list
+           it passes, and the feed the publish job drops is read from that same
+           list, so a run where the drop did not happen has to go red. */
+        { name: 'draft the tag endpoint cannot serve is read from the release list', args: ['--tag', TAG, '--remote'], exit: 0, tagsMissing: true, list: remote.listDraft },
+        { name: 'draft read from the release list that still carries the macOS feed', args: ['--tag', TAG, '--remote'], exit: 1, expect: /still carries a latest-mac\.yml/, tagsMissing: true, list: remote.listWithMacFeed },
+        { name: 'draft neither the tag endpoint nor the release list serves', args: ['--tag', TAG, '--remote'], exit: 1, expect: /could not read release/, tagsMissing: true, list: remote.listEmpty },
       );
     } else {
       console.log('note  remote cases skipped: the fake gh shim is a POSIX script');
@@ -560,7 +597,8 @@ function main() {
         'macOS feed, a released feed that differs from the build, an upload whose bytes do not ' +
         'hash to its feed or to the digest the build recorded, a .dmg with no digest in that ' +
         'record, missing feeds, bad sha512, unknown installers, a wrong owner and version ' +
-        'drift fail.',
+        'drift fail; and a draft read from the release list passes, while one that still ' +
+        'carries the macOS feed, or that neither lookup serves, fails.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
