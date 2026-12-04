@@ -112,6 +112,7 @@ const { createSettingsService } = require('./settings-service.cjs');
 const { createDeepgramService } = require('./deepgram-service.cjs');
 const { createObsService } = require('./obs-service.cjs');
 const { listenWithFallback } = require('./listen-with-fallback.cjs');
+const { lanAddresses } = require('./lan-address.cjs');
 const { certificateFor, createSecureProxy } = require('./remote-tls.cjs');
 const lexiconService = require('./lexicon-service.cjs');
 const { stripHugeDataUrls } = require('./strip-data-urls.cjs');
@@ -979,22 +980,10 @@ function sendAuthRequired(res) {
 <p>The key changes every time the app starts, so a bookmark or an OBS source saved at an earlier service has to be updated once.</p></main></body></html>`);
 }
 
-/** Every address a phone on the same network could reach — loopback is this machine only. */
-function lanAddresses() {
-  const found = [];
-  const interfaces = os.networkInterfaces();
-  for (const name of Object.keys(interfaces)) {
-    for (const entry of interfaces[name] || []) {
-      if (entry.family === 'IPv4' && !entry.internal) found.push(entry.address);
-    }
-  }
-  return found;
-}
-
-/** The address a phone on the same network should use — 127.0.0.1 is this machine only. */
-function lanAddress() {
-  return lanAddresses()[0] || '127.0.0.1';
-}
+/* Which address a phone is given lives in ./lan-address.cjs: a laptop with a
+   VPN, Docker or a hypervisor has several, the OS does not list the Wi-Fi one
+   first, and taking whichever came first is what made a scanned barcode point
+   at an address the phone could never reach. */
 
 /* ── What a renderer is allowed to become ──────────────────────────────────
  *
@@ -1728,6 +1717,29 @@ function startRemoteSecure(plainPort) {
       console.error(`BSP Server: secure remote unavailable — ${message}`);
     },
   });
+}
+
+/**
+ * The phone links, built from the addresses a phone can actually reach.
+ *
+ * `remoteUrl` is the http one, `secureRemoteUrl` the https twin, and
+ * `remoteUrls` every ranked address in the form a phone should open — so a
+ * laptop that is on two networks can be told to try the other one instead of
+ * being stuck with a barcode that does not work here. Empty `hosts` means this
+ * machine has no address a phone could reach at all, and then there is no URL
+ * rather than a loopback one that can only fail.
+ */
+function phoneRemoteLinks() {
+  const hosts = httpServerError ? [] : lanAddresses().slice(0, 4);
+  const secure = Boolean(remoteSecurePort) && !httpServerError;
+  const link = (host, isSecure) =>
+    `${isSecure ? 'https' : 'http'}://${host}:${isSecure ? remoteSecurePort : displayPort}/remote.html?token=${remoteToken}`;
+  return {
+    hosts,
+    remoteUrl: hosts.length ? link(hosts[0], false) : null,
+    secureRemoteUrl: secure && hosts.length ? link(hosts[0], true) : null,
+    remoteUrls: hosts.map((host) => link(host, secure)),
+  };
 }
 
 function startHttpServer() {
@@ -2783,10 +2795,11 @@ app.whenReady().then(async () => {
        this machine. remoteUrl is the network address, which is the whole point
        of a remote: 127.0.0.1 on a phone is the phone. */
     browserUrl: httpServerError ? null : `http://127.0.0.1:${displayPort}/display.html?token=${remoteToken}`,
-    remoteUrl: httpServerError ? null : `http://${lanAddress()}:${displayPort}/remote.html?token=${remoteToken}`,
-    /* Same page, same token, a secure address: the only form a phone will
-       grant a microphone to. */
-    secureRemoteUrl: !remoteSecurePort ? null : `https://${lanAddress()}:${remoteSecurePort}/remote.html?token=${remoteToken}`,
+    /* remoteUrl is the network address — 127.0.0.1 on a phone is the phone —
+       and secureRemoteUrl is the same page over https, the only form a phone
+       will grant a microphone to. Both come from the ranked address list;
+       remoteUrls carries the whole list for the Settings panel. */
+    ...phoneRemoteLinks(),
     securePort: remoteSecurePort || null,
     secureError: remoteSecureError || null,
     port: httpServerError ? null : displayPort,

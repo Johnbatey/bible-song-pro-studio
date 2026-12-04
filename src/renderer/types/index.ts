@@ -650,9 +650,14 @@ export interface DisplayState {
     isOpen: boolean;
     url: string;
     browserUrl?: string;
-    remoteUrl?: string;
+    /** Null when this machine has no address a phone could reach. */
+    remoteUrl?: string | null;
     /** The same remote over https, the only form a phone grants a mic to. */
     secureRemoteUrl?: string | null;
+    /** Every ranked address as an openable link, best first; the first is the one shown. */
+    remoteUrls?: string[];
+    /** The local server did not bind, so there is nothing to link to. */
+    serverError?: boolean;
     securePort?: number | null;
     secureError?: string | null;
     clients: number;
@@ -896,7 +901,7 @@ declare global {
         sendState: (state: any) => Promise<any>;
         getState: () => Promise<any>;
         isOpen: () => Promise<boolean>;
-        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string; secureRemoteUrl?: string | null; securePort?: number | null; secureError?: string | null; clients: number; updatedAt: number }>;
+        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string | null; remoteUrls?: string[]; secureRemoteUrl?: string | null; securePort?: number | null; secureError?: string | null; serverError?: boolean; clients: number; updatedAt: number }>;
         onMessage: (cb: (message: any) => void) => () => void;
         /** FS/LT for the audience screen, from the phone remote. Returns an unsubscribe. */
         onOutputMode?: (cb: (mode: 'fullscreen' | 'lowerThird') => void) => () => void;

@@ -265,10 +265,14 @@ export function SettingsModal() {
   /* The output links are built by the main process (port, LAN address, this
      session's key) and arrive with the display status. */
   const outputStatus = useAppStore((s) => s.display.outputStatus);
+  const setOutputStatus = useAppStore((s) => s.setOutputStatus);
   /* A phone is only allowed a microphone on a secure page, so the code and the
      copy button hand over the https address when there is one. http stays the
      fallback for a machine whose certificate could not be made. */
   const phoneRemoteUrl = outputStatus.secureRemoteUrl || outputStatus.remoteUrl;
+  /* The other networks this laptop is on, so a phone that cannot reach the
+     first address is not left with a code that does nothing. */
+  const otherRemoteUrls = (outputStatus.remoteUrls || []).filter((url) => url !== phoneRemoteUrl).slice(0, 2);
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(activeCategoryValue || 'scripture');
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -491,6 +495,24 @@ export function SettingsModal() {
       window.BSP?.settings?.get().then((res) => { if (res?.ok) setSettings(res.settings); }).catch(() => {});
     }
   }, [isSettingsOpen, refreshAiStatus]);
+
+  /* The phone link and its barcode are built by main from this machine's LAN
+   * address and the session key. They were read once when the window opened,
+   * so a laptop that joined Wi-Fi after launch — or whose lease moved it to a
+   * new address — kept showing one the phone could not open. Reading the
+   * status again on open, and while the panel is up, keeps the code honest. */
+  const refreshOutputStatus = useCallback(() => {
+    window.BSP?.display?.getStatus?.()
+      .then((status) => { if (status) setOutputStatus(status); })
+      .catch(() => {});
+  }, [setOutputStatus]);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    refreshOutputStatus();
+    const interval = setInterval(refreshOutputStatus, 4000);
+    return () => clearInterval(interval);
+  }, [isSettingsOpen, refreshOutputStatus]);
 
   /* Microphones, from the only place that knows about them.
    *
@@ -1366,7 +1388,7 @@ export function SettingsModal() {
                       The output server is not running, so there is no link to show. Check the port, then reopen Settings.
                     </div>
                   )}
-                  {phoneRemoteUrl && (
+                  {phoneRemoteUrl ? (
                     <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                       <RemoteQrCode url={phoneRemoteUrl} size={132} />
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
@@ -1387,7 +1409,33 @@ export function SettingsModal() {
                             over this one.
                           </div>
                         )}
+                        {otherRemoteUrls.length > 0 && (
+                          <div style={modalStyles.rowSub}>
+                            This laptop is on more than one network. If the phone cannot open the code,
+                            use the address for the network it is on:
+                            {otherRemoteUrls.map((url) => (
+                              <div key={url} style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+                                <span
+                                  style={{
+                                    flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap', fontFamily: 'var(--mono, ui-monospace, monospace)',
+                                    fontSize: 11, color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {url}
+                                </span>
+                                <SettingsCopyButton textToCopy={url} label="Copy" style={modalStyles.actionBtn} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
+                    </div>
+                  ) : (
+                    <div style={modalStyles.rowSub}>
+                      {outputStatus.serverError
+                        ? 'The output server is not running, so there is no phone link to show.'
+                        : 'This laptop has no network address a phone could open — it is only on its own loopback address right now. Join the same Wi-Fi or wired network as the phone, then reopen Settings.'}
                     </div>
                   )}
                 </div>
