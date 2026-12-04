@@ -13,7 +13,6 @@ import { SongDeck } from './song/SongDeck';
 import { AudioDspPopover } from './AudioDspPopover';
 import { useBarPosition, MoveBarButton } from '../hooks/useBarPosition';
 import { detectSongs, type SongDetection } from '../utils/song-detection';
-import { cachedSecondaryVerse, fetchSecondaryVerse, toSecondaryVerse } from '../utils/bible-secondary';
 import { useI18n } from '../../i18n/useI18n';
 
 /** Short enough to feel live, while still giving Whisper/Moonshine full speech and reference context. */
@@ -41,8 +40,6 @@ export function LiveScripturePanel() {
   const projectScene = useAppStore((s) => s.projectScene);
   const songs = useAppStore((s) => s.songs);
   const currentBibleVersion = useAppStore((s) => s.currentBibleVersion);
-  const bibleDualVersion = useAppStore((s) => s.bibleDualVersion);
-  const bibleSecondaryVersion = useAppStore((s) => s.bibleSecondaryVersion);
 
   const [devices, setDevices] = useState<AudioInputDevice[]>([]);
   const [version, setVersion] = useState('follow_bible');
@@ -61,19 +58,6 @@ export function LiveScripturePanel() {
   useEffect(() => {
     refreshAiStatus();
   }, [refreshAiStatus]);
-
-  /* Candidates sit on screen for a moment before the operator takes one, so
-     their comparison text is fetched now. That way a taken verse is built
-     complete, and projection still never waits for the lookup. */
-  useEffect(() => {
-    if (!bibleDualVersion) return;
-    const candidates = [live.bestHit, ...live.suggestions];
-    for (const hit of candidates) {
-      if (hit && hit.version !== bibleSecondaryVersion) {
-        void fetchSecondaryVerse(bibleSecondaryVersion, hit.reference);
-      }
-    }
-  }, [live.bestHit, live.suggestions, bibleDualVersion, bibleSecondaryVersion]);
   // A notice reports either a fault or a plain fact, and it is coloured as
   // whichever it is. There is no warning colour in this system and inventing
   // one would put a sixth hue next to a five-state tally.
@@ -649,22 +633,14 @@ export function LiveScripturePanel() {
   stopLiveRef.current = stopLive;
 
   function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string } = {}) {
-    const { bibleDualVersion, bibleSecondaryVersion } = useAppStore.getState();
-    const isBibleScene = live.detectionMode !== 'song';
-    const wantsComparison = isBibleScene && bibleDualVersion && bibleSecondaryVersion !== hit.version;
-    /* Prefetched candidates are served from the cache, so the scene goes out
-       complete in the same pass. A cold reference still projects immediately
-       and gains its comparison afterwards. */
-    const comparison = wantsComparison ? cachedSecondaryVerse(bibleSecondaryVersion, hit.reference) : undefined;
     const scene: Scene = {
       id: `live-${Date.now()}`,
       name: `Live ${hit.reference}`,
-      type: isBibleScene ? 'bible' : 'song',
+      type: live.detectionMode === 'song' ? 'song' : 'bible',
       content: {
         text: hit.text,
         reference: `${hit.reference} (${hit.version})`,
         version: hit.version,
-        secondaryVerse: comparison ? toSecondaryVerse(comparison) : undefined,
       },
       /* No background on purpose.
        *
@@ -688,15 +664,6 @@ export function LiveScripturePanel() {
       text: hit.text, version: hit.version, mode: options.sourceMode || live.detectionMode, source: 'detection',
       confidence: options.confidence ?? (live.bestHit === hit ? 0.9 : 0.6),
     }).catch(() => {});
-
-    /* A cold reference (or one whose prefetch failed) still must not hold the
-       verse back; the column is attached when it arrives, and a late result
-       for a scene already replaced is dropped. */
-    if (wantsComparison && !comparison) {
-      void fetchSecondaryVerse(bibleSecondaryVersion, hit.reference).then((secondary) => {
-        if (secondary) useAppStore.getState().attachSecondaryVerse(scene.id, toSecondaryVerse(secondary));
-      });
-    }
   }
 
   function setDirectAutoProject(enabled: boolean) {

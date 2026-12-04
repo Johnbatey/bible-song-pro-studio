@@ -5,7 +5,6 @@ import { Block, BlockButton } from './Block';
 import { useI18n } from '../../i18n/useI18n';
 import type { QueueItem, Song, Scene } from '../types';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
-import { fetchSecondaryVerse, toSecondaryVerse } from '../utils/bible-secondary';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
 
@@ -76,49 +75,6 @@ export function QueuePanel() {
   const triggerAlert = useAppStore((s) => s.triggerAlert);
   const dismissAlert = useAppStore((s) => s.dismissAlert);
   const pushNotice = useAppStore((s) => s.notify);
-
-  /** Projects a queued verse, carrying the operator's Single/Dual choice.
-   *
-   * Entries saved before Dual was on hold one translation, so the comparison
-   * one is fetched at display time; otherwise a saved verse would drop back to
-   * Single the moment it went live.
-   */
-  const projectQueueScene = async (item: QueueItem, direct?: boolean) => {
-    const fx = useAppStore.getState().fxSettings;
-    let sceneToProject: Scene = {
-      ...item.scene,
-      transition: item.scene.transition || {
-        type: fx.transitionType || 'fade',
-        duration: fx.duration || 0.4,
-        easing: 'ease',
-        animateBackground: fx.animateBackground ?? false,
-      },
-      animateBackground: item.scene.animateBackground ?? fx.animateBackground ?? false,
-    };
-    if (sceneToProject.type === 'bible' && !sceneToProject.content?.secondaryVerse) {
-      const { bibleDualVersion, bibleSecondaryVersion } = useAppStore.getState();
-      const reference = (sceneToProject.content?.reference || sceneToProject.name || '')
-        .replace(/\s*\([^)]*\)\s*$/, '')
-        .trim();
-      const secondary = bibleDualVersion && reference
-        ? await fetchSecondaryVerse(bibleSecondaryVersion, reference)
-        : undefined;
-      if (secondary) {
-        sceneToProject = {
-          ...sceneToProject,
-          content: {
-            ...sceneToProject.content,
-            secondaryVerse: toSecondaryVerse(secondary),
-          },
-        };
-      }
-    }
-    if (direct !== undefined) {
-      projectScene(sceneToProject, { direct });
-    } else {
-      projectScene(sceneToProject);
-    }
-  };
 
   // Installed Bibles cache for translation matching
   const [installedBibles, setInstalledBibles] = useState<{ id: string; name: string; abbreviation?: string }[]>([]);
@@ -1046,7 +1002,22 @@ export function QueuePanel() {
             const isThisDragged = dragState?.draggedIndex === index;
 
             const projectQueueItem = (direct?: boolean) => {
-              void projectQueueScene(item, direct);
+              const fx = useAppStore.getState().fxSettings;
+              const sceneToProject = {
+                ...item.scene,
+                transition: item.scene.transition || {
+                  type: fx.transitionType || 'fade',
+                  duration: fx.duration || 0.4,
+                  easing: 'ease',
+                  animateBackground: fx.animateBackground ?? false,
+                },
+                animateBackground: item.scene.animateBackground ?? fx.animateBackground ?? false,
+              };
+              if (direct !== undefined) {
+                projectScene(sceneToProject, { direct });
+              } else {
+                projectScene(sceneToProject);
+              }
               syncQueueItemToPanel(item);
             };
 
@@ -1711,7 +1682,18 @@ export function QueuePanel() {
             <button
               type="button"
               onClick={() => {
-                void projectQueueScene(contextMenu.item);
+                const fx = useAppStore.getState().fxSettings;
+                const sceneToProject = {
+                  ...contextMenu.item.scene,
+                  transition: contextMenu.item.scene.transition || {
+                    type: fx.transitionType || 'fade',
+                    duration: fx.duration || 0.4,
+                    easing: 'ease',
+                    animateBackground: fx.animateBackground ?? false,
+                  },
+                  animateBackground: contextMenu.item.scene.animateBackground ?? fx.animateBackground ?? false,
+                };
+                projectScene(sceneToProject);
                 syncQueueItemToPanel(contextMenu.item);
                 setContextMenu(null);
               }}
@@ -1743,7 +1725,18 @@ export function QueuePanel() {
             <button
               type="button"
               onClick={() => {
-                void projectQueueScene(contextMenu.item, true);
+                const fx = useAppStore.getState().fxSettings;
+                const sceneToProject = {
+                  ...contextMenu.item.scene,
+                  transition: contextMenu.item.scene.transition || {
+                    type: fx.transitionType || 'fade',
+                    duration: fx.duration || 0.4,
+                    easing: 'ease',
+                    animateBackground: fx.animateBackground ?? false,
+                  },
+                  animateBackground: contextMenu.item.scene.animateBackground ?? fx.animateBackground ?? false,
+                };
+                projectScene(sceneToProject, { direct: true });
                 syncQueueItemToPanel(contextMenu.item);
                 setContextMenu(null);
               }}
