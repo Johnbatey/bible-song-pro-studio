@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [3.5.0] - 2026-12-02
+## [3.5.0] - 2026-12-04
 
 ### Added
 - **Bible Book-Name Autocomplete**: The desk and phone remote suggest book names while a reference is typed, and the remote lists the books a part-typed name could become.
@@ -16,16 +16,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **System Font Detection and Global Typing Font**: Installed fonts are detected for the font pickers, and one global setting governs the typing font for lyrics and inputs.
 - **Vertical Roll Ticker**: The ticker gains a vertical roll mode alongside its 60fps smooth rendering and speed slider, and a continuous ticker stays on air until it is stopped.
 - **Translation Management**: Bible translations can be managed in place, and SQLite Bible translations import correctly.
+- **Remote Book-Name Completion**: The phone's search box previews the book being typed and takes it on Space, waits for a third letter before completing, and the chip row stays down once one book is left.
+- **Crew Chat Inbox on the Desk**: The crew conversation is a dock panel with Copy and To Announce, and replies go to everyone connected or to one phone, quoting the line they answer.
+- **Floating Crew Card**: The same thread as a floating card over the console, with Media and Messages tabs and copy and edit on the bubble under the pointer.
+- **Crew Messages on the Phone**: The remote page carries the thread with replies, edits, attachments and voice notes that can be scrubbed.
+- **In-App Update Install**: The update banner and the Settings row download the new release and restart into it on Windows and AppImage, while an unsigned Mac build is pointed at the DMG in Downloads.
 
 ### Changed
+- **Differential Windows Updates**: Windows updates download the difference from the installed build instead of the whole installer; the first update after 3.5.0 is still a full download.
 - **Shared Service Naming**: Service naming, renaming and the End confirmation now behave the same on the phone remote and the desktop.
 - **Light Mode on Theme Tokens**: Light mode is drawn from the theme's own tokens instead of white washes.
 - **Theme Studio Chrome**: Labels remain readable in every locale, the studio bottom bar fits on one row, and stage style chips are written in theme ink.
 - **Alert Crawl Speed**: Crawling alerts run at one reading speed and ease off screen instead of being cut.
-- **Multilingual Localization Update**: Readability pill wording is shared across English (`en`), Spanish (`es`), French (`fr`) and Portuguese (`pt`), and the new 3.5.0 controls are translated.
+- **Multilingual Localization Update**: Readability pill wording is shared across English (`en`), Spanish (`es`), French (`fr`) and Portuguese (`pt`), and the new update controls are translated. Crew chat is English-only for now.
+- **Tag-Driven Releases**: A `v*` tag builds every platform, publishes the update metadata those builds read, and takes `RELEASE_NOTES_vX.Y.Z.md` as the release body the update dialog shows.
+- **Release Guard on Uploaded Files**: A tag build fails when the updater metadata is missing, and the uploaded installers are checked against the feed and by digest, so a replaced download is caught.
 - **Verification & CI Hardening**: `verify:all` now runs the Bible import check; CI runs the real app on Windows and requires the process to exit (#24); `npm install` no longer fails on the unpublished CUDA tarball, with the CUDA provider staying an explicit opt-in; and display checks report a headless runner from one shared helper instead of passing a failed setup as a headless pass.
 
 ### Fixed
+- **Fixed Dual Mode From Live and the Queue**: Verses projected from Live detection or the queue kept only the primary translation even with Dual selected; they now carry the second translation, and Live prefetches comparison text so a taken verse goes out complete in one pass.
+- **Fixed Voice Note Routing**: A crew voice note follows the output chosen in Settings after launch and never goes to the program feed.
+- **Fixed Voice Note Scrubbing**: The desk bar keeps still at the press, and a seek waits for the note's data so only the newest one lands.
+- **Fixed Phone Voice Clock**: A note's clock returns to its own duration when the player moves on instead of staying at the scrubbed time.
+- **Fixed Floating Crew Button**: The chat button no longer sits under the Crew dock.
 - **Fixed Bible Import Edge Cases**: XML book names are read as names rather than numbers, and imported Bible files are no longer orphaned.
 - **Fixed Remote Book Shelf**: Book chips repaint when the translation changes and stay open after a name is picked.
 - **Fixed Scripture Overflow**: Scripture is kept inside the frame when auto-shrink is off.
