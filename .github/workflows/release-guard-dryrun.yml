@@ -643,11 +643,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
           # A cancelled rehearsal leaves its draft behind, and this tag is only ever
           # a rehearsal's, so it is cleared rather than treated as a failure.
+          # --cleanup-tag is deliberately not used: deleting the release already takes
+          # the tag GitHub created for it, and the flag's own ref delete then fails
+          # with "Reference does not exist".
           if gh release view "$REHEARSAL_TAG" >/dev/null 2>&1; then
             echo "::warning::removing the throwaway release an earlier rehearsal left behind"
-            gh release delete "$REHEARSAL_TAG" --yes --cleanup-tag
+            gh release delete "$REHEARSAL_TAG" --yes
+          fi
+          if gh api "repos/$repo/git/refs/tags/$REHEARSAL_TAG" >/dev/null 2>&1; then
+            gh api -X DELETE "repos/$repo/git/refs/tags/$REHEARSAL_TAG" --silent
           fi
           gh release create "$REHEARSAL_TAG" --draft \
             --target "$GITHUB_SHA" \
@@ -760,8 +767,12 @@ jobs:
         run: |
           set -euo pipefail
           repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          # Deleting the release takes the tag with it, so a --cleanup-tag ref delete
+          # would fail with "Reference does not exist" and fail this step after the
+          # draft was already gone. The ref is checked instead, and deleted if a
+          # release that never claimed the tag left one behind.
           if gh release view "$REHEARSAL_TAG" >/dev/null 2>&1; then
-            gh release delete "$REHEARSAL_TAG" --yes --cleanup-tag
+            gh release delete "$REHEARSAL_TAG" --yes
             echo "Removed the throwaway draft $REHEARSAL_TAG and its tag."
           fi
           if gh api "repos/$repo/git/refs/tags/$REHEARSAL_TAG" >/dev/null 2>&1; then
