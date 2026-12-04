@@ -58,6 +58,15 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # deck-service.readDeck is the one place a renderer-supplied path reaches
+      # the filesystem, and the channel names are invisible to tsc across the
+      # contextBridge, so a rename only fails at runtime in Electron. Pure Node:
+      # no window, no display. The real-package read is SKIPPED on a fresh clone
+      # (public/__parity/ is gitignored) and the script says so in its verdict
+      # instead of reporting a clean pass over five checks that never ran.
+      - name: Deck reader and IPC wiring
+        run: npm run verify:deck-read
+
       - name: Bible canon and licensing
         run: npm run verify:bibles
 

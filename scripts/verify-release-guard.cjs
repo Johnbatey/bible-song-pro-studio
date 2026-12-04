@@ -618,6 +618,9 @@ function runDropStep(tmp, remote) {
     path.join(ROOT, '.github', 'workflows', 'release.yml'),
     'Drop the macOS feed nothing reads',
   );
+  /* The step runs `gh` by name, so the extensionless shim has to be on PATH.
+     Windows resolves it too: the runner's bash runs the file from its shebang,
+     where a `.cmd` wrapper would not be found by that bash at all. */
   const env = {
     ...process.env,
     PATH: `${remote.bin}${path.delimiter}${process.env.PATH}`,

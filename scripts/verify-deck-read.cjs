@@ -66,6 +66,7 @@ const write = (name, bytes) => {
   /* ---- happy path, on a real package ---- */
 
   const real = path.join(__dirname, '..', 'public', '__parity', 'feature-test.pptx');
+  let realPackageRead = false;
   if (fs.existsSync(real)) {
     const result = await deckService.readDeck(real);
     assert(result.ok, `Expected to read ${real}, got ${result.error}`);
@@ -74,6 +75,7 @@ const write = (name, bytes) => {
     assert.strictEqual(result.size, result.data.length, 'Reported size matches the bytes');
     // Every .pptx is a ZIP, so the first two bytes are "PK".
     assert.strictEqual(result.data.slice(0, 2).toString(), 'PK', 'Bytes come back intact');
+    realPackageRead = true;
   } else {
     console.log('  (skipped real-package read — public/__parity/feature-test.pptx not staged)');
   }
@@ -128,10 +130,18 @@ const write = (name, bytes) => {
     assert(types.includes(member), `window.BSP.deck is missing ${member} in its type`);
   }
 
-  console.log(`deck-read: all checks passed (${channels.length} channels wired: ${channels.join(', ')})`);
+  /* public/__parity/ is gitignored, so on a fresh checkout the real package is
+     absent. Say so in the verdict — "all checks passed" while five of them
+     never ran is the same shape as a check that silently reports success. */
+  const wired = `${channels.length} channels wired: ${channels.join(', ')}`;
+  console.log(realPackageRead
+    ? `deck-read: all checks passed (${wired})`
+    : `deck-read: guards, stub read and IPC wiring passed; real package read SKIPPED — public/__parity/feature-test.pptx is not staged (${wired})`);
 })()
   .catch((err) => {
-    console.error(err.message || err);
+    /* Not process.exit(): the cleanup in `finally` still has to run. Setting the
+       exit code and letting the loop drain exits nonzero without skipping it. */
+    console.error(err && err.stack ? err.stack : err);
     process.exitCode = 1;
   })
   .finally(() => {

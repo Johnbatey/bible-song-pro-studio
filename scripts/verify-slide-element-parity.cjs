@@ -79,6 +79,15 @@ const written = writtenProperties();
 const canvasReads = readProperties(CANVAS);
 const airReads = readProperties(AIR);
 
+/* Every set below is scraped from source, so a refactor that changes the shape
+   of an updateElement(...) call would leave `written` holding only the three
+   ALWAYS_REQUIRED names and let both comparisons pass over nothing. Pin the
+   discovery itself, or this check quietly stops testing anything. */
+assert(
+  written.size >= 20,
+  `only ${written.size} editable properties were discovered — the updateElement scrape no longer matches the editor, so parity is not being tested`,
+);
+
 /* `content` is the text/shape payload and `id` is identity — both are written
    by controls but consumed structurally rather than read off `el.` for style. */
 const notStyle = new Set(['id', 'content']);
@@ -99,6 +108,10 @@ assert.deepEqual(
 
 const canvasShapes = shapeVocabulary(CANVAS);
 const airShapes = shapeVocabulary(AIR);
+assert(
+  canvasShapes.size >= 3 && airShapes.size >= 3,
+  `shape vocabulary came back nearly empty (canvas ${canvasShapes.size}, air ${airShapes.size}) — the el.content scrape no longer matches the renderers`,
+);
 const unshownOnAir = [...canvasShapes].filter((s) => !airShapes.has(s)).sort();
 assert.deepEqual(
   unshownOnAir,

@@ -107,15 +107,23 @@ async function main() {
       JSON.stringify(result.missing));
   }
 
-  console.log(failures.length === 0
+  if (failures.length > 0) {
+    console.log(`deck-ipc: ${failures.length} failed`);
+    app.exit(1);
+    return;
+  }
+
+  /* public/__parity/ is gitignored: without it the four read checks above never
+     ran, so the verdict must not claim they passed. */
+  console.log(hasFixture
     ? 'deck-ipc: all checks passed'
-    : `deck-ipc: ${failures.length} failed`);
-  process.exitCode = failures.length === 0 ? 0 : 1;
-  app.exit(process.exitCode);
+    : 'deck-ipc: bridge and refusals passed; package read SKIPPED — public/__parity/feature-test.pptx is not staged');
+  app.exit(0);
 }
 
 main().catch((err) => {
-  console.error(err && err.stack || err);
-  process.exitCode = 1;
+  console.error(err && err.stack ? err.stack : err);
+  /* app.exit, not process.exit/exitCode: quit can tear the process down before a
+     deferrable exit runs, which is how a failed check once reported success. */
   app.exit(1);
 });

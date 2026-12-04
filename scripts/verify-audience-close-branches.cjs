@@ -11,8 +11,10 @@
  * window wait is what got it there. A run that exits 1 for the wrong reason, or
  * that says "headless" when its window was up, fails here.
  *
- * Needs a real desktop, because the first scenario hides a real window, and a
- * built dist/ (the check stops with its own message when that is missing):
+ * Needs a real desktop, because the first scenario hides a real window. On a
+ * runner without one it says so and exits 0 instead of failing both cases —
+ * hiding nothing would prove nothing. It also needs a built dist/ (the check
+ * stops with its own message when that is missing):
  *
  *   unset ELECTRON_RUN_AS_NODE && node scripts/verify-audience-close-branches.cjs
  * ────────────────────────────────────────────────────────────────────────── */
@@ -20,6 +22,7 @@
 
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { headlessReason, reportHeadless } = require('./headless-desktop.cjs');
 
 /* Under plain node this is the Electron binary to launch, not the API. */
 const electron = require('electron');
@@ -73,6 +76,18 @@ function runCase({ scenario }) {
 }
 
 (async () => {
+  /* Reported the way the check reports it, and before any case runs: a runner
+     with no desktop cannot hide an operator window that never appears, so the
+     no-window case would fail for the missing desktop and not for the branch. */
+  const headless = headlessReason();
+  if (headless) {
+    reportHeadless({
+      title: 'Audience-close branch harness',
+      reason: `${headless} (the no-window case needs a real window to hide)`,
+    });
+    return;
+  }
+
   let failures = 0;
   for (const entry of CASES) {
     const result = await runCase(entry);
