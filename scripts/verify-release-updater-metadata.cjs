@@ -704,8 +704,17 @@ function checkDist(distDir, platform, requireBlockmaps) {
   checkPackagedFeed(distDir, platform);
 }
 
+/* The harness runs this against a fake gh. On Windows a fake gh cannot be a
+   command called `gh`: an extensionless script is not an executable there, and
+   the name resolves to the real gh.exe. BSP_GH_SHIM names the script instead,
+   spawned through bash, which both a Windows runner and a Mac have; unset, the
+   real gh is spawned as before. */
+const GH_SHIM = process.env.BSP_GH_SHIM || '';
+
 function ghApi(args, options = {}) {
-  return execFileSync('gh', ['api', ...args], {
+  const command = GH_SHIM ? 'bash' : 'gh';
+  const argv = GH_SHIM ? [GH_SHIM, 'api', ...args] : ['api', ...args];
+  return execFileSync(command, argv, {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     ...options,

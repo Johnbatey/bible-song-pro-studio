@@ -42,6 +42,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+/* One form for every path handed to the shim: bash takes forward slashes on
+   Windows, and a path built with path.sep there does not survive the trip to
+   the node helpers it names. */
+const slashes = (value) => String(value).split(path.sep).join('/');
+
 const {
   APPIMAGE,
   DIFFERENTIAL,
@@ -401,7 +406,6 @@ const buildFakeGh = (tmp) => {
     [
       '#!/bin/bash',
       'args="$*"',
-      'here=$(cd "$(dirname "$0")" && pwd)',
       'case "$args" in',
       /* The drop step in release.yml speaks REST — .full_name, the release list
          filtered by --jq, that release's asset list, and a delete by the
@@ -412,10 +416,13 @@ const buildFakeGh = (tmp) => {
       '  *DELETE*releases/assets/*)',
       '    id=$(printf "%s" "$args" | sed -n "s#.*releases/assets/\\([0-9][0-9]*\\).*#\\1#p")',
       '    if [ -z "$id" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
-      '    node "$here/drop-asset.js" "$BSP_DROP_ASSETS" "$id"',
+      /* A delete GitHub refuses, which the step has to survive with a warning
+         rather than failing the tag build. */
+      '    if [ -n "${BSP_DROP_DELETE_FAILS:-}" ]; then echo "gh: Server Error (HTTP 500)" >&2; exit 1; fi',
+      '    node "$BSP_SHIM_HELPERS/drop-asset.js" "$BSP_DROP_ASSETS" "$id"',
       '    ;;',
       '  *releases/*/assets*)',
-      '    node "$here/asset-id.js" "$BSP_DROP_ASSETS"',
+      '    node "$BSP_SHIM_HELPERS/asset-id.js" "$BSP_DROP_ASSETS"',
       '    ;;',
       /* The AppImage, sliced to whatever range the guard asked for. asset id 77
          keeps it clear of the 1/2/3 ids the feeds use. */
@@ -452,7 +459,7 @@ const buildFakeGh = (tmp) => {
          fallback is then exercised rather than assumed. */
       '  *releases?per_page*)',
       '    if printf "%s" "$args" | grep -q -- "--jq"; then',
-      '      node "$here/tag-id.js" "$BSP_RELEASE_LIST_JSON" "$TAG"',
+      '      node "$BSP_SHIM_HELPERS/tag-id.js" "$BSP_RELEASE_LIST_JSON" "$TAG"',
       '    elif [ -n "${BSP_RELEASE_LIST_JSON:-}" ]; then',
       '      cat "$BSP_RELEASE_LIST_JSON"',
       '    else',
@@ -475,7 +482,9 @@ const buildFakeGh = (tmp) => {
 
   /* What those calls ask gh for, done in node so the shim does not have to
      implement jq: the one release the tag names, the feed on it, and the delete
-     that takes that asset off it. */
+     that takes that asset off it. Named through BSP_SHIM_HELPERS rather than
+     the shim's own directory, so the path is one bash and node both accept on
+     Windows. */
   const helper = (name, lines) => text(path.join(tmp, 'bin', name), `${lines.join('\n')}\n`);
   helper('tag-id.js', [
     "const fs = require('node:fs');",
@@ -510,6 +519,10 @@ const buildFakeGh = (tmp) => {
     listDraft: path.join(tmp, 'remote/list-draft.json'),
     listWithMacFeed: path.join(tmp, 'remote/list-with-mac-feed.json'),
     listEmpty: path.join(tmp, 'remote/list-empty.json'),
+    /* bash takes forward slashes on every platform, including the Windows
+       runners the dry run uses. */
+    shim: slashes(path.join(tmp, 'bin/gh')),
+    helpers: slashes(path.join(tmp, 'bin')),
     bin: path.join(tmp, 'bin'),
   };
 };
@@ -548,13 +561,18 @@ function workflowStepScript(workflowPath, stepName) {
 /* --- cases --------------------------------------------------------------- */
 function runCase(testCase, remote) {
   const env = { ...process.env };
-  if (remote && (testCase.release || testCase.list || testCase.tagsMissing)) {
+  if (remote) {
     env.PATH = `${remote.bin}${path.delimiter}${process.env.PATH}`;
+    /* The guard spawns the shim through bash rather than looking up `gh`, and
+       the shim names the helpers by a path both bash and node accept, so the
+       same cases run on Windows as on the Mac and the Linux runner. */
+    env.BSP_GH_SHIM = remote.shim;
+    env.BSP_SHIM_HELPERS = remote.helpers;
   }
-  if (remote && testCase.release) env.BSP_RELEASE_JSON = testCase.release;
+  if (remote && testCase.release) env.BSP_RELEASE_JSON = slashes(testCase.release);
   /* A draft is served by the list endpoint only, and a case says which of the
      two lookups answers rather than the shim guessing from the tag. */
-  if (remote && testCase.list) env.BSP_RELEASE_LIST_JSON = testCase.list;
+  if (remote && testCase.list) env.BSP_RELEASE_LIST_JSON = slashes(testCase.list);
   if (remote && testCase.tagsMissing) env.BSP_RELEASE_TAGS_MISSING = '1';
   const guard = testCase.guard || GUARD;
   const result = spawnSync(process.execPath, [guard, ...testCase.args], { encoding: 'utf8', env });
@@ -591,7 +609,6 @@ function runCase(testCase, remote) {
    asset id, because the node id gh prints for a draft is what 404s, and the
    state the shim keeps is what says the feed is gone. */
 function runDropStep(tmp, remote) {
-  const name = 'the Drop the macOS feed step deletes the feed through its REST lookup';
   const statePath = path.join(tmp, 'remote/drop-assets.json');
   const listPath = path.join(tmp, 'remote/drop-releases.json');
   text(listPath, JSON.stringify([{ id: 468519228, tag_name: TAG }]));
@@ -605,8 +622,9 @@ function runDropStep(tmp, remote) {
     ...process.env,
     PATH: `${remote.bin}${path.delimiter}${process.env.PATH}`,
     TAG,
-    BSP_RELEASE_LIST_JSON: listPath,
-    BSP_DROP_ASSETS: statePath,
+    BSP_SHIM_HELPERS: remote.helpers,
+    BSP_RELEASE_LIST_JSON: slashes(listPath),
+    BSP_DROP_ASSETS: slashes(statePath),
   };
   const run = () => spawnSync('bash', ['-c', script], { encoding: 'utf8', env });
   const output = (result) => `${result.stdout || ''}${result.stderr || ''}`.trim();
@@ -634,15 +652,50 @@ function runDropStep(tmp, remote) {
   if (leftAfterSecond.length) {
     problems.push('the second run left an asset on the release');
   }
+  const results = [
+    {
+      name: 'the Drop the macOS feed step deletes the feed through its REST lookup',
+      passed: problems.length === 0,
+      detail: problems.join(' | '),
+    },
+  ];
 
-  return { name, passed: problems.length === 0, detail: problems.join(' | ') };
+  /* The delete is the one call the step tolerates failing: GitHub can answer
+     with an error, and the step warns instead of failing the tag build. The
+     feed is still on the release afterwards, which is what the guard then
+     reports, so the warning is the whole of the step's answer. */
+  writeAssets([{ id: 3, name: FEEDS.mac, size: 375 }]);
+  const refused = spawnSync('bash', ['-c', script], {
+    encoding: 'utf8',
+    env: { ...env, BSP_DROP_DELETE_FAILS: '1' },
+  });
+  const leftAfterRefusal = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  const refusal = [];
+  if (refused.status !== 0) {
+    refusal.push(`the run exited ${refused.status}: ${output(refused)}`);
+  }
+  if (!/::warning::could not delete latest-mac\.yml \(3\)/.test(refused.stdout || '')) {
+    refusal.push(`the run did not warn: ${output(refused)}`);
+  }
+  if (!leftAfterRefusal.some((asset) => asset.name === FEEDS.mac)) {
+    refusal.push('the feed left the release even though the delete was refused');
+  }
+  results.push({
+    name: 'the Drop the macOS feed step warns when the delete is refused',
+    passed: refusal.length === 0,
+    detail: refusal.join(' | '),
+  });
+
+  return results;
 }
 
 function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-release-guard-'));
   try {
     const fixtures = buildFixtures(tmp);
-    const remote = process.platform === 'win32' ? null : buildFakeGh(tmp);
+    /* Built on every platform: the guard reaches it through bash, so Windows
+       runs the same remote and drop cases as the Mac and the Linux runner. */
+    const remote = buildFakeGh(tmp);
     const dist = (dir, platform) => ['--tag', TAG, '--dist', dir, '--platform', platform];
 
     const cases = [
@@ -682,8 +735,7 @@ function main() {
       { name: 'tag that disagrees with package.json', args: ['--tag', 'v0.0.1', '--dist', fixtures.win, '--platform', 'win'], exit: 1 },
     ];
 
-    if (remote) {
-      cases.push(
+    cases.push(
         { name: 'remote release consistent with its metadata', args: ['--tag', TAG, '--remote'], exit: 0, release: remote.good },
         { name: 'remote release carrying a macOS feed', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.withMacFeed },
         { name: 'remote release missing the installer its metadata names', args: ['--tag', TAG, '--remote'], exit: 1, release: remote.missingInstaller },
@@ -709,13 +761,10 @@ function main() {
         { name: 'draft the tag endpoint cannot serve is read from the release list', args: ['--tag', TAG, '--remote'], exit: 0, tagsMissing: true, list: remote.listDraft },
         { name: 'draft read from the release list that still carries the macOS feed', args: ['--tag', TAG, '--remote'], exit: 1, expect: /still carries a latest-mac\.yml/, tagsMissing: true, list: remote.listWithMacFeed },
         { name: 'draft neither the tag endpoint nor the release list serves', args: ['--tag', TAG, '--remote'], exit: 1, expect: /could not read release/, tagsMissing: true, list: remote.listEmpty },
-      );
-    } else {
-      console.log('note  remote cases skipped: the fake gh shim is a POSIX script');
-    }
+    );
 
     const results = cases.map((testCase) => ({ name: testCase.name, ...runCase(testCase, remote) }));
-    if (remote) results.push(runDropStep(tmp, remote));
+    results.push(...runDropStep(tmp, remote));
 
     const failures = [];
     for (const result of results) {
@@ -738,7 +787,8 @@ function main() {
         'record, missing feeds, bad sha512, unknown installers, a wrong owner and version ' +
         'drift fail; a draft read from the release list passes, while one that still carries ' +
         'the macOS feed, or that neither lookup serves, fails; and the drop step in release.yml ' +
-        'deletes that feed through its REST lookup and then finds nothing to drop.',
+        'deletes that feed through its REST lookup, then finds nothing to drop, and warns ' +
+        'rather than failing when the delete is refused.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
