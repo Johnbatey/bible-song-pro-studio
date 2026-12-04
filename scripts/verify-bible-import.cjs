@@ -3,10 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const initSqlJs = require('sql.js');
-const { importBibleFile, getVersions, getChapter, deleteVersion, repairStoredBookNumbers } = require('../src/electron/bible-service.cjs');
+const { importBibleFile, bibleShowData, getVersions, getChapter, deleteVersion, repairStoredBookNumbers } = require('../src/electron/bible-service.cjs');
 
 const userDir = path.join(__dirname, '../userData/bibles');
-const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB'];
+const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST'];
 
 /* An EasyWorship "Bible plugin": a header row, one books row and one zlib stream
    per book. A verse's 8-byte verse_info record holds its place in the stream and
@@ -243,9 +243,84 @@ async function run() {
   assert.strictEqual(resLegacyEwb.ok, false, 'the old binary format cannot be read');
   assert.match(resLegacyEwb.error, /old EasyWorship Bible format/);
 
+  // Test 12: a bible module names its books only by number
+  const moduleXmlPath = path.join(tmpDir, 'XML_MODULE_TEST.xml');
+  fs.writeFileSync(moduleXmlPath, [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<bible translation="English KJV" status="Public Domain">',
+    '  <testament name="Old">',
+    '    <book number="1">',
+    '      <chapter number="1">',
+    '        <verse number="1">In the beginning God created the heaven and the earth.</verse>',
+    '        <verse number="2">And the earth was without form, and void.</verse>',
+    '      </chapter>',
+    '      <chapter number="2">',
+    '        <verse number="1">Thus the heavens and the earth were finished.</verse>',
+    '      </chapter>',
+    '    </book>',
+    '    <book number="2">',
+    '      <chapter number="1">',
+    '        <verse number="1">Now these are the names of the children of Israel.</verse>',
+    '      </chapter>',
+    '    </book>',
+    '  </testament>',
+    '</bible>',
+  ].join('\n'), 'utf8');
+  const resModule = await importBibleFile({ filePath: moduleXmlPath });
+  assert.strictEqual(resModule.ok, true, 'a numbered bible module should import: ' + (resModule.error || ''));
+  assert.strictEqual(resModule.versionId, 'XML_MODULE_TEST');
+  assert.strictEqual(resModule.versionName, 'English KJV');
+  const moduleMeta = getVersions().find((v) => v.id === 'XML_MODULE_TEST');
+  assert.deepStrictEqual(moduleMeta.books.map((b) => b.name), ['Genesis', 'Exodus'], 'the book numbers name the canonical books');
+  assert.strictEqual(moduleMeta.abbreviation, 'KJV', 'the version named inside the title is the label, not the language initials');
+  assert.deepStrictEqual(
+    getChapter('XML_MODULE_TEST', 'Genesis', 1).map((v) => v.text),
+    ['In the beginning God created the heaven and the earth.', 'And the earth was without form, and void.']);
+  assert.strictEqual(getChapter('XML_MODULE_TEST', 'Genesis', 2)[0].reference, 'Genesis 2:1');
+
+  // Test 13: two books a language table names alike stay two books
+  const khmerPath = path.join(tmpDir, 'KHMER_XML_TEST.xml');
+  fs.writeFileSync(khmerPath, [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<bible translation="Khmer Bible Test">',
+    '  <book number="60"><chapter number="1"><verse number="1">Peter, an apostle of Jesus Christ.</verse></chapter></book>',
+    '  <book number="61"><chapter number="1"><verse number="1">Simon Peter, a servant and an apostle.</verse></chapter></book>',
+    '</bible>',
+  ].join('\n'), 'utf8');
+  const resKhmer = await importBibleFile({ filePath: khmerPath });
+  assert.strictEqual(resKhmer.ok, true, 'the Khmer module should import: ' + (resKhmer.error || ''));
+  const khmerMeta = getVersions().find((v) => v.id === 'KHMER_XML_TEST');
+  assert.strictEqual(khmerMeta.books.length, 2, 'both Peters survive the table that spells them alike');
+  assert.strictEqual(getChapter('KHMER_XML_TEST', '1 Peter', 1)[0].text, 'Peter, an apostle of Jesus Christ.');
+  assert.strictEqual(getChapter('KHMER_XML_TEST', '2 Peter', 1)[0].text, 'Simon Peter, a servant and an apostle.');
+
+  // Test 14: a BibleShow .bib library's rows become verses, markup and all
+  const show = bibleShowData({
+    info: { BibleFullName: 'BibleShow Test Bible', BibleShortName: 'BST', Language: 'English' },
+    structure: [
+      { BibPosition: 1, DisplayTitle: 'Genesis', ListTitle: 'Genesis' },
+      { BibPosition: 8, DisplayTitle: 'Rut', ListTitle: 'Rut' },
+      { BibPosition: 67, DisplayTitle: 'Tobit', ListTitle: 'Tobit' },
+    ],
+    verses: [
+      { Book: 1, Chapter: 1, Verse: 1, Scripture: 'In the beginning <i>God</i> created<br>the heaven and the earth.' },
+      { Book: 8, Chapter: 1, Verse: 16, Scripture: 'And she said, &quot;Who art thou?&quot;' },
+      { Book: 67, Chapter: 1, Verse: 1, Scripture: 'The book of the words of Tobit.' },
+      { Book: 1, Chapter: 1, Verse: 2, Scripture: '   ' },
+    ],
+  }, 'FALLBACK');
+  assert.strictEqual(show.name, 'BibleShow Test Bible', 'the library names its translation');
+  assert.strictEqual(show.abbreviation, 'BST', 'and its own abbreviation');
+  assert.strictEqual(show.language, 'english');
+  assert.deepStrictEqual(Object.keys(show.bibleData), ['Genesis', 'Rut', 'Tobit'], 'books past the canon are kept');
+  assert.strictEqual(show.bibleData.Genesis['1']['1'], 'In the beginning God created the heaven and the earth.');
+  assert.strictEqual(show.bibleData.Rut['1']['16'], 'And she said, "Who art thou?"');
+  assert.strictEqual(show.bibleData.Genesis['1']['2'], undefined, 'a verse of whitespace is not a verse');
+  assert.deepStrictEqual(show.localizedBookNames.find((b) => b.name === 'Rut'), { number: 8, code: 'RUT', name: 'Rut' });
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   cleanUserDataBibles();
-  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb import, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
+  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, colliding book names, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
 }
 
 run().catch((err) => {

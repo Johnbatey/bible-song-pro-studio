@@ -1966,10 +1966,16 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
      list agrees with the strip straight after a tap, without another search. */
   /** The translation of what is actually on screen, upper-cased for a label.
    *  Read from the live scene rather than from the picker: after a translation
-   *  change the old text is still up until the next verse goes out. */
+   *  change the old text is still up until the next verse goes out. The label
+   *  comes from the reference the scene prints, "John 3:16 (KJV)", because the
+   *  version field carries the id — KJV_EWB for an imported copy of the same
+   *  text — and the phone has to say what the room is reading. */
   function liveVersion() {
     const content = live && live.scene && live.scene.content;
-    return content && content.version ? String(content.version).toUpperCase() : '';
+    if (!content) return '';
+    const tagged = /\(([^)]+)\)\s*$/.exec(String(content.reference || ''));
+    if (tagged) return tagged[1].toUpperCase();
+    return content.version ? String(content.version).toUpperCase() : '';
   }
 
   function syncTagged() {

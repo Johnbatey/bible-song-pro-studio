@@ -126,6 +126,17 @@ function shortenBibleVersionName(name) {
   const withoutParenYear = trimmed.replace(/\s*\(\d{4}\)\s*/g, '').trim();
   if (/^[A-Z0-9]{2,6}$/.test(withoutParenYear)) return withoutParenYear;
 
+  /* Files in the wild name the version inside a longer title ("English KJV",
+     "Ewe 2014 ...", "Twi DC ..."), which the whole-name match cannot see, so the
+     initials fallback labelled every English import "EN" — three translations,
+     one button. A version named anywhere in the title, or the short all-caps
+     token these files use for it, is the label an operator recognizes. */
+  const titleWords = trimmed.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const knownVersion = titleWords.map((word) => BIBLE_VERSION_MAP[word.toLowerCase()]).find(Boolean);
+  if (knownVersion) return knownVersion;
+  const acronymToken = titleWords.find((word) => /^[A-Z][A-Z0-9]{1,5}$/.test(word));
+  if (acronymToken) return acronymToken;
+
   const splitWords = withoutParenYear
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
@@ -557,6 +568,88 @@ function parseEasyWorshipTables(db, fallbackName) {
   };
 }
 
+/* A BibleShow library is a Microsoft Access database (.bib): the translation's
+   details in Info, its books in Structure and one row per verse in Bible. The
+   Access container is unpacked by mdb-reader below; what the rows mean is kept
+   apart so it can be exercised without an Access file to hand. */
+function bibleShowData({ info, structure, verses }, fallbackName) {
+  const bookByPosition = new Map();
+  const localizedBookNames = [];
+  (structure || []).forEach((row) => {
+    const position = Number(row.BibPosition);
+    const name = String(row.DisplayTitle || row.ListTitle || row.FullTitle || '').trim();
+    if (!Number.isFinite(position) || !name) return;
+    bookByPosition.set(position, name);
+    /* The bilingual view pairs on the canonical number, so a book the library
+       spells its own way (Mose I for Genesis) has to be recorded with it. */
+    const canonical = CANONICAL_BOOKS[position - 1];
+    if (canonical && fold(name) !== fold(canonical.name)) {
+      localizedBookNames.push({ number: canonical.number, code: canonical.code, name });
+    }
+  });
+
+  const bibleData = {};
+  (verses || []).forEach((row) => {
+    const book = bookByPosition.get(Number(row.Book));
+    const chapter = String(row.Chapter ?? '').trim();
+    const verse = String(row.Verse ?? '').trim();
+    const text = bibleShowVerseText(row.Scripture);
+    if (!book || !chapter || !verse || !text) return;
+    if (!bibleData[book]) bibleData[book] = {};
+    if (!bibleData[book][chapter]) bibleData[book][chapter] = {};
+    bibleData[book][chapter][verse] = text;
+  });
+
+  return {
+    format: 'bibleshow',
+    name: String((info || {}).BibleFullName || '').trim() || fallbackName,
+    abbreviation: String((info || {}).BibleShortName || '').trim(),
+    language: String((info || {}).Language || '').trim().toLowerCase(),
+    bibleData,
+    localizedBookNames,
+  };
+}
+
+/* The verses carry inline markup — <i> emphasis, <br> and <p> line ends, <span>
+   spacing — and entities. Only the words belong on screen. */
+function bibleShowVerseText(value) {
+  return String(value ?? '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?(?:p|div)\b[^>]*>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&(?:apos|#0?39);/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isAccessDatabase(buffer) {
+  return Boolean(buffer) && buffer.length >= 19
+    && buffer.subarray(4, 19).toString('latin1') === 'Standard Jet DB';
+}
+
+function parseBibleShowBible(buffer, fallbackName) {
+  const MDBReader = require('mdb-reader').default;
+  const db = new MDBReader(buffer);
+  const tables = db.getTableNames();
+  /* An Access file that is not a BibleShow library has no verse table to read. */
+  if (!['Bible', 'Structure', 'Info'].every((table) => tables.includes(table))) return null;
+  const info = {};
+  db.getTable('Info').getData().forEach((row) => {
+    const key = String(row.Parameter || '').trim();
+    if (key) info[key] = row.Value;
+  });
+  return bibleShowData({
+    info,
+    structure: db.getTable('Structure').getData(),
+    verses: db.getTable('Bible').getData(),
+  }, fallbackName);
+}
+
 async function parseSqliteBibleFile(buffer, fallbackName) {
   const SQL = await loadSqlEngine();
   const db = new SQL.Database(buffer);
@@ -644,18 +737,34 @@ async function importBibleFile({ filePath, overwrite = false }) {
   let versionName = baseId;
   let abbreviation = '';
   let language = '';
-  let easyWorship = false;
+  /* Set when the file names its own translation, which is what lets it share a
+     name with a bundled one instead of being refused. */
+  let selfNamedSuffix = '';
   let booksData = {};
   let localizedBookNames = [];
 
   try {
     const buffer = fs.readFileSync(filePath);
-    if (isSqliteDatabase(buffer)) {
+    if (isAccessDatabase(buffer)) {
+      const res = parseBibleShowBible(buffer, baseId);
+      if (!res) {
+        return {
+          ok: false,
+          error: 'That Access database is not a BibleShow library: it has no Bible, Structure and Info tables. Export it as XML or JSON and import it again.',
+        };
+      }
+      versionName = res.name || baseId;
+      abbreviation = res.abbreviation || '';
+      language = res.language || '';
+      selfNamedSuffix = '_BIB';
+      booksData = res.bibleData;
+      localizedBookNames = res.localizedBookNames;
+    } else if (isSqliteDatabase(buffer)) {
       const res = await parseSqliteBibleFile(buffer, baseId);
       versionName = res.name || baseId;
       abbreviation = res.abbreviation || '';
       language = res.language || '';
-      easyWorship = res.format === 'easyworship';
+      if (res.format === 'easyworship') selfNamedSuffix = '_EWB';
       booksData = res.bibleData;
       localizedBookNames = res.localizedBookNames;
     } else if (ext === '.ewb') {
@@ -704,16 +813,17 @@ async function importBibleFile({ filePath, overwrite = false }) {
   const idCollision = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase());
   const collidedWithBundled = Boolean(idCollision && !idCollision.isUser);
   if (collidedWithBundled) {
-    if (!easyWorship) {
+    if (!selfNamedSuffix) {
       return {
         ok: false,
         error: `"${idCollision.name}" is a built-in translation, so a file cannot be added under the id ${baseId}. Save it as ${baseId}_Custom (or any other name) and import it again.`,
       };
     }
-    /* An EasyWorship plugin is named after its translation, so the likeliest
-       file to import is the one whose id the bundled text already owns. Both
-       can be kept, under a suffixed id, instead of refusing the file. */
-    baseId = `${baseId}_EWB`;
+    /* A BibleShow library and an EasyWorship plugin are named after their
+       translation, so the likeliest file to import is the one whose id the
+       bundled text already owns. Both can be kept, under a suffixed id,
+       instead of refusing the file. */
+    baseId = `${baseId}${selfNamedSuffix}`;
   }
   const existing = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase()
     /* A suffixed plugin shares its name with the bundled translation, so
@@ -982,6 +1092,7 @@ module.exports = {
   normalizeReferenceQuery,
   normalizeSearchText,
   importBibleFile,
+  bibleShowData,
   deleteVersion,
   clearUserBibles,
   repairStoredBookNumbers,

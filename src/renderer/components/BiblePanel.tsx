@@ -196,6 +196,15 @@ for (const [alias, book] of Object.entries(BOOK_ALIASES)) {
   if (key && !FOLDED_BOOK_ALIASES.has(key)) FOLDED_BOOK_ALIASES.set(key, book);
 }
 
+/** What the operator sees for a translation: its abbreviation, not the id.
+    An imported plugin shares its text with the bundled translation and only the
+    id differs, so "KJV_EWB" on the projector would be an internal name read out
+    to the congregation. */
+function versionLabelFor(id: string | undefined, versions: BibleVersion[]) {
+  if (!id) return '';
+  return versions.find((v) => v.id === id)?.abbreviation || id;
+}
+
 function resolveBookName(canonical: string, books: BibleBook[]) {
   const exact = books.find((b) => foldBookKey(b.name) === foldBookKey(canonical));
   if (exact) return exact.name;
@@ -287,15 +296,12 @@ function parseReferenceQuery(query: string, books: BibleBook[]) {
 
   let matchedBookName = '';
   if (aliasMatch) {
-    const foundInBooks = books.find((b) => b.name.toLowerCase() === aliasMatch.toLowerCase());
-    if (foundInBooks) {
-      matchedBookName = foundInBooks.name;
-    } else {
-      const canonicalIdx = FALLBACK_BOOKS.findIndex((fb) => fb.toLowerCase() === aliasMatch.toLowerCase());
-      if (canonicalIdx !== -1 && books[canonicalIdx]) {
-        matchedBookName = books[canonicalIdx].name;
-      }
-    }
+    /* The translation may spell the book its own way (Chinese, Thai, Igbo), so
+       the alias is mapped through this version's list. When it is not there —
+       a New Testament, or a list the panel has not loaded — the English name
+       goes on unchanged: the service resolves it against the same list. A
+       positional guess is not an option, which is how "John" once became Ruth. */
+    matchedBookName = resolveBookName(aliasMatch, books) || aliasMatch;
   }
 
   if (!matchedBookName) {
@@ -986,14 +992,14 @@ export function BiblePanel() {
       background: undefined,
       content: {
         text: verseText,
-        reference: `${verse.reference} (${primaryVer})`,
+        reference: `${verse.reference} (${versionLabelFor(primaryVer, versions)})`,
         version: primaryVer,
         dualLayout: isDualActive ? layoutToUse : undefined,
         secondaryVerse: secondaryVerse
           ? {
               ...secondaryVerse,
               text: `${toSuperscript(verse.verse)}\u00A0${secondaryVerse.text}`,
-              reference: `${secondaryVerse.reference || verse.reference} (${secondaryVer})`,
+              reference: `${secondaryVerse.reference || verse.reference} (${versionLabelFor(secondaryVer, versions)})`,
               version: secondaryVer,
             }
           : undefined,
@@ -1092,7 +1098,7 @@ export function BiblePanel() {
                   ? {
                       ...sec,
                       text: sec.text,
-                      reference: `${sec.reference || currentScene.name} (${secVerToUse})`,
+                      reference: `${sec.reference || currentScene.name} (${versionLabelFor(secVerToUse, versions)})`,
                       version: secVerToUse,
                     }
                   : undefined,
@@ -1211,7 +1217,7 @@ export function BiblePanel() {
       background: undefined,
       content: {
         text: combinedText,
-        reference: `${refTitle} (${primaryVer})`,
+        reference: `${refTitle} (${versionLabelFor(primaryVer, versions)})`,
         version: primaryVer,
         secondaryVerse: secondaryVerseObj,
       },
@@ -1436,7 +1442,11 @@ export function BiblePanel() {
 
         let verseToSend: BibleVerse | undefined;
         if (parsedRef && parsedRef.verse) {
-          verseToSend = chapterVerses.find((v) => v.verse === parsedRef.verse);
+          /* Only when the chapter on screen is the one asked for: the verse
+             number alone would send Ruth 3:16 for "John 3:16". */
+          if (parsedRef.bookName === selectedBook && parsedRef.chapter === chapter) {
+            verseToSend = chapterVerses.find((v) => v.verse === parsedRef.verse);
+          }
           if (!verseToSend) {
             const verses = await window.BSP?.bible?.getChapter({
               versionId: selectedVersion,
@@ -1498,7 +1508,7 @@ export function BiblePanel() {
       window.removeEventListener('bsp:step-next', handleStepNext);
       window.removeEventListener('bsp:step-prev', handleStepPrev);
     };
-  }, [visibleVerses, currentScene, previewScene, dualVersion, secondaryVersion, selectedVersion, outputMode, operatingMode]);
+  }, [visibleVerses, currentScene, previewScene, dualVersion, secondaryVersion, selectedVersion, versions, outputMode, operatingMode]);
 
   const chapterLabel = results.length
     ? `Search results · ${results.length}`
@@ -2162,7 +2172,7 @@ export function BiblePanel() {
                       type: 'bible',
                       content: {
                         text: verse.text,
-                        reference: `${verse.reference} (${verse.version || selectedVersion})`,
+                        reference: `${verse.reference} (${versionLabelFor(verse.version || selectedVersion, versions)})`,
                         version: verse.version || selectedVersion,
                       },
                       transition: {
@@ -2315,7 +2325,7 @@ export function BiblePanel() {
                         type: 'bible',
                         content: {
                           text: verse.text,
-                          reference: `${verse.reference} (${verse.version || selectedVersion})`,
+                          reference: `${verse.reference} (${versionLabelFor(verse.version || selectedVersion, versions)})`,
                           version: verse.version || selectedVersion,
                         },
                         transition: {

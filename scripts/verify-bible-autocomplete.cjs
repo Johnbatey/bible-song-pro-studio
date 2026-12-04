@@ -183,6 +183,77 @@ const check = (name, ok, detail) => {
   }
 };
 
+/* A translation whose books are named in another language, which is what makes
+   the reference box translate the name the operator typed. Ruth 1 has 22
+   verses, so verse 16 is on screen while John 3 is asked for — the case where a
+   wrong answer would go live unnoticed. */
+const LOCALIZED_VERSION_ID = 'BIBLE_XML_TEST';
+const LOCALIZED_VERSION_NAME = 'Localized Books Test';
+const LOCALIZED_FIXTURE = (() => {
+  const chapter = (label) => Array.from({ length: 22 }, (_, i) =>
+    `        <verse number="${i + 1}">${label} ${i + 1}</verse>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<bible translation="${LOCALIZED_VERSION_NAME}">
+  <book name="路得記" number="8">
+    <chapter number="1">
+${chapter('路得記第一章')}
+    </chapter>
+  </book>
+  <book name="約翰福音" number="43">
+    <chapter number="3">
+${chapter('約翰福音第三章')}
+    </chapter>
+  </book>
+</bible>
+`;
+})();
+
+/* Pick a translation the way an operator does: the toolbar dropdown. */
+async function selectTranslation(win, name) {
+  return win.webContents.executeJavaScript(`(async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const trigger = document.querySelector('button[title="Select Translation"]');
+    if (!trigger) return { ok: false, reason: 'no translation dropdown' };
+    trigger.click();
+    await sleep(400);
+    /* The menu is portalled to the body, so it is every button outside a dock. */
+    const items = [...document.querySelectorAll('button')].filter((b) => !b.closest('.dock-panel'));
+    const matches = items.filter((b) => (b.innerText || '').includes(${JSON.stringify(name)}));
+    if (!matches.length) return { ok: false, reason: 'no menu entry for ' + ${JSON.stringify(name)} };
+    matches[matches.length - 1].click();
+    await sleep(1000);
+    return { ok: true };
+  })()`);
+}
+
+/* The verse the dock should send, and the one it would send by accident: verse
+   16 of the chapter the panel is showing. Both come from the service, so the
+   check never depends on one spelling of a translated book name. */
+async function verseReferences(win, versionId) {
+  return win.webContents.executeJavaScript(`Promise.all([
+    window.BSP.bible.getChapter({ versionId: ${JSON.stringify(versionId)}, book: 'John', chapter: 3 }),
+    window.BSP.bible.getChapter({ versionId: ${JSON.stringify(versionId)}, book: 'Ruth', chapter: 1 }),
+  ]).then(([john, ruth]) => {
+    const asked = john.find((v) => v.verse === 16) || {};
+    const shown = ruth.find((v) => v.verse === 16) || {};
+    return {
+      askedRef: asked.book ? asked.book + ' 3:16' : '',
+      shownRef: shown.book ? shown.book + ' 1:16' : '',
+      askedText: asked.text || '',
+      shownText: shown.text || '',
+    };
+  })`);
+}
+
+/* What went live, and the words that went with it. */
+async function readLiveScene(win) {
+  return win.webContents.executeJavaScript(`(() => {
+    const s = window.__BSP_TEST__ && window.__BSP_TEST__.store.getState();
+    const scene = s && s.display.currentScene;
+    return { live: scene ? scene.name : null, text: (scene && scene.content && scene.content.text) || '' };
+  })()`);
+}
+
 /* A fresh profile opens with no panels; the Bible panel is added the way an
    operator adds it, by its name in the workspace launcher. */
 async function openBiblePanel(win) {
@@ -207,6 +278,15 @@ async function openBiblePanel(win) {
 async function main() {
   await app.whenReady();
   const win = await windowReady();
+
+  /* Imported before the panel mounts: the panel reads the translation list once,
+     on mount, so a version added afterwards would not be in its dropdown. */
+  const fixturePath = path.join(os.tmpdir(), `${LOCALIZED_VERSION_ID}.xml`);
+  fs.writeFileSync(fixturePath, LOCALIZED_FIXTURE, 'utf8');
+  const imported = await win.webContents.executeJavaScript(
+    `window.BSP.bible.importFile({ filePath: ${JSON.stringify(fixturePath)}, overwrite: true })`);
+  check('a translation with translated book names imports',
+    Boolean(imported && imported.ok && imported.versionId === LOCALIZED_VERSION_ID), JSON.stringify(imported));
 
   const panelOpen = await openBiblePanel(win);
   if (!panelOpen) {
@@ -324,6 +404,32 @@ async function main() {
   check('a two-letter word is not completed', (await readInput(win)).trim() === 'am', await readInput(win));
 
   await clearInput(win);
+
+  /* 6. An English reference in a translation that names its books its own way.
+     "John 3:16" has to be resolved through that translation's own list, and the
+     chapter the panel happens to be showing must never answer for it. */
+  const picked = await selectTranslation(win, LOCALIZED_VERSION_NAME);
+  check('the translated-book translation can be selected', picked.ok, picked.reason);
+  const refs = await verseReferences(win, LOCALIZED_VERSION_ID);
+  check('its John 3:16 and the verse 16 on screen are both readable',
+    Boolean(refs.askedRef && refs.shownRef && refs.askedRef !== refs.shownRef), JSON.stringify(refs));
+
+  await typeInto(win, 'John 3:16');
+  await pressKey(win, 'Return');
+  const localized = await waitForLive(win, refs.askedRef);
+  check('an English reference sends the chapter it names',
+    localized && localized.live === refs.askedRef, JSON.stringify({ live: localized && localized.live, asked: refs.askedRef }));
+  check('and not verse 16 of the chapter on screen',
+    localized && localized.live !== refs.shownRef, JSON.stringify({ live: localized && localized.live, onScreen: refs.shownRef }));
+  const liveScene = await readLiveScene(win);
+  check('with the words of the verse asked for',
+    liveScene.text.includes(refs.askedText) && !liveScene.text.includes(refs.shownText),
+    JSON.stringify({ text: liveScene.text.slice(0, 60) }));
+
+  await clearInput(win);
+  await win.webContents.executeJavaScript(
+    `window.BSP.bible.deleteVersion({ versionId: ${JSON.stringify(LOCALIZED_VERSION_ID)} })`);
+  fs.rmSync(fixturePath, { force: true });
 
   if (failures.length > 0) {
     console.log(`bible-autocomplete: ${failures.length} failed`);
