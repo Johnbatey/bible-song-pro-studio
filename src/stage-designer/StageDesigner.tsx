@@ -274,7 +274,11 @@ export function StageDesigner() {
     const liveLayout = feeds.stage.layout;
     if (liveLayout && liveLayout.id) {
       const match = library.layouts.find((item) => item.id === liveLayout.id);
-      const effective = getEffectiveLayout(liveLayout.id, library.layouts);
+      /* An id the library does not know is still what the stage is drawing — a
+         layout pushed from elsewhere, or one deleted while it was live.
+         getEffectiveLayout answers an unknown id with the Default preset, so
+         the designer would open onto a layout the stage is not showing. */
+      const effective = match ? getEffectiveLayout(liveLayout.id, library.layouts) : liveLayout;
       openLayout(
         effective,
         liveLayout.id,
