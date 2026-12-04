@@ -19,12 +19,15 @@
 # passes the flag, so the rule is proven against a real build here rather than
 # assumed from electron-builder's source.
 #
-# The fourth job closes the last gap in the publish path. macOS has never run its own
-# guard step, nor the digest rename and upload the publish job relies on to verify a
-# DMG. It builds the DMG unsigned — the same CSC_IDENTITY_AUTO_DISCOVERY=false path
-# release.yml takes — runs --dist mac against it, renames and uploads the digest
-# exactly as release.yml does, and a second job collects that artifact the way the
-# publish job does, so the upload is proven rather than assumed.
+# The fourth and fifth jobs close the last gap in the publish path. macOS has never
+# run its own guard step, nor the digest rename and upload the publish job relies on
+# to verify a DMG. They build both DMGs unsigned — the same
+# CSC_IDENTITY_AUTO_DISCOVERY=false path release.yml takes, one job per arch as
+# release.yml has — run --dist mac against each, rename and upload the digest exactly
+# as release.yml does, and the last job collects both artifacts the way the publish
+# job does. Two arches is the point: both macOS jobs write asset-digests-mac.json, so
+# a rename that lost one of them would leave a DMG unverified and nothing here would
+# say so.
 #
 # The third job is the same evidence for Linux, where the shape is different: an
 # AppImage embeds its blockmap at the end of the file and latest-linux.yml records
@@ -188,8 +191,13 @@ jobs:
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform linux --require-blockmaps
 
   macos-build:
-    name: Unsigned DMG, mac guard and digest upload (macOS arm64)
+    name: Unsigned DMG, mac guard and digest upload (macOS ${{ matrix.arch }})
     runs-on: macos-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
 
     # release.yml's steps are bash, so rehearse them under the same shell.
     defaults:
@@ -215,7 +223,7 @@ jobs:
       - name: Build and package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac --arm64 --publish never
+        run: npx electron-builder --mac --${{ matrix.arch }} --publish never
 
       - name: Read the packaged version
         run: |
@@ -229,11 +237,11 @@ jobs:
       # release.yml's two macOS steps, verbatim: both macOS jobs write that one digest
       # filename, so it is renamed after the arch before it is uploaded.
       - name: Name the digests after the arch
-        run: mv release/asset-digests-mac.json release/asset-digests-mac-arm64.json
+        run: mv release/asset-digests-mac.json "release/asset-digests-mac-${{ matrix.arch }}.json"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: updater-digests-mac-arm64
+          name: updater-digests-mac-${{ matrix.arch }}
           path: release/asset-digests*.json
 
   macos-digest-collect:
@@ -258,24 +266,42 @@ jobs:
           path: built-metadata
           merge-multiple: true
 
-      - name: The macOS digest arrived and names the DMG
+      - name: Both macOS digests arrived, each naming its own DMG
         run: |
           set -euo pipefail
           node - <<'NODE'
           const fs = require('node:fs');
+          const dir = 'built-metadata';
           const files = fs
-            .readdirSync('built-metadata')
+            .readdirSync(dir)
             .filter((name) => /^asset-digests-mac.*\.json$/.test(name));
-          if (files.length !== 1) {
-            throw new Error(`expected one macOS digest file, found ${files.length}`);
+          if (files.length !== 2) {
+            throw new Error(`expected two macOS digest files, found ${files.length}: ${files.join(', ')}`);
           }
-          const record = JSON.parse(fs.readFileSync(`built-metadata/${files[0]}`, 'utf8'));
-          const names = Object.keys(record);
-          if (names.length !== 1 || !names[0].endsWith('.dmg')) {
-            throw new Error(`expected one .dmg entry, got ${names.join(', ') || 'none'}`);
+
+          const seen = new Map();
+          for (const file of files) {
+            /* The filename has to carry the arch of the DMG inside it: the rename is
+               what keeps one macOS job from overwriting the other's record. */
+            const arch = /asset-digests-mac-(arm64|x64)\.json$/.exec(file)?.[1];
+            if (!arch) throw new Error(`${file} is not named after an arch`);
+
+            const record = JSON.parse(fs.readFileSync(`${dir}/${file}`, 'utf8'));
+            const names = Object.keys(record);
+            if (names.length !== 1) throw new Error(`${file} holds ${names.length} entries`);
+
+            const name = names[0];
+            if (!name.includes(`-${arch}.`) || !name.endsWith('.dmg')) {
+              throw new Error(`${file} names ${name}, which is not its arch's .dmg`);
+            }
+            if (!/^sha256:[0-9a-f]{64}$/.test(record[name])) {
+              throw new Error(`${file} has no sha256 for ${name}: ${record[name]}`);
+            }
+            seen.set(arch, `${name} ${record[name]}`);
           }
-          if (!/^sha256:[0-9a-f]{64}$/.test(record[names[0]])) {
-            throw new Error(`not a sha256 digest: ${record[names[0]]}`);
+
+          for (const arch of ['arm64', 'x64']) {
+            if (!seen.has(arch)) throw new Error(`no digest record for ${arch}`);
+            console.log(`${arch}: ${seen.get(arch)}`);
           }
-          console.log(`${files[0]} -> ${names[0]} ${record[names[0]]}`);
           NODE
