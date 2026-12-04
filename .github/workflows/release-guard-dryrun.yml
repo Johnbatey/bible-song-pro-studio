@@ -19,6 +19,13 @@
 # passes the flag, so the rule is proven against a real build here rather than
 # assumed from electron-builder's source.
 #
+# The fourth job closes the last gap in the publish path. macOS has never run its own
+# guard step, nor the digest rename and upload the publish job relies on to verify a
+# DMG. It builds the DMG unsigned — the same CSC_IDENTITY_AUTO_DISCOVERY=false path
+# release.yml takes — runs --dist mac against it, renames and uploads the digest
+# exactly as release.yml does, and a second job collects that artifact the way the
+# publish job does, so the upload is proven rather than assumed.
+#
 # The third job is the same evidence for Linux, where the shape is different: an
 # AppImage embeds its blockmap at the end of the file and latest-linux.yml records
 # only its size, so that number is where electron-updater's range request starts.
@@ -179,3 +186,96 @@ jobs:
       # or electron-updater cannot find the map and every update is the full 284 MB.
       - name: Updater metadata is complete
         run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform linux --require-blockmaps
+
+  macos-build:
+    name: Unsigned DMG, mac guard and digest upload (macOS arm64)
+    runs-on: macos-latest
+
+    # release.yml's steps are bash, so rehearse them under the same shell.
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build renderer
+        run: npm run build:renderer
+
+      # --publish never: this proves what the build writes, it does not upload.
+      # CSC_IDENTITY_AUTO_DISCOVERY=false is release.yml's unsigned path — a runner
+      # has no Developer ID, and the DMG the guard hashes is the same one either way.
+      - name: Build and package
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --arm64 --publish never
+
+      - name: Read the packaged version
+        run: |
+          node -e "const fs = require('node:fs'); fs.appendFileSync(process.env.GITHUB_ENV, 'TAG=v' + require('./package.json').version + '\n')"
+
+      # release.yml's mac guard step, verbatim: the DMG is hashed against the feed the
+      # DMG target writes, and asset-digests-mac.json is left for the publish job.
+      - name: Updater metadata is complete
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$TAG" --dist release --platform mac --require-blockmaps
+
+      # release.yml's two macOS steps, verbatim: both macOS jobs write that one digest
+      # filename, so it is renamed after the arch before it is uploaded.
+      - name: Name the digests after the arch
+        run: mv release/asset-digests-mac.json release/asset-digests-mac-arm64.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: updater-digests-mac-arm64
+          path: release/asset-digests*.json
+
+  macos-digest-collect:
+    name: Collect the macOS digest (the publish path)
+    needs: macos-build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # The publish job's collection step, verbatim: pattern updater-*, merged into
+      # one directory. A record that does not survive this is a record the publish
+      # job never sees, so this is the part worth proving on a runner.
+      - name: Collect the feeds and digests the builds produced
+        uses: actions/download-artifact@v4
+        with:
+          pattern: updater-*
+          path: built-metadata
+          merge-multiple: true
+
+      - name: The macOS digest arrived and names the DMG
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const files = fs
+            .readdirSync('built-metadata')
+            .filter((name) => /^asset-digests-mac.*\.json$/.test(name));
+          if (files.length !== 1) {
+            throw new Error(`expected one macOS digest file, found ${files.length}`);
+          }
+          const record = JSON.parse(fs.readFileSync(`built-metadata/${files[0]}`, 'utf8'));
+          const names = Object.keys(record);
+          if (names.length !== 1 || !names[0].endsWith('.dmg')) {
+            throw new Error(`expected one .dmg entry, got ${names.join(', ') || 'none'}`);
+          }
+          if (!/^sha256:[0-9a-f]{64}$/.test(record[names[0]])) {
+            throw new Error(`not a sha256 digest: ${record[names[0]]}`);
+          }
+          console.log(`${files[0]} -> ${names[0]} ${record[names[0]]}`);
+          NODE
