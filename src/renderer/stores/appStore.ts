@@ -168,6 +168,15 @@ interface AppState {
   transitionToScene: (scene: Scene, transitionType?: string) => void;
   /** Clear Program (and matching Preview) so the output returns to standby. */
   clearProgram: () => void;
+  /**
+   * The logo screen is holding the audience output. Content keeps being sent
+   * and stays in the store, but it is not painted until the logo comes down.
+   */
+  logoActive: boolean;
+  setLogoActive: (active: boolean) => void;
+  toggleLogo: () => void;
+  /** Clear everything on the audience output — scene, alert, blackout and logo. */
+  clearDisplay: () => void;
 
   // Scenes
   scenes: Scene[];
@@ -583,6 +592,32 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
           currentScene: null,
           previewScene: previewMatches ? null : s.display.previewScene,
           isTransitioning: false,
+        },
+      };
+    });
+  },
+
+  logoActive: false,
+  setLogoActive: (logoActive) => set({ logoActive }),
+  toggleLogo: () => set((s) => ({ logoActive: !s.logoActive })),
+
+  clearDisplay: () => {
+    /* Everything that can be on the audience screens at once: a live scene, an
+       alert banner, blackout and the logo hold. The queue and the preview are
+       not on screen, so they stay — the preview only follows the scene down
+       when it is a copy of it, as clearProgram does. */
+    get().dismissAlert();
+    set((s) => {
+      const curId = s.display.currentScene?.id;
+      const previewMatches = Boolean(curId && s.display.previewScene?.id === curId);
+      return {
+        logoActive: false,
+        display: {
+          ...s.display,
+          currentScene: null,
+          previewScene: previewMatches ? null : s.display.previewScene,
+          isTransitioning: false,
+          blackout: false,
         },
       };
     });

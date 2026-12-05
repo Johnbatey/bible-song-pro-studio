@@ -34,6 +34,7 @@
     "verify:local-models": "node scripts/verify-local-models.cjs",
     "verify:ndi": "node scripts/verify-ndi-bundling.cjs",
     "verify:ndi-feed-clean": "node scripts/verify-ndi-feed-clean.cjs",
+    "verify:logo-hold": "npm run build:renderer && unset ELECTRON_RUN_AS_NODE && electron scripts/verify-logo-hold.cjs",
     "verify:ndi-feed-blank": "node scripts/verify-ndi-feed-blank.cjs",
     "verify:ndi-quit": "node scripts/verify-ndi-quit-blank.cjs",
     "verify:bibles": "node scripts/test-bible-canon.cjs && node scripts/check-bible-licensing.cjs",

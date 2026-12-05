@@ -576,6 +576,14 @@ function computeFeedBackgroundFields(scene, theme, targetMode) {
   return fields;
 }
 
+/** A feed's saved config, its live service copy, or the defaults it started with. */
+function feedConfigFor(feedId) {
+  const configuredFeeds = settingsService?.get('ndiFeeds') || [];
+  return configuredFeeds.find((f) => f.id === feedId)
+    || ndiService?.activeFeeds?.get(feedId)
+    || { id: feedId, contentFilter: 'all', renderMode: 'follow_program' };
+}
+
 function transformDisplayStateForFeed(baseState, feedConfig) {
   if (!baseState) return {};
   const cloned = { ...baseState };
@@ -587,6 +595,9 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
   const finish = (state) => applyStreamCleanliness(state, {
     suppressBranding,
     wasBlackedOut: baseState.blackout === true,
+    /* The logo screen holds the display: content that was sent behind it must
+       not reach a feed until the logo comes down. */
+    logoActive: baseState.logoActive === true,
   });
 
   // Content filtering logic
@@ -707,12 +718,12 @@ function broadcastDisplayState() {
   for (const win of liveStageWindows()) win.webContents.send('display:message', payload);
 
   // Broadcast transformed state to all dedicated NDI feed windows
-  const configuredFeeds = settingsService?.get('ndiFeeds') || [];
   for (const [feedId, win] of ndiFeedWindows.entries()) {
     if (win && !win.isDestroyed()) {
-      const feedConfig = configuredFeeds.find((f) => f.id === feedId) || ndiService?.activeFeeds?.get(feedId) || { id: feedId, contentFilter: 'all', renderMode: 'follow_program' };
-      const feedState = transformDisplayStateForFeed(displayState, feedConfig);
-      win.webContents.send('display:message', { type: 'display:update', state: feedState });
+      win.webContents.send('display:message', {
+        type: 'display:update',
+        state: transformDisplayStateForFeed(displayState, feedConfigFor(feedId)),
+      });
     }
   }
 }
@@ -2780,7 +2791,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('display:getDisplays', () => getDisplayPayload());
   ipcMain.handle('display:getActive', () => ({ ok: true, displayId: activeDisplayId, isOpen: Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()) }));
   ipcMain.handle('display:sendState', (_, s) => setDisplayState(s));
-  ipcMain.handle('display:getState', () => displayState);
+  ipcMain.handle('display:getState', (event) => {
+    /* A feed window is not the projector. Its retained copy has to be the
+       transformed one, or a feed opened mid-standby or mid-hold paints the raw
+       state (card, logo, hidden scene) until the next push — the exact thing
+       the clean-feed rule exists to keep off the wire. */
+    for (const [feedId, win] of ndiFeedWindows.entries()) {
+      if (win && !win.isDestroyed() && win.webContents.id === event.sender.id) {
+        return transformDisplayStateForFeed(displayState, feedConfigFor(feedId));
+      }
+    }
+    return displayState;
+  });
   ipcMain.handle('display:isOpen', () => Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()));
   ipcMain.handle('display:getStatus', () => ({
     /* A hidden window is kept for reuse, so its existence is not the answer

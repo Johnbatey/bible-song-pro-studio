@@ -2150,12 +2150,14 @@ body.light-theme .zoombar-fit[data-active] {
 /* Quick toolbar icon buttons in TitleBar */
 .titlebar-icon-btn,
 .titlebar-black-btn,
+.titlebar-clear-btn,
 .titlebar-live-btn {
   user-select: none;
 }
 
 .titlebar-icon-btn:hover,
-.titlebar-black-btn:hover:not([aria-pressed="true"]) {
+.titlebar-black-btn:hover:not([aria-pressed="true"]),
+.titlebar-clear-btn:hover {
   background: var(--chrome-control-hover, rgba(255, 255, 255, 0.08)) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-secondary, rgba(255, 255, 255, 0.16)) !important;
@@ -2163,14 +2165,17 @@ body.light-theme .zoombar-fit[data-active] {
 
 .titlebar-icon-btn:active,
 .titlebar-black-btn:active,
+.titlebar-clear-btn:active,
 .titlebar-live-btn:active {
   transform: scale(0.96);
 }
 
 [data-ui-theme="light"] .titlebar-icon-btn:hover,
 [data-ui-theme="light"] .titlebar-black-btn:hover:not([aria-pressed="true"]),
+[data-ui-theme="light"] .titlebar-clear-btn:hover,
 body.light-theme .titlebar-icon-btn:hover,
-body.light-theme .titlebar-black-btn:hover:not([aria-pressed="true"]) {
+body.light-theme .titlebar-black-btn:hover:not([aria-pressed="true"]),
+body.light-theme .titlebar-clear-btn:hover {
   background: rgba(0, 0, 0, 0.06) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-secondary, rgba(0, 0, 0, 0.15)) !important;

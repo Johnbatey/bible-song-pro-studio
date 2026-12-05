@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from './stores/appStore';
 import { annotateTextWithStrongsSync, lookupStrongsEntry } from './services/lexicon-annotator';
-import { TitleBar } from './components/TitleBar';
+import { TitleBar, toggleLogoHold } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { DockHost } from './components/dock/DockHost';
 import { SettingsModal } from './components/SettingsModal';
@@ -218,20 +218,12 @@ export function App() {
         return;
       }
 
-      // 9. Logo / Standby Screen (Cmd+L / Ctrl+L)
+      // 9. Logo / Standby Hold (Cmd+L / Ctrl+L)
       if (isMod && !e.shiftKey && e.key.toLowerCase() === 'l') {
         if (isInput) return;
         e.preventDefault();
         e.stopPropagation();
-        useAppStore.getState().clearProgram();
-        const standbyMedia = useAppStore.getState().standbyMedia;
-        useAppStore.getState().notify({
-          id: `logo-${Date.now()}`,
-          text: standbyMedia ? 'Logo Standby Screen Active' : 'Standby Screen Active',
-          type: 'info',
-          duration: 3,
-          animation: 'slideDown',
-        });
+        toggleLogoHold();
         return;
       }
 
@@ -369,6 +361,9 @@ export function App() {
         blackout: state.display.blackout,
         showStandbyBrand: state.showStandbyBrand,
         standbyMedia: state.standbyMedia,
+        /* The logo screen holds what is on air: display surfaces must paint the
+           logo instead of the scene, and NDI feeds must not carry it. */
+        logoActive: state.logoActive,
         transcription: state.transcription.text,
         /* Only a program transport travels: a clip cued in preview has not
            reached the audience, and seeking it must not move what is on air. */
@@ -399,6 +394,7 @@ export function App() {
         state.display.blackout !== prev.display.blackout ||
         state.showStandbyBrand !== prev.showStandbyBrand ||
         state.standbyMedia !== prev.standbyMedia ||
+        state.logoActive !== prev.logoActive ||
         state.transcription.text !== prev.transcription.text ||
         state.display.videoTransport !== prev.display.videoTransport ||
         // Opening the output window has to push current state at it, or the

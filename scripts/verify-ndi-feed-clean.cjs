@@ -47,6 +47,7 @@ const VERSE = {
   content: { text: 'The LORD is my shepherd; I shall not want.', reference: 'Psalm 23:1', version: 'KJV' },
 };
 const SONG = { id: 'song-10k-reasons', type: 'song', content: { text: 'Bless the Lord, O my soul', reference: '10,000 Reasons' } };
+const ALERT = { id: 'alert-1', text: 'Nursery Call #402' };
 
 /** A display payload as `transformDisplayStateForFeed` hands it over. */
 function payload(overrides = {}) {
@@ -84,6 +85,7 @@ function assertEmpty(state, label) {
   check(state.showStandbyBrand === false, `${label}: showStandbyBrand should be false`);
   check(state.blackout === false, `${label}: blackout should be false`);
   check(!state.standbyMedia, `${label}: standbyMedia should be null`);
+  check(state.theme === null, `${label}: theme ground should be null`);
 }
 
 const results = [];
@@ -121,14 +123,20 @@ const results = [];
   results.push('switch on: standby card and logo clear the feed');
 }
 
-/* 4. Switch on, blackout over a live verse: the feed empties, verse included —
-   a stream that carried the verse while the room was blacked out would put on
-   air what the operator took down. */
+/* 4. Switch on, blackout over a live verse and an alert: the feed empties,
+   verse and alert included — a stream that carried either while the room was
+   blacked out would put on air what the operator took down. */
 {
-  const state = payload({ scene: VERSE, verse: VERSE.content.text, blackout: true });
+  const state = payload({
+    scene: VERSE,
+    verse: VERSE.content.text,
+    blackout: true,
+    activeAlert: ALERT,
+  });
   const out = applyStreamCleanliness(state, { suppressBranding: true, wasBlackedOut: true });
   assertEmpty(out, 'blackout with switch on');
-  results.push('switch on: blackout empties the feed instead of going black');
+  equals(out.activeAlert, null, 'blackout with switch on: the covered alert must not reach the feed');
+  results.push('switch on: blackout empties the feed, alert included');
 }
 
 /* 5. Switch on, live verse and no blackout: the feed still carries it, untouched
@@ -174,7 +182,42 @@ const results = [];
   results.push('switch on: blackout with no scene is empty too');
 }
 
-/* 9. The switch itself: on by default, one key, read where the transform runs. */
+/* 9. Logo hold with the branding switch off: the logo may reach the feed, but
+   none of the scene waiting behind it. */
+{
+  const state = payload({
+    scene: VERSE,
+    verse: VERSE.content.text,
+    logoActive: true,
+    activeAlert: { id: 'alert-1', text: 'Nursery Call #402' },
+  });
+  const before = snapshot(state);
+  const out = applyStreamCleanliness(state, {
+    suppressBranding: false,
+    wasBlackedOut: false,
+    logoActive: true,
+  });
+  equals(out.scene, null, 'logo hold: the hidden scene must not reach the feed');
+  equals(out.verse, null, 'logo hold: hidden text must not reach the feed');
+  equals(out.bgFill, 'transparent', 'logo hold: hidden background must not reach the feed');
+  equals(out.activeAlert, null, 'logo hold: hidden alert must not reach the feed');
+  check(out.standbyMedia?.url === LOGO.url, 'logo hold: the logo itself may still go out with branding allowed');
+  equals(snapshot(state), before, 'logo hold must not mutate the input');
+  results.push('logo hold: content behind the logo stays off the feed');
+}
+
+/* 10. Logo hold with the branding switch on: the feed is empty, like standby. */
+{
+  const out = applyStreamCleanliness(payload({ scene: VERSE, logoActive: true }), {
+    suppressBranding: true,
+    wasBlackedOut: false,
+    logoActive: true,
+  });
+  assertEmpty(out, 'logo hold with switch on');
+  results.push('logo hold: the clean-feed switch empties it entirely');
+}
+
+/* 11. The switch itself: on by default, one key, read where the transform runs. */
 {
   check(SUPPRESS_SETTING === 'ndiSuppressBranding', `unexpected settings key: ${SUPPRESS_SETTING}`);
 
@@ -212,7 +255,19 @@ const results = [];
   results.push('wiring: setting on by default, read by the transform, cleaned on both exits');
 }
 
-/* 10. A direct call still behaves, for anything that reaches past the switch. */
+/* 12. The alert strip is blackout's, not a blanket ban. With nothing else live
+   an announcement is the only thing on air, so it still goes out. */
+{
+  const out = applyStreamCleanliness(payload({ activeAlert: ALERT }), {
+    suppressBranding: true,
+    wasBlackedOut: false,
+  });
+  equals(out.activeAlert, ALERT, 'idle alert: a live announcement must still reach the feed');
+  check(out.scene === null && out.showStandbyBrand === false, 'idle alert: the frame behind it is still clean');
+  results.push('switch on: a live alert with no scene still goes out');
+}
+
+/* 13. A direct call still behaves, for anything that reaches past the switch. */
 {
   const out = cleanFeedState(payload({ scene: VERSE }), false);
   check(out.scene === VERSE, 'cleanFeedState should keep a live scene');

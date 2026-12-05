@@ -7,6 +7,7 @@ import { attachAudioOutputSink } from '../../utils/audio-output';
 import { formatBibleReference } from '../../utils/bible-abbreviations';
 import { assetUrl, parseYouTubeId } from '../../utils/asset-url';
 import { passSeconds } from '../../utils/alert-ticker';
+import { resolveBgVideoLoop } from '../../utils/background';
 import { useAppStore } from '../../stores/appStore';
 import './ProgramSurface.css';
 
@@ -403,6 +404,12 @@ export interface ProgramSurfaceState {
    */
   showStandbyBrand?: boolean;
   standbyMedia?: { url: string; type: 'image' | 'video'; name?: string } | null;
+  /**
+   * The logo screen is holding the display. The scene is deliberately not
+   * painted, so whatever was sent while the logo is up waits behind it and is
+   * revealed — unchanged, without re-sending — when the logo comes down.
+   */
+  logoActive?: boolean;
   mode?: 'fullscreen' | 'lowerThird';
   fontFamily?: string;
   fontSize?: number;
@@ -976,9 +983,20 @@ function useTickerPass(alert: Alert | null | undefined) {
 export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoLoadError, setVideoLoadError] = useState(false);
-  const video = videoSource(state, assetBaseUrl);
+  /* The logo screen holds the display: it paints the standby screen and none
+     of the scene that was sent while it is up. Dropping the flattened scene
+     fields as well as the scene keeps its picture or motion background from
+     showing through the logo. */
+  const logoHold = Boolean(state.logoActive);
+  const surfaceState = logoHold
+    ? { ...state, scene: null, bgCustomImage: undefined, bgFill: undefined, bgVideo: undefined, bgMotion: undefined }
+    : state;
+  /* The theme's clip keeps playing behind the logo: the scenery is not what
+     the hold covers, and the standby screen was already moving. Only the
+     scene's own clip is dropped, along with the scene. */
+  const video = videoSource(surfaceState, assetBaseUrl);
   const alertView = useAlertExit(state.activeAlert);
-  const shownAlert = alertView?.alert;
+  const shownAlert = logoHold ? undefined : alertView?.alert;
   const alertLeaving = alertView?.leaving ?? false;
   const ticker = useTickerPass(shownAlert);
 
@@ -1062,7 +1080,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     if (Number.isFinite(transport.seekTo)) el.currentTime = transport.seekTo;
   }, [transport?.seekNonce]);
 
-  const scene = state.scene || null;
+  const scene = surfaceState.scene || null;
 
   /* Audio output device routing, mute state & master volume */
   useEffect(() => {
@@ -1174,6 +1192,12 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     scene?.animateBackground,
     state.animateBackground
   );
+
+  /* Whoever supplies the clip supplies the answer: the scene's own loop flag,
+     or the theme's when the scene brings no background. The flattened
+     `bgVideoLoop` is false while idle, which stopped a theme motion clip at its
+     last frame on the standby and logo screens — the ground stopped moving. */
+  const videoLoop = resolveBgVideoLoop(scene?.background, activeTheme);
 
   const fsOffsetX = activeTheme?.fullScreen?.offsetX || 0;
   const fsOffsetY = activeTheme?.fullScreen?.offsetY || 0;
@@ -1358,7 +1382,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
           key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-bg` : 'fs-bg') : 'static-fs-bg'}
           className="program-surface-bg"
           style={{
-            ...backgroundStyle(state, mode, assetBaseUrl),
+            ...backgroundStyle(surfaceState, mode, assetBaseUrl),
             ...(fxAnim.animateBg ? { animation: fxAnim.css } : { animation: 'none' }),
           }}
         />
@@ -1391,7 +1415,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             src={video}
             autoPlay
             preload="auto"
-            loop={state.bgVideoLoop !== false}
+            loop={videoLoop}
             playsInline
             onCanPlay={(e) => {
               void e.currentTarget.play().catch(() => {});
