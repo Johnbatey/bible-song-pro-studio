@@ -136,6 +136,164 @@ function findModel(value) {
   return MODELS.find((m) => m.key === value || m.id === value) || null;
 }
 
+/**
+ * The cache repair below exists because of #38.
+ *
+ * A 145 MB download that is interrupted — the app closed mid-model, the machine
+ * slept, antivirus quarantined a file, a cloud-synced folder held it — leaves a
+ * truncated `.onnx` in the cache. transformers.js then treats that file as
+ * present and dies opening it, which on Windows surfaces as `EPERM: operation
+ * not permitted`, and every retry dies the same way. The only way out an
+ * operator could find was uninstalling the app and installing it again.
+ *
+ * So a model is only "downloaded" when its weights are actually there, a model
+ * that is not all there is cleared before the next attempt writes into it, and
+ * a file the attempt could not write is cleared and the load tried once more.
+ * The raw syscall name is translated into something a booth can act on.
+ */
+
+/** Where a model's own files live under the cache. */
+function modelCacheDir(cacheDir, candidate) {
+  return path.join(cacheDir, candidate.id);
+}
+
+/** Every `.onnx` file with bytes in it under a model's folder. */
+function weightFiles(dir, depth = 0) {
+  if (depth > 3) return [];
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...weightFiles(full, depth + 1));
+    } else if (entry.name.endsWith('.onnx')) {
+      try {
+        if (fs.statSync(full).size > 0) found.push(full);
+      } catch (_) {}
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether a model is on disk. Its weights, not its folder: an aborted download
+ * leaves the folder behind with a zero-length or truncated file in it, and
+ * asking only whether the folder exists told the operator it was downloaded,
+ * pointed them at a model that cannot load, and never offered the download
+ * again.
+ */
+function isModelCached(cacheDir, candidate) {
+  return weightFiles(modelCacheDir(cacheDir, candidate)).length > 0;
+}
+
+/* Windows answers a write to a file another process has open with EPERM; a
+   folder it cannot empty adds ENOTEMPTY. */
+const LOCKED_FILE_CODES = new Set(['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY', 'EEXIST']);
+
+function isLockedFileError(err) {
+  return Boolean(err && LOCKED_FILE_CODES.has(err.code));
+}
+
+/** `realpath` that falls back to the resolved path when the file is gone. */
+function realpathOf(target) {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    return target;
+  }
+}
+
+/**
+ * Removes the one file an attempt could not write, when it can be named and it
+ * belongs to this model — a re-download then refetches that file rather than
+ * the whole model. Returns false when nothing could be removed, so the caller
+ * clears the entry instead.
+ */
+function discardBlockedFile(cacheDir, candidate, filePath) {
+  if (!filePath) return false;
+  const dir = path.resolve(modelCacheDir(cacheDir, candidate));
+  const resolved = path.resolve(String(filePath));
+  /* Only ever inside this model's own folder: err.path comes from a library,
+     and a stray path must not delete anything else on the disk. Compared
+     case-insensitively on Windows, where the drive and folder names are, and
+     through the real path on both, because a profile reached through a symlink
+     (/var for /private/var on macOS) spells the same folder two ways. */
+  const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const realDir = realpathOf(dir);
+  const realFile = realpathOf(resolved);
+  const inside = samePath(realDir, realFile)
+    ? false
+    : (realFile + path.sep).startsWith(realDir + path.sep);
+  if (!inside) return false;
+  try {
+    fs.rmSync(resolved, { force: true });
+    return true;
+  } catch (err) {
+    console.warn('[whisper-onnx] Could not remove', resolved, '-', err.message);
+    return false;
+  }
+}
+
+/** Forgets a model's download, so the next attempt fetches it again. */
+function discardModelCache(cacheDir, candidate) {
+  const dir = modelCacheDir(cacheDir, candidate);
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 120 });
+    return true;
+  } catch (err) {
+    console.warn('[whisper-onnx] Could not clear', dir, '-', err.message);
+    return false;
+  }
+}
+
+/**
+ * The operator's version of a load failure.
+ *
+ * "EPERM: operation not permitted, open '…decoder_model_merged_quantized.onnx'"
+ * tells someone in a church booth nothing they can act on. What happened is
+ * that the computer would not let the app write the model file, which in
+ * practice means another copy of the app is still running, or antivirus or a
+ * synced folder is holding it. Say that, say what was cleared, and say that the
+ * download button is enough to retry.
+ */
+function describeModelLoadError(cacheDir, err, candidate) {
+  const detail = (err && err.message) || String(err || 'The model could not be loaded.');
+  if (!isLockedFileError(err)) return detail;
+  const dir = modelCacheDir(cacheDir, candidate);
+  const name = (err && err.path) ? path.basename(String(err.path)) : path.basename(dir);
+  return `This computer would not let Bible Song Pro write ${name} in ${dir}. `
+    + 'Another copy of the app still running, antivirus, or a cloud-synced folder holding that file is the usual cause. '
+    + 'Whatever was left of the download has been cleared — close any other copy of the app and press the download button again.';
+}
+
+/**
+ * One model load, repairing the cache and retrying once (#38).
+ *
+ * `load` is the pipeline call, so this stays testable without a model or a
+ * network: scripts/verify-ai-model-cache.cjs drives it with a loader that fails
+ * the way Windows did.
+ */
+async function loadWithCacheRepair({ cacheDir, model, load }) {
+  /* A model that is not all there is started over: writing into the folder of a
+     half-finished download is how the same truncated file gets reused. */
+  if (!isModelCached(cacheDir, model)) discardModelCache(cacheDir, model);
+  try {
+    return await load();
+  } catch (err) {
+    if (!isLockedFileError(err)) throw err;
+    /* The lock can be the very file this attempt left open, so what it could
+       not write is cleared and the load tried once more before anyone is told
+       the model failed. */
+    if (!discardBlockedFile(cacheDir, model, err.path)) discardModelCache(cacheDir, model);
+    return load();
+  }
+}
+
 function createOnnxWhisperService({ app }) {
   const userData = app ? app.getPath('userData') : process.cwd();
   const cacheDir = path.join(userData, 'huggingface-cache');
@@ -148,14 +306,10 @@ function createOnnxWhisperService({ app }) {
   let model = DEFAULT_MODEL;
   let downloadProgress = 0;
 
-  /** A model is on disk when its cache folder exists — that is what makes the
+  /** A model is on disk when its weights are — that is what makes the
       difference between "will start instantly" and "needs the internet". */
   function isCached(candidate) {
-    try {
-      return fs.existsSync(path.join(cacheDir, candidate.id));
-    } catch {
-      return false;
-    }
+    return isModelCached(cacheDir, candidate);
   }
 
   function status() {
@@ -227,6 +381,21 @@ function createOnnxWhisperService({ app }) {
     return { ok: true, status: status() };
   }
 
+  /** One attempt at loading the current model, with its progress in the status. */
+  function loadModel(pipeline) {
+    return pipeline('automatic-speech-recognition', model.id, {
+      dtype: model.dtype,
+      progress_callback: (progress) => {
+        if (progress.status === 'progress') {
+          warmupState = 'downloading';
+          downloadProgress = Math.round(progress.progress || 0);
+        } else if (progress.status === 'done') {
+          downloadProgress = 100;
+        }
+      },
+    });
+  }
+
   async function warmup(payload = {}) {
     // If a warmup is already in progress, reuse the existing single-flight promise to prevent concurrent stream collisions
     if (activeWarmupPromise) {
@@ -245,26 +414,16 @@ function createOnnxWhisperService({ app }) {
         warmupState = 'loading';
         downloadProgress = 0;
         const { pipeline } = await loadTransformers();
-        pipe = await pipeline('automatic-speech-recognition', model.id, {
-          dtype: model.dtype,
-          progress_callback: (progress) => {
-            if (progress.status === 'progress') {
-              warmupState = 'downloading';
-              downloadProgress = Math.round(progress.progress || 0);
-            } else if (progress.status === 'done') {
-              downloadProgress = 100;
-            }
-          },
-        });
+        pipe = await loadWithCacheRepair({ cacheDir, model, load: () => loadModel(pipeline) });
         warmupState = 'ready';
         downloadProgress = 100;
         lastError = '';
         return { ok: true, warmedUp: true, modelId: model.id, status: status() };
       } catch (err) {
         warmupState = 'error';
-        lastError = err.message;
+        lastError = describeModelLoadError(cacheDir, err, model);
         pipe = null;
-        return { ok: false, error: err.message, status: status() };
+        return { ok: false, error: lastError, status: status() };
       } finally {
         activeWarmupPromise = null;
       }
@@ -364,4 +523,15 @@ function createOnnxWhisperService({ app }) {
   return { status, warmup, transcribe, dispose, setModel, models: MODELS };
 }
 
-module.exports = { createOnnxWhisperService, LOCAL_MODELS: MODELS, SUPPORTED_LANGUAGES, generationOptions };
+module.exports = {
+  createOnnxWhisperService,
+  LOCAL_MODELS: MODELS,
+  SUPPORTED_LANGUAGES,
+  generationOptions,
+  modelCacheDir,
+  isModelCached,
+  discardModelCache,
+  isLockedFileError,
+  describeModelLoadError,
+  loadWithCacheRepair,
+};
