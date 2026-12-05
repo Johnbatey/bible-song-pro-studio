@@ -22,7 +22,12 @@
        .dmg), so its build output is checked like any other platform's, while the
        release must not carry that feed: both macOS jobs write the one filename;
      - a released feed must be the one the build wrote, which --built checks
-       byte for byte.
+       byte for byte;
+     - the live check (scripts/verify-release-live.cjs, which release-live.yml
+       runs when a release is published) must find /releases/latest naming the
+       release with draft and prerelease false, and then hand that release to
+       this guard: a publish that left --latest off, or one marked prerelease,
+       leaves a finished release no installed copy is ever offered.
 
    The shapes themselves come from scripts/release-guard-fixtures.cjs, which the
    dry-run workflow's fixture writer uses as well: one place reads the version,
@@ -514,6 +519,13 @@ const buildFakeGh = (tmp) => {
       '      echo "[]"',
       '    fi',
       '    ;;',
+      /* The endpoint the live check reads, and the one every installed copy
+         polls: a 404 here is a release nobody has published yet, which the
+         check has to say rather than treat as an unreadable tag. */
+      '  *releases/latest*)',
+      '    if [ -n "${BSP_RELEASE_LATEST_MISSING:-}" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      '    cat "$BSP_RELEASE_LATEST_JSON"',
+      '    ;;',
       '  *releases/tags/*)',
       '    if [ -n "${BSP_RELEASE_TAGS_MISSING:-}" ]; then',
       '      echo "gh: Not Found (HTTP 404)" >&2',
@@ -891,6 +903,131 @@ function runCollectStep(tmp) {
   return results;
 }
 
+/* The live check, run as a child the way release-live.yml runs it: the three
+   fields /releases/latest answers with, then the guard it hands the release to.
+   The case it exists for is a publish that left --latest off — the release is
+   complete and correct, and /releases/latest still names the version before it,
+   so no installed copy is ever offered it and nothing else in the path says so.
+   Whether the tag agrees with package.json stays the guard's rule, which is why
+   one case below expects the guard's wording rather than a second copy of it. */
+function runLiveCases(tmp, remote) {
+  const live = path.join(ROOT, 'scripts', 'verify-release-live.cjs');
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  /* The release a forgotten --latest leaves named: one version back, so the tag
+     it names instead is a plausible release rather than a made-up string. */
+  const [major, minor] = version.split('.').map(Number);
+  const previous = `v${major}.${Math.max(0, minor - 1)}.0`;
+  if (previous === TAG) {
+    throw new Error(`the live check's fixture needs a version before ${version}, and ${previous} is not one`);
+  }
+
+  const results = [];
+  const add = (name, problems) => results.push({ name, passed: problems.length === 0, detail: problems.join(' | ') });
+
+  const latest = (name, release) => {
+    const file = path.join(tmp, `remote/${name}.json`);
+    text(file, JSON.stringify(release));
+    return slashes(file);
+  };
+
+  const run = ({ tag, named, missing, release } = {}) => {
+    const env = {
+      ...process.env,
+      BSP_GH_SHIM: remote.shim,
+      BSP_SHIM_HELPERS: remote.helpers,
+      BSP_RELEASE_JSON: slashes(release || remote.good),
+    };
+    if (named) env.BSP_RELEASE_LATEST_JSON = named;
+    if (missing) env.BSP_RELEASE_LATEST_MISSING = '1';
+    const argv = tag ? [live, '--tag', tag] : [live];
+    const result = spawnSync(process.execPath, argv, { encoding: 'utf8', env });
+    return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
+  };
+
+  /* The release event names no tag here, so this is also the case that pins the
+     default: with nothing given, the version package.json names is checked. */
+  const visibleTag = latest('latest-visible', { tag_name: TAG, draft: false, prerelease: false });
+  const visible = run({ named: visibleTag });
+  const passing = [];
+  if (visible.status !== 0) passing.push(`exited ${visible.status}: ${visible.output}`);
+  if (!/Release live check: ok/.test(visible.output)) passing.push(`the check did not pass: ${visible.output}`);
+  if (!visible.output.includes(`/releases/latest names ${TAG}`)) {
+    passing.push(`it did not report the release /releases/latest names: ${visible.output}`);
+  }
+  if (!/Updater metadata guard: ok/.test(visible.output)) {
+    passing.push(`the guard was not run against the release the endpoint names: ${visible.output}`);
+  }
+  add('the live check passes a release /releases/latest names, read through the guard', passing);
+
+  const invisible = run({
+    tag: TAG,
+    named: latest('latest-previous', { tag_name: previous, draft: false, prerelease: false }),
+  });
+  const missed = [];
+  if (invisible.status === 0) missed.push('a release /releases/latest does not name was accepted');
+  if (!invisible.output.includes(`/releases/latest names ${previous}, not ${TAG}`)) {
+    missed.push(`the tag it names instead was not reported: ${invisible.output}`);
+  }
+  if (!/gh release edit .* --latest/.test(invisible.output)) {
+    missed.push(`the command that puts it on that endpoint was not named: ${invisible.output}`);
+  }
+  if (!/skipped the release guard/.test(invisible.output) || /Updater metadata guard/.test(invisible.output)) {
+    missed.push(`the guard ran on a release no install is offered: ${invisible.output}`);
+  }
+  add('the live check fails a release a publish left off --latest', missed);
+
+  const prerelease = run({
+    tag: TAG,
+    named: latest('latest-prerelease', { tag_name: TAG, draft: false, prerelease: true }),
+  });
+  const marked = [];
+  if (prerelease.status === 0) marked.push('a prerelease was accepted as what installed copies are offered');
+  if (!/marked prerelease/.test(prerelease.output)) marked.push(`the prerelease was not reported: ${prerelease.output}`);
+  add('the live check fails a release published as a prerelease', marked);
+
+  const draft = run({
+    tag: TAG,
+    named: latest('latest-draft', { tag_name: TAG, draft: true, prerelease: false }),
+  });
+  const asDraft = [];
+  if (draft.status === 0) asDraft.push('a draft was accepted as /releases/latest');
+  if (!/draft=true/.test(draft.output)) asDraft.push(`the draft was not reported: ${draft.output}`);
+  add('the live check fails when /releases/latest answers with a draft', asDraft);
+
+  const nothing = run({ missing: true });
+  const unreadable = [];
+  if (nothing.status === 0) unreadable.push('an unreadable /releases/latest passed');
+  if (!/could not be read/.test(nothing.output)) unreadable.push(`the 404 was not reported: ${nothing.output}`);
+  add('the live check fails when /releases/latest answers 404', unreadable);
+
+  /* A release that is visible and still one release.yml would have refused: the
+     guard's own complaint has to be what comes out, or the live check is a
+     second opinion instead of the same rule applied after the flip. */
+  const refused = run({ named: visibleTag, release: remote.withMacFeed });
+  const propagated = [];
+  if (refused.status === 0) propagated.push('a release the guard refuses was called publishable');
+  if (!refused.output.includes('still carries a latest-mac.yml')) {
+    propagated.push(`the guard's complaint did not come through: ${refused.output}`);
+  }
+  if (!refused.output.includes('does not pass the guard')) {
+    propagated.push(`the refusal was not summarized: ${refused.output}`);
+  }
+  add('the live check reports the guard refusing the release it is offered', propagated);
+
+  const drifted = run({
+    tag: 'v0.0.1',
+    named: latest('latest-drift', { tag_name: 'v0.0.1', draft: false, prerelease: false }),
+  });
+  const drift = [];
+  if (drifted.status === 0) drift.push('a tag that disagrees with package.json passed');
+  if (!/does not match package\.json/.test(drifted.output)) {
+    drift.push(`the guard did not report the drift: ${drifted.output}`);
+  }
+  add('the live check leaves tag-versus-package.json to the guard', drift);
+
+  return results;
+}
+
 function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-release-guard-'));
   try {
@@ -973,6 +1110,7 @@ function main() {
     results.push(...runDropStep(tmp, remote));
     results.push(...runDraftStep(tmp, remote));
     results.push(...runCollectStep(tmp));
+    results.push(...runLiveCases(tmp, remote));
 
     const failures = [];
     for (const result of results) {
@@ -1002,7 +1140,10 @@ function main() {
         'published, so re-pushing a tag cannot overwrite live installers; and the publish job\'s ' +
         'collection keeps the newest attempt of each artifact, so a full re-run is read from the ' +
         'attempt that built the assets on the draft, while refusing two artifacts that would ' +
-        'overwrite one another on a filename.',
+        'overwrite one another on a filename; and the live check refuses a release /releases/latest ' +
+        'does not name (a publish that left --latest off), one marked prerelease or draft, and one ' +
+        'the endpoint cannot answer for, while handing a visible release to the guard and passing ' +
+        'its refusal on, and leaving tag-versus-package.json to the guard.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
