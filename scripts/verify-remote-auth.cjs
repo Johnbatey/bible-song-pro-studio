@@ -26,6 +26,11 @@ const Module = require('node:module');
 const assert = require('node:assert/strict');
 
 const TOKEN = '61'.repeat(18); // 18 bytes of 0x61, hex-encoded
+
+/* The invite's window is ten minutes in the app, which no check can wait out.
+ * main.cjs reads this before it mints anything, and it can only shorten the
+ * window — a credential cannot be made to live longer from here. */
+process.env.BSP_CREW_INVITE_MS = '800';
 const realRandomBytes = crypto.randomBytes;
 crypto.randomBytes = (size, cb) => {
   if (size === 18) {
@@ -116,6 +121,17 @@ const electronStub = {
   desktopCapturer: { getSources: async () => [] },
   nativeTheme: { themeSource: '' },
   globalShortcut: { register() {}, unregisterAll() {} },
+};
+
+/* The handlers main registers, so this harness can ask the app for the very
+ * link an operator would scan: the invite lives with the display status, not on
+ * the HTTP surface, and a check that guessed it would not be checking the app. */
+const ipcHandlers = new Map();
+electronStub.ipcMain = {
+  handle(channel, handler) { ipcHandlers.set(channel, handler); },
+  on() {},
+  removeHandler() {},
+  removeListener() {},
 };
 
 const originalLoad = Module._load;
@@ -313,6 +329,50 @@ const served = (status) => status === 200 || status === 302;
   assert.equal(
     (await request(port, '/api/status', { 'x-bsp-token': rotated.body.token })).status, 200,
     'the new credential must work',
+  );
+
+  /* ── The invite's window, waited out rather than assumed ──────────────── */
+
+  const statusHandler = ipcHandlers.get('display:getStatus');
+  assert.equal(typeof statusHandler, 'function', 'the display status handler must be registered');
+  const firstStatus = statusHandler();
+  const inviteUrl = firstStatus.secureRemoteUrl || firstStatus.remoteUrl;
+  assert.ok(inviteUrl, 'this machine must hand out a phone link to pair from');
+  const inviteToken = new URL(inviteUrl).searchParams.get('token');
+  assert.ok(inviteToken && inviteToken !== TOKEN, 'the barcode must carry an invite, not the app key');
+
+  const insideWindow = await postJson(
+    port, '/api/crew/pair', { key: 'phone-expiry-a', name: 'Expiring' }, { 'x-bsp-token': inviteToken },
+  );
+  assert.equal(insideWindow.body.ok, true, 'an invite inside its window must pair');
+  const fromInvite = insideWindow.body.token;
+
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+
+  const afterWindow = await postJson(
+    port, '/api/crew/pair', { key: 'phone-expiry-b', name: 'Late' }, { 'x-bsp-token': inviteToken },
+  );
+  assert.equal(afterWindow.status, 401, 'an invite must stop pairing once its window ends');
+  assert.equal(afterWindow.body.ok, false);
+  assert.equal(
+    (await request(port, '/api/status', { 'x-bsp-token': inviteToken })).status, 401,
+    'an expired invite must open nothing else either',
+  );
+  assert.equal(
+    (await request(port, '/api/status', { 'x-bsp-token': fromInvite })).status, 200,
+    'a credential handed out before the invite expired must outlive it',
+  );
+
+  /* The panel keeps a code on screen by renewing it, so the app has to be able
+     to mint one after the old window closed. */
+  const renewedStatus = statusHandler();
+  const renewedInvite = new URL(renewedStatus.secureRemoteUrl || renewedStatus.remoteUrl)
+    .searchParams.get('token');
+  assert.notEqual(renewedInvite, inviteToken, 'the desk must mint a fresh invite once the old one is over');
+  assert.equal(
+    (await postJson(port, '/api/crew/pair', { key: 'phone-expiry-c', name: 'After' }, { 'x-bsp-token': renewedInvite })).body.ok,
+    true,
+    'the fresh invite must pair',
   );
 
   const deviceFile = path.join(userData, 'crew-devices.json');

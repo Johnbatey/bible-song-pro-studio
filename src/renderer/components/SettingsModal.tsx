@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/appStore';
 import { AppleToggle } from './AppleToggle';
 import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './UpdatePrompt';
 import { RemoteQrCode } from './RemoteQrCode';
+import { CrewPairingDetails } from './CrewPairingDetails';
 import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
 import { BackupSystem } from './settings/BackupSystem';
 import { createDefaultTheme } from '../utils/defaultTheme';
@@ -1369,8 +1370,10 @@ export function SettingsModal() {
                     <div style={modalStyles.rowSub}>
                       Paste the browser link into OBS as a Browser Source, or scan the code to open the
                       remote on a phone on the same network. The code uses the secure (https) address,
-                      so answer the phone's certificate warning once and its microphone works. Both
-                      links carry a key for this session, so they change every time the app starts.
+                      so answer the phone's certificate warning once and its microphone works. The
+                      browser link carries this launch's key, so it changes when the app restarts; the
+                      phone code carries a short-lived invite, which the phone trades for a credential
+                      of its own that survives a restart.
                     </div>
                   </div>
                   {outputStatus.browserUrl ? (
@@ -1390,6 +1393,7 @@ export function SettingsModal() {
                     </div>
                   )}
                   {phoneRemoteUrl ? (
+                    <>
                     <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                       <RemoteQrCode url={phoneRemoteUrl} size={132} />
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
@@ -1432,6 +1436,11 @@ export function SettingsModal() {
                         )}
                       </div>
                     </div>
+                    {/* This code is the same expiring invite as the card's and
+                        the dock's, so it counts down and lists the phones it
+                        has paired — from the one component they all share. */}
+                    <CrewPairingDetails />
+                    </>
                   ) : (
                     <div style={modalStyles.rowSub}>
                       {outputStatus.serverError

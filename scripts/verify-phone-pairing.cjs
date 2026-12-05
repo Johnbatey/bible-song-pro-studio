@@ -233,6 +233,7 @@ checkThat('the code, the input and the QR all use the one link',
 const chat = read('src/renderer/components/CrewChatCard.tsx');
 const crewDock = read('src/renderer/components/CrewPanel.tsx');
 const pairing = read('src/renderer/components/CrewPairingCode.tsx');
+const settingsPanel = read('src/renderer/components/SettingsModal.tsx');
 
 checkThat('the chat card has a QR tab', /'qr' \| 'media' \| 'messages'/.test(chat),
   'CrewChatCard must have the QR tab');
@@ -257,6 +258,13 @@ checkThat('the pairing panel lists the other networks under the code',
 checkThat('the card and the Crew dock render the one pairing panel',
   /<CrewPairingCode/.test(chat) && /<CrewPairingCode/.test(crewDock),
   'CrewChatCard and CrewPanel must both render CrewPairingCode');
+
+/* Settings hands out the same expiring invite, so it has to state the same two
+   things about it — the window left, and who holds a key — rather than showing
+   a code with no idea when it stops working. */
+checkThat('Settings counts the code down and lists the paired phones',
+  /import \{ CrewPairingDetails \}/.test(settingsPanel) && /<CrewPairingDetails \/>/.test(settingsPanel),
+  'Settings → Output must render CrewPairingDetails beside its link');
 
 /* A second copy of the link would drift from Settings the first time either
    one changes, so neither surface builds its own. */

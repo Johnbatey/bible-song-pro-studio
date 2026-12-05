@@ -201,7 +201,12 @@ const remoteToken = crypto.randomBytes(18).toString('hex');
  * across restarts by ./crew-devices.cjs; the desk's own token is untouched, so
  * the projector page and an OBS browser source behave as they always have.
  * ────────────────────────────────────────────────────────────────────────── */
-const CREW_INVITE_MS = 10 * 60 * 1000;
+/* Ten minutes, or whatever the harness asks for: the expiry has to be tested
+   by waiting one out, and a test cannot wait ten minutes. It can only shorten
+   the window, so nothing here can lengthen a credential's life. */
+const CREW_INVITE_MS = Number(process.env.BSP_CREW_INVITE_MS) > 0
+  ? Number(process.env.BSP_CREW_INVITE_MS)
+  : 10 * 60 * 1000;
 let crewDeviceStore = null;
 let crewInvite = null;
 

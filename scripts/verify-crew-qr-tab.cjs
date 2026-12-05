@@ -255,6 +255,11 @@ async function main() {
     : '';
   check('the dock hands out the same link', dockLink === expected, `${dockLink} vs ${expected}`);
 
+  /* The code is an invite with a window, so the window is stated next to it. */
+  const countdown = await until(win,
+    `document.body.innerText.includes('This code stops pairing in')`, 5000);
+  check('the dock says how long the code still pairs for', Boolean(countdown));
+
   /* ── A phone pairs, and the desk can take it away ─────────────────────── */
 
   const invite = expected ? new URL(expected).searchParams.get('token') : '';
@@ -358,6 +363,20 @@ async function main() {
   const mediaView = await until(win, `document.body.innerText.includes('Nothing is on air until')`, 5000);
   check('the dock\u2019s Media view lists what was attached', Boolean(mediaView));
 
+  /* ── Settings shows the same code, and the same two things about it ───── */
+
+  /* The dock is closed first: it draws the same details, so a check that read
+     its copy would pass without Settings rendering anything at all. */
+  await run(win, `window.__BSP_TEST__.store.getState().setOpenDockIds([])`);
+  await wait(400);
+
+  /* Pair once more, so the list the check below reads has a phone in it. */
+  await fetch(`${base}/api/crew/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-bsp-token': freshInvite },
+    body: JSON.stringify({ invite: freshInvite, key: 'phone-ci-settings', name: 'CI Settings' }),
+  }).then((res) => res.json());
+
   /* ── The version ──────────────────────────────────────────────────────── */
 
   const reported = await run(win, `window.BSP.version()`);
@@ -377,6 +396,24 @@ async function main() {
     return el ? el.textContent.trim() : '';
   })()`, 15000);
   check('Settings shows that same version', footer === `v${VERSION}`, `${footer || 'nothing'} vs v${VERSION}`);
+
+  /* Settings opens on Output, where the link lives: the two things the panel
+     has to say about it are the code's window and the phones it paired. */
+  /* Case-insensitive on the heading: its style uppercases it, and innerText
+     reports the rendered text. */
+  const settingsPairing = await until(win, `(() => {
+    const text = document.body.innerText;
+    const list = /paired phones/i.test(text);
+    const countdown = /this code (stops pairing in|pairs for 10 minutes)/i.test(text);
+    return list && countdown ? 'both' : false;
+  })()`, 12000);
+  check('Settings counts the code down and lists the paired phones', Boolean(settingsPairing));
+  const settingsName = await until(win, `document.body.innerText.includes('CI Settings') ? 'yes' : ''`, 5000);
+  check('Settings lists the phone that paired', Boolean(settingsName));
+
+  const settingsPng = path.join(outDir, 'settings-pairing.png');
+  fs.writeFileSync(settingsPng, (await win.webContents.capturePage()).toPNG());
+  console.log(`      screenshot ${settingsPng}`);
 
   if (failures.length > 0) {
     console.log(`crew-qr-tab: ${failures.length} failed`);
