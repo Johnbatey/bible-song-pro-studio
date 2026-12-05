@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { openDock } from './dock/dockController';
+import { RemoteQrCode } from './RemoteQrCode';
 import { refreshMediaLibrary } from '../hooks/useMediaLibrary';
 import { attachAudioOutputSink, getAudioOutputDevices, pickChatAudioDevice } from '../utils/audio-output';
 import { useAppStore } from '../stores/appStore';
@@ -10,10 +11,16 @@ import type { CrewDevice, CrewMessage } from '../types';
  *
  * A phone can open its message page from a button that is always there; the
  * desk had to keep a dock open to see the same thread. This is that button and
- * that card, in the same shape: the avatar and the title, the Media and Messages
- * tabs, filled bubbles with the desk's own replies on the right, quotes inside
- * the bubble they answer, and the copy and edit affordances appearing on the
- * bubble the pointer is over — the way a chat assistant reveals them.
+ * that card, in the same shape: the avatar and the title, the QR, Media and
+ * Messages tabs, filled bubbles with the desk's own replies on the right, quotes
+ * inside the bubble they answer, and the copy and edit affordances appearing on
+ * the bubble the pointer is over — the way a chat assistant reveals them.
+ *
+ * The QR tab is the pairing code Settings shows, in the card the team already has
+ * open: a phone on the same network scans it, or the operator copies the link.
+ * Both are the same link, built by the main process for this launch, and the
+ * https form is preferred because a phone only grants its microphone on a secure
+ * page.
  *
  * Nothing here projects. A note is a note until the operator does something
  * with it; a file a phone attached is already in the Media library, and the
@@ -67,13 +74,14 @@ function clockOf(seconds: number) {
 
 export function CrewChatCard() {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<'media' | 'messages'>('messages');
+  const [tab, setTab] = useState<'qr' | 'media' | 'messages'>('messages');
   const [messages, setMessages] = useState<CrewMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [replying, setReplying] = useState<CrewMessage | null>(null);
   const [editing, setEditing] = useState<CrewMessage | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [origin, setOrigin] = useState('');
   const [devices, setDevices] = useState<CrewDevice[]>([]);
   /* Empty means everyone connected. One key is that phone; several are
@@ -84,6 +92,12 @@ export function CrewChatCard() {
   const [pendingFile, setPendingFile] = useState<{ path: string; name: string; size: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pushNotice = useAppStore((s) => s.notify);
+  /* The pairing code is the one Settings hands out: the https address when the
+     machine has one, because a phone only grants its microphone on a secure
+     page, and the http link otherwise. */
+  const outputStatus = useAppStore((s) => s.display.outputStatus);
+  const setOutputStatus = useAppStore((s) => s.setOutputStatus);
+  const phoneRemoteUrl = outputStatus.secureRemoteUrl || outputStatus.remoteUrl || '';
   /* The Crew dock shows the same thread, and the button would land on its
      reply composer. While that dock is open, the dock is the way in. */
   const crewDockOpen = useAppStore((s) => s.openDockIds.includes('crew'));
@@ -135,6 +149,18 @@ export function CrewChatCard() {
     const el = threadRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, open, tab]);
+
+  /* The link carries this session's key and the port the server bound to, so it
+     is read when the code is shown rather than trusted from launch — the same
+     refresh Settings does when it opens. */
+  useEffect(() => {
+    if (!open || tab !== 'qr') return;
+    let alive = true;
+    window.BSP?.display?.getStatus?.()
+      .then((status) => { if (alive && status) setOutputStatus(status); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [open, tab, setOutputStatus]);
 
   /** Plays (or pauses) one note, on the operator's output rather than the hall. */
   const toggleVoice = async (message: CrewMessage) => {
@@ -283,6 +309,15 @@ export function CrewChatCard() {
       setCopiedId(message.id);
       window.setTimeout(() => setCopiedId(null), 1400);
     } catch { /* clipboard refused; nothing else to try here */ }
+  };
+
+  const copyLink = async () => {
+    if (!phoneRemoteUrl) return;
+    try {
+      await navigator.clipboard.writeText(phoneRemoteUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1600);
+    } catch { /* clipboard refused; the link is still selectable */ }
   };
 
   const beginEdit = (message: CrewMessage) => {
@@ -652,7 +687,7 @@ export function CrewChatCard() {
                   </div>
                 </form>
               </>
-            ) : (
+            ) : tab === 'media' ? (
               <div className="crewcard-media">
                 {media.length === 0 && <p className="crewcard-empty">Photos and videos sent in this chat appear here.</p>}
                 {media.slice().reverse().map((message) => (
@@ -673,10 +708,58 @@ export function CrewChatCard() {
                   </button>
                 ))}
               </div>
+            ) : (
+              <div className="crewcard-qr">
+                {phoneRemoteUrl ? (
+                  <>
+                    <RemoteQrCode url={phoneRemoteUrl} size={188} />
+                    <p className="crewcard-qr-hint">
+                      Scan this with a phone on the same network, or copy the link and send it to the team.
+                    </p>
+                    <div className="crewcard-qr-link">
+                      <input
+                        type="text"
+                        readOnly
+                        value={phoneRemoteUrl}
+                        aria-label="Phone remote link"
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
+                      <button
+                        type="button"
+                        className={copiedLink ? 'on' : ''}
+                        onClick={() => void copyLink()}
+                        aria-label={copiedLink ? 'Link copied' : 'Copy the phone remote link'}
+                      >
+                        {copiedLink ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    {!outputStatus.secureRemoteUrl && (
+                      <p className="crewcard-qr-warn">
+                        The secure link a phone needs for voice notes could not be made on this machine
+                        {outputStatus.secureError ? `: ${outputStatus.secureError}` : ''}. Everything else works over this one.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="crewcard-empty">
+                    The output server is not running, so there is no code to show. Check the port in Settings, then reopen this tab.
+                  </p>
+                )}
+              </div>
             )}
           </div>
 
           <nav className="crewcard-tabs">
+            <button type="button" className={tab === 'qr' ? 'on' : ''} onClick={() => setTab('qr')}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <path d="M14 14h3v3h-3z" />
+                <path d="M21 14v.01M14 21h.01M21 21v.01" />
+              </svg>
+              <span>QR</span>
+            </button>
             <button type="button" className={tab === 'media' ? 'on' : ''} onClick={() => setTab('media')}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -914,6 +997,29 @@ const CHAT_CSS = `
   color:var(--text-secondary,#cfc8c8);font-size:9.5px;font-weight:700;line-height:15px;
 }
 .crewcard-tabs button.on b{background:var(--accent,#FF5500);color:#1a0f0a}
+
+/* The pairing code, in a card narrow enough that the matrix has to stay at a
+   size a phone camera can still read: one column, code first, then the link. */
+.crewcard-qr{
+  flex:1;min-height:0;overflow-y:auto;padding:16px 14px 14px;
+  display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;
+}
+.crewcard-qr-hint{margin:0;max-width:280px;font-size:11.5px;line-height:1.55;color:var(--text-dim,#8e8686)}
+.crewcard-qr-link{display:flex;align-items:center;gap:6px;width:100%}
+.crewcard-qr-link input{
+  flex:1;min-width:0;padding:7px 9px;
+  background:var(--chat-bubble,#211e1e);border:1px solid var(--border-primary,#2a2626);border-radius:8px;
+  color:var(--text-secondary,#cfc8c8);font-family:var(--mono,ui-monospace,monospace);font-size:10.5px;
+  outline:none;
+}
+.crewcard-qr-link input:focus{border-color:var(--accent,#FF5500)}
+.crewcard-qr-link button{
+  height:30px;padding:0 13px;flex:0 0 auto;border:none;border-radius:8px;
+  background:var(--chat-control);color:var(--text-primary,#eee);
+  font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
+}
+.crewcard-qr-link button.on{background:var(--accent,#FF5500);color:#1a0f0a}
+.crewcard-qr-warn{margin:0;max-width:290px;font-size:10.5px;line-height:1.5;color:var(--chat-err,#FFB4B4)}
 
 .crewcard-media{
   flex:1;min-height:0;overflow-y:auto;padding:12px;

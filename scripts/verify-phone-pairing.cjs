@@ -228,6 +228,16 @@ checkThat('the code, the input and the QR all use the one link',
   /<RemoteQrCode url=\{phoneRemoteUrl\}/.test(modal) && /value=\{phoneRemoteUrl\}/.test(modal),
   'RemoteQrCode and the copyable input must take phoneRemoteUrl');
 
+/* The team scans this while the console is in use, so the chat card offers the
+   same code and the same copyable link Settings does, from the same source. */
+const chat = read('src/renderer/components/CrewChatCard.tsx');
+checkThat('the chat card has a QR tab with the same code and link',
+  /'qr' \| 'media' \| 'messages'/.test(chat) &&
+    /secureRemoteUrl \|\| outputStatus\.remoteUrl/.test(chat) &&
+    /<RemoteQrCode url=\{phoneRemoteUrl\}/.test(chat) &&
+    /value=\{phoneRemoteUrl\}/.test(chat),
+  'CrewChatCard must derive phoneRemoteUrl and show it as a code and a link');
+
 /* ── Result ──────────────────────────────────────────────────────────────── */
 
 console.log('');
