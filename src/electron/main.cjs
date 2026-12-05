@@ -3015,6 +3015,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('bible:getBooks', (_, v) => bibleService.getBooks(v));
   ipcMain.handle('bible:getChapter', (_, p) => bibleService.getChapter(p?.versionId, p?.book, p?.chapter));
   ipcMain.handle('bible:search', (_, p) => bibleService.search(p?.versionId, p?.query, p?.limit, { book: p?.book || '' }));
+  /* One parser for the whole app: the panel asks the service what a typed
+     reference means rather than keeping its own copy of the grammar. */
+  ipcMain.handle('bible:parseReference', (_, p) => ({
+    normalized: bibleService.normalizeReferenceQuery(p?.query),
+    reference: bibleService.parseReference(p?.query, p?.versionId),
+  }));
   ipcMain.handle('bible:pick', async () => {
     const res = await dialog.showOpenDialog({
       title: 'Import Bible Translation',
@@ -3037,13 +3043,13 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('bible:importFile', (_, p) => bibleService.importBibleFile(p || {}));
   ipcMain.handle('bible:deleteVersion', (_, p) => bibleService.deleteVersion(p?.versionId || p));
+  ipcMain.handle('bible:updateVersion', (_, p) => bibleService.updateVersionLabels(p || {}));
 
   ipcMain.handle('verse:detect', (_, p) => verseDetectionService.detect(p?.text, p?.options || {}));
   ipcMain.handle('verse:warmIndex', (_, p) => verseDetectionService.warmIndex(p?.versionId || 'KJV'));
   ipcMain.handle('verse:indexStatus', () => verseDetectionService.indexStatus());
 
   /* The renderer's own Strong's tagging, asked over IPC. The word table the
-  ipcMain.handle('bible:updateVersion', (_, p) => bibleService.updateVersionLabels(p || {}));
      desk tags with lives in the renderer, and a second copy up here is exactly
      how the phone came to show numbers the desk disagreed with. */
   ipcMain.on('lexicon:remote-reply', (_event, reply) => {
@@ -3231,7 +3237,7 @@ app.whenReady().then(async () => {
       const timer = setTimeout(() => controller.abort(), 10000);
       const res = await fetch(url, {
         headers: {
-          'User-Agent': 'BibleSongProStudio/3.5.0 (https://github.com/Johnbatey/bible-song-pro-studio)',
+          'User-Agent': 'BibleSongProStudio/3.5.1 (https://github.com/Johnbatey/bible-song-pro-studio)',
         },
         signal: controller.signal,
       });
@@ -3863,7 +3869,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  /** True when `candidate` (3.5.0) is a later release than `current` (3.4.2). */
+  /** True when `candidate` (3.5.1) is a later release than `current` (3.4.2). */
   const isNewerVersion = (candidate, current) => {
     const a = String(candidate).split('.').map((n) => parseInt(n, 10) || 0);
     const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);

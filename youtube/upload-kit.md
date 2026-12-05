@@ -106,7 +106,7 @@ that way they stay accurate whichever build ships. Keep it that way; a version i
 thumbnail is a deadline you can miss.
 
 That shifts the whole burden onto the website. `www.biblesongpro.app` is live and is
-the right link, but its download buttons currently point at **3.5.0** assets. Before
+the right link, but its download buttons currently point at **3.5.1** assets. Before
 the video goes public:
 
 1. Publish the new GitHub release

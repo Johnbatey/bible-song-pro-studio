@@ -57,7 +57,7 @@ jobs:
           fetch-depth: 0
 
       # A tag that disagrees with package.json is the failure that costs the
-      # most: the metadata says 3.5.0, GitHub reports v3.6.0, and the app — which
+      # most: the metadata says 3.5.1, GitHub reports v3.6.0, and the app — which
       # compares exactly those two — offers the update it is already running,
       # forever. Checking it here also saves four runners a build each.
       - name: The tag matches the packaged version

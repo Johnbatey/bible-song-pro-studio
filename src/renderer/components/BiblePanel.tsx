@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../stores/appStore';
-import type { BibleBook, BibleSearchResult, BibleVerse, BibleVersion, Scene, WordStudyEntry } from '../types';
+import type { BibleBook, BibleReference, BibleSearchResult, BibleVerse, BibleVersion, Scene, WordStudyEntry } from '../types';
 import { WordStudyCard } from './WordStudyCard';
 import { annotateTextWithStrongsSync } from '../services/lexicon-annotator';
 import { type, fontWeight, numeric } from '../styles/type';
@@ -14,6 +14,26 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
+
+/** The service owns the reference grammar, so the panel asks it what the box
+    holds rather than carrying a second one; a missing bridge or a failed call
+    is simply "not a reference". */
+async function parseViaService(query: string, versionId: string) {
+  try {
+    return (await window.BSP?.bible?.parseReference?.({ query, versionId })) ?? null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Where a reference starts and stops, whichever order it names its verses, and
+    whether it is a passage — a verse or chapter range — rather than one place.
+    An unnamed verse end comes back as 999, so only a named range spans. */
+function referenceBounds(ref: BibleReference) {
+  const start = Math.min(ref.verseStart, ref.verseEnd);
+  const end = Math.max(ref.verseStart, ref.verseEnd);
+  return { start, end, spans: ref.chapterEnd > ref.chapter || (ref.verseGiven && end > start) };
+}
 
 const FALLBACK_BOOKS = ['Genesis', 'Exodus', 'Psalms', 'Isaiah', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', 'Revelation'];
 
@@ -29,26 +49,6 @@ const FALLBACK_VERSIONS: BibleVersion[] = [
   { id: 'RV1909', name: 'Reina-Valera 1909', abbreviation: 'RVR', language: 'es', books: [] },
 ];
 
-function normalizeSearchText(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function normalizeReferenceQuery(value: string) {
-  return normalizeSearchText(value)
-    .replace(/^([1-3])(?=\p{L})/u, '$1 ')
-    .replace(/^(.+?\s+\d+)\s+(\d+(?:\s*[-–]\s*\d+)?)$/u, '$1:$2')
-    .replace(/\b(chapters?|chap|ch)\s+(\d+)\b/gi, '$2')
-    .replace(/\b(verses?|vs?|v)\s+(\d+(?:\s*[-–]\s*\d+)?)\b/gi, ':$2')
-    .replace(/\s*:\s*/g, ':')
-    .replace(/\s*[-–]\s*/g, '-');
-}
-
-function toSuperscript(num: number): string {
-  const map: Record<string, string> = {
 /** The fast-version bar has five slots — the number it has always had. The
     operator fills them; an unset key means "not chosen yet", which shows the
     first five installed so a fresh profile looks exactly as it did before. */
@@ -73,6 +73,16 @@ function storePinnedVersions(ids: string[]) {
   } catch (_) { /* a full quota is not a reason to stop switching translations */ }
 }
 
+function normalizeSearchText(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toSuperscript(num: number): string {
+  const map: Record<string, string> = {
     '0': '⁰',
     '1': '¹',
     '2': '²',
@@ -302,59 +312,6 @@ function bookCompletionSuffix(input: string, books: BibleBook[]) {
   return book && input === input.trimEnd() ? book.slice(input.length) : '';
 }
 
-function parseReferenceQuery(query: string, books: BibleBook[]) {
-  const normalized = normalizeReferenceQuery(query);
-  const match = normalized.match(/^(.+?)\s+(\d+)(?::(\d*)(?:\s*[-–]\s*(\d+))?)?$/u);
-  if (!match) return null;
-
-  const rawBook = match[1].trim().toLowerCase();
-  const chapterNum = Number(match[2]);
-  if (isNaN(chapterNum) || chapterNum <= 0) return null;
-
-  const verseStr = match[3]?.trim();
-  const verseNum = verseStr && !isNaN(Number(verseStr)) && Number(verseStr) > 0 ? Number(verseStr) : null;
-  const endVerseStr = match[4]?.trim();
-  const endVerseNum = endVerseStr && !isNaN(Number(endVerseStr)) && Number(endVerseStr) > 0 ? Number(endVerseStr) : null;
-
-  const aliasMatch = BOOK_ALIASES[rawBook] || BOOK_ALIASES[rawBook.replace(/\s+/g, '')];
-
-  let matchedBookName = '';
-  if (aliasMatch) {
-    /* The translation may spell the book its own way (Chinese, Thai, Igbo), so
-       the alias is mapped through this version's list. When it is not there —
-       a New Testament, or a list the panel has not loaded — the English name
-       goes on unchanged: the service resolves it against the same list. A
-       positional guess is not an option, which is how "John" once became Ruth. */
-    matchedBookName = resolveBookName(aliasMatch, books) || aliasMatch;
-  }
-
-  if (!matchedBookName) {
-    const candidateLower = normalizeSearchText(rawBook).toLowerCase();
-    const candidateCompact = candidateLower.replace(/\s+/g, '');
-
-    const found = books.find((b) => {
-      const name = normalizeSearchText(b.name).toLowerCase();
-      const compactName = name.replace(/\s+/g, '');
-      return name === candidateLower || compactName === candidateCompact;
-    }) || books.find((b) => {
-      const name = normalizeSearchText(b.name).toLowerCase();
-      const compactName = name.replace(/\s+/g, '');
-      return name.startsWith(candidateLower) || compactName.startsWith(candidateCompact);
-    });
-
-    if (found) matchedBookName = found.name;
-  }
-
-  if (!matchedBookName) return null;
-
-  return {
-    bookName: matchedBookName,
-    chapter: chapterNum,
-    verse: verseNum,
-    endVerse: endVerseNum,
-  };
-}
-
 interface AnnotatedVerseTextProps {
   text: string;
   book?: string;
@@ -443,14 +400,6 @@ function AnnotatedVerseText({
       })}
     </span>
   );
-  /** Which of the five fast-version slots the operator wants, in their order. */
-  const [pinnedVersionIds, setPinnedVersionIds] = useState<string[] | null>(readPinnedVersions);
-  const [isPinEditorOpen, setIsPinEditorOpen] = useState(false);
-  const pinButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [editingVersionId, setEditingVersionId] = useState<string | null>(null);
-  const [editVersionName, setEditVersionName] = useState('');
-  const [editVersionAbbreviation, setEditVersionAbbreviation] = useState('');
-  const [savingVersionLabel, setSavingVersionLabel] = useState(false);
 }
 
 export function BiblePanel() {
@@ -494,6 +443,14 @@ export function BiblePanel() {
   const [dualVersion, setDualVersion] = useState(false);
   const [dualLayout, setDualLayout] = useState<'vertical' | 'horizontal'>(activeTheme?.bibleOptions?.dualLayout || 'vertical');
   const [showManageTranslations, setShowManageTranslations] = useState(false);
+  /** Which of the five fast-version slots the operator wants, in their order. */
+  const [pinnedVersionIds, setPinnedVersionIds] = useState<string[] | null>(readPinnedVersions);
+  const [isPinEditorOpen, setIsPinEditorOpen] = useState(false);
+  const pinButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [editingVersionId, setEditingVersionId] = useState<string | null>(null);
+  const [editVersionName, setEditVersionName] = useState('');
+  const [editVersionAbbreviation, setEditVersionAbbreviation] = useState('');
+  const [savingVersionLabel, setSavingVersionLabel] = useState(false);
 
   useEffect(() => {
     if (activeTheme?.bibleOptions?.dualLayout) {
@@ -566,6 +523,49 @@ export function BiblePanel() {
       for (const filePath of paths) {
         const res = await window.BSP?.bible?.importFile({ filePath });
         if (res && res.ok === false) {
+          notify(res.error || 'Could not import that Bible file.', 'warning');
+          continue;
+        }
+        if (res && res.exists) {
+          setPendingOverwrite({
+            versionId: res.versionId || 'BIBLE',
+            versionName: res.versionName || res.versionId || 'Translation',
+            filePath,
+          });
+          break;
+        }
+        if (res && res.imported && res.versionId) {
+          await reloadVersions(res.versionId);
+        }
+      }
+    } catch (err) {
+      console.error('Bible import failed:', err);
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleConfirmOverwrite = async () => {
+    if (!pendingOverwrite) return;
+    try {
+      setImporting(true);
+      const res = await window.BSP?.bible?.importFile({
+        filePath: pendingOverwrite.filePath,
+        overwrite: true,
+      });
+      if (res && res.ok && res.versionId) {
+        await reloadVersions(res.versionId);
+      } else if (res && res.ok === false) {
+        notify(res.error || 'Could not replace that translation.', 'warning');
+      }
+    } catch (err) {
+      console.error('Bible overwrite failed:', err);
+    } finally {
+      setPendingOverwrite(null);
+      setImporting(false);
+    }
+  };
+
   /* A half-finished rename must not survive the dialog: reopening it used to
      land straight back in the edit row the last Close walked away from. */
   const closeManageTranslations = () => {
@@ -605,31 +605,31 @@ export function BiblePanel() {
     }
   };
 
-          notify(res.error || 'Could not import that Bible file.', 'warning');
-          continue;
+  const handleDeleteVersion = async (versionId: string) => {
+    try {
+      const res = await window.BSP?.bible?.deleteVersion(versionId);
+      if (res && res.ok) {
+        await reloadVersions('KJV');
+        if (res.removedUserCopyOnly) {
+          notify(`Removed your imported copy of ${versionId}; the built-in text stays.`);
         }
-        if (res && res.exists) {
-          setPendingOverwrite({
-            versionId: res.versionId || 'BIBLE',
-            versionName: res.versionName || res.versionId || 'Translation',
-            filePath,
-          });
-          break;
-        }
-        if (res && res.imported && res.versionId) {
-          await reloadVersions(res.versionId);
-        }
+        return;
       }
+      /* A refused delete used to look like a dead button: the reason was
+         discarded and nothing on screen changed. */
+      notify(res?.error || 'Could not remove that translation.', 'warning');
     } catch (err) {
-      console.error('Bible import failed:', err);
-    } finally {
-      setImporting(false);
+      console.error('Failed to remove Bible translation:', err);
+      notify('Could not remove that translation.', 'warning');
     }
   };
+  /* Keyed by reference, not verse number: search results span books, so verse
+     numbers collide and the wrong row would be scrolled to. */
+  const verseRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
-  const handleConfirmOverwrite = async () => {
-    if (!pendingOverwrite) return;
-    try {
+  const currentVersion = versions.find((v) => v.id === selectedVersion);
+  const versionOptions = useMemo(() => (versions.length ? versions : FALLBACK_VERSIONS), [versions]);
+
   /* The five the bar offers, in the operator's order. A translation deleted
      since it was pinned drops out instead of leaving a dead pill behind. */
   const pinnedVersions = useMemo(() => {
@@ -661,49 +661,6 @@ export function BiblePanel() {
     [ids[index], ids[target]] = [ids[target], ids[index]];
     savePinnedVersions(ids);
   };
-
-      setImporting(true);
-      const res = await window.BSP?.bible?.importFile({
-        filePath: pendingOverwrite.filePath,
-        overwrite: true,
-      });
-      if (res && res.ok && res.versionId) {
-        await reloadVersions(res.versionId);
-      } else if (res && res.ok === false) {
-        notify(res.error || 'Could not replace that translation.', 'warning');
-      }
-    } catch (err) {
-      console.error('Bible overwrite failed:', err);
-    } finally {
-      setPendingOverwrite(null);
-      setImporting(false);
-    }
-  };
-
-  const handleDeleteVersion = async (versionId: string) => {
-    try {
-      const res = await window.BSP?.bible?.deleteVersion(versionId);
-      if (res && res.ok) {
-        await reloadVersions('KJV');
-        if (res.removedUserCopyOnly) {
-          notify(`Removed your imported copy of ${versionId}; the built-in text stays.`);
-        }
-        return;
-      }
-      /* A refused delete used to look like a dead button: the reason was
-         discarded and nothing on screen changed. */
-      notify(res?.error || 'Could not remove that translation.', 'warning');
-    } catch (err) {
-      console.error('Failed to remove Bible translation:', err);
-      notify('Could not remove that translation.', 'warning');
-    }
-  };
-  /* Keyed by reference, not verse number: search results span books, so verse
-     numbers collide and the wrong row would be scrolled to. */
-  const verseRefs = useRef<Record<string, HTMLDivElement | null>>({});
-
-  const currentVersion = versions.find((v) => v.id === selectedVersion);
-  const versionOptions = useMemo(() => (versions.length ? versions : FALLBACK_VERSIONS), [versions]);
 
   /* Memoized because it is an effect dependency. Rebuilding the fallback list
      on every render gave it a new identity each time, so the search effect
@@ -828,56 +785,63 @@ export function BiblePanel() {
       setLexiconResult(res);
     }).catch(() => {});
 
-    const parsedRef = parseReferenceQuery(query, bookOptions);
-    if (parsedRef) {
-      if (parsedRef.bookName !== selectedBook) {
-        setSelectedBook(parsedRef.bookName);
+    let cancelled = false;
+
+    const searchKeywords = () => {
+      setHighlightedVerse(null);
+      const referenceLike = /^.+?\s+\d+(?::\d*(?:-\d*)?)?$/u.test(normalized);
+      const shouldSearch = normalized.length >= 2 && (referenceLike || normalized.split(/\s+/).some((token) => token.length >= 2));
+
+      if (searchTimerRef.current) {
+        window.clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
       }
-      if (parsedRef.chapter !== chapter) {
-        setChapter(parsedRef.chapter);
+
+      if (!shouldSearch) {
+        setResults([]);
+        return;
       }
-      if (parsedRef.verse && parsedRef.endVerse) {
-        const start = Math.min(parsedRef.verse, parsedRef.endVerse);
-        const end = Math.max(parsedRef.verse, parsedRef.endVerse);
-        const range: number[] = [];
-        for (let i = start; i <= end; i++) range.push(i);
-        setSelectedVerseNumbers(range);
-        setHighlightedVerse(start);
-      } else {
-        setHighlightedVerse(parsedRef.verse);
-        setSelectedVerseNumbers(parsedRef.verse ? [parsedRef.verse] : []);
+
+      const delay = normalized.includes(':') ? 0 : 120;
+      searchTimerRef.current = window.setTimeout(() => {
+        void runSearch(query);
+        searchTimerRef.current = null;
+      }, delay);
+    };
+
+    /* The service owns the reference grammar, so a passage it understands — a
+       chapter range like "Ps 23-24" included — opens here instead of being
+       searched for as text. */
+    void (async () => {
+      const ref = (await parseViaService(query, selectedVersion))?.reference || null;
+      if (cancelled) return;
+      if (!ref) {
+        searchKeywords();
+        return;
       }
+      if (ref.book !== selectedBook) setSelectedBook(ref.book);
+      if (ref.chapter !== chapter) setChapter(ref.chapter);
+      const { start, end, spans } = referenceBounds(ref);
+      /* A passage that runs into the next chapter opens where it starts; within
+         one chapter the verses it names are selected; a bare chapter is a place
+         to read, with nothing selected. */
+      let selection: number[] = [];
+      if (ref.chapterEnd > ref.chapter) selection = [start];
+      else if (spans) selection = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+      else if (ref.verseGiven) selection = [start];
+      setSelectedVerseNumbers(selection);
+      setHighlightedVerse(selection.length ? start : null);
       setResults([]);
-      return;
-    }
-
-    setHighlightedVerse(null);
-    const referenceLike = /^.+?\s+\d+(?::\d*(?:-\d*)?)?$/u.test(normalized);
-    const shouldSearch = normalized.length >= 2 && (referenceLike || normalized.split(/\s+/).some((token) => token.length >= 2));
-
-    if (searchTimerRef.current) {
-      window.clearTimeout(searchTimerRef.current);
-      searchTimerRef.current = null;
-    }
-
-    if (!shouldSearch) {
-      setResults([]);
-      return;
-    }
-
-    const delay = normalized.includes(':') ? 0 : 120;
-    searchTimerRef.current = window.setTimeout(() => {
-      void runSearch(query, { normalizeInput: false });
-      searchTimerRef.current = null;
-    }, delay);
+    })();
 
     return () => {
+      cancelled = true;
       if (searchTimerRef.current) {
         window.clearTimeout(searchTimerRef.current);
         searchTimerRef.current = null;
       }
     };
-  }, [query, selectedVersion, bookOptions]);
+  }, [query, selectedVersion]);
 
   useEffect(() => {
     if (!highlightedVerse) return;
@@ -911,14 +875,32 @@ export function BiblePanel() {
     setChapterVerses(verses);
   }
 
-  async function runSearch(nextQuery = query, opts: { normalizeInput?: boolean } = {}) {
+  /** Every verse a parsed reference covers, across the chapters a range spans. */
+  async function passageVerses(ref: BibleReference) {
     if (!window.BSP?.bible) return [];
-    const searchQuery = normalizeReferenceQuery(nextQuery);
-    if (opts.normalizeInput !== false && searchQuery !== nextQuery) setQuery(searchQuery);
+    const { start, end } = referenceBounds(ref);
+    const verses: BibleVerse[] = [];
+    for (let target = ref.chapter; target <= ref.chapterEnd; target += 1) {
+      const loaded = await window.BSP.bible.getChapter({
+        versionId: selectedVersion,
+        book: ref.book,
+        chapter: target,
+      }).catch(() => []);
+      (loaded || []).forEach((verse) => {
+        if (target === ref.chapter && verse.verse < start) return;
+        if (target === ref.chapterEnd && verse.verse > end) return;
+        verses.push(verse);
+      });
+    }
+    return verses;
+  }
+
+  async function runSearch(nextQuery = query) {
+    if (!window.BSP?.bible) return [];
     setIsLoading(true);
     const found = await window.BSP.bible.search({
       versionId: selectedVersion,
-      query: searchQuery,
+      query: nextQuery,
       limit: 200,
       book: '',
     }).catch(() => []);
@@ -1260,7 +1242,9 @@ export function BiblePanel() {
     if (!verses || verses.length === 0) return;
     if (verses.length === 1) return sendVerse(verses[0], opts);
 
-    const sorted = [...verses].sort((a, b) => a.verse - b.verse);
+    /* Chapter before verse: a passage that spans chapters would otherwise sort
+       24:1 ahead of 23:20 and send its text out of order. */
+    const sorted = [...verses].sort((a, b) => (a.chapter - b.chapter) || (a.verse - b.verse));
     const first = sorted[0];
     const last = sorted[sorted.length - 1];
 
@@ -1524,45 +1508,21 @@ export function BiblePanel() {
         const typedBook = completeBookName(query.trim(), bookOptions);
         const effectiveQuery = typedBook ? `${typedBook} 1` : query;
         if (effectiveQuery !== query) setQuery(effectiveQuery);
-        const parsedRef = parseReferenceQuery(effectiveQuery, bookOptions);
-        if (parsedRef && parsedRef.verse && parsedRef.endVerse) {
-          let verses = chapterVerses;
-          if (parsedRef.bookName !== selectedBook || parsedRef.chapter !== chapter || !verses.length) {
-            verses = (await window.BSP?.bible?.getChapter({
-              versionId: selectedVersion,
-              book: parsedRef.bookName,
-              chapter: parsedRef.chapter,
-            }).catch(() => [])) || [];
-          }
-          const start = Math.min(parsedRef.verse, parsedRef.endVerse);
-          const end = Math.max(parsedRef.verse, parsedRef.endVerse);
-          const targetVerses = verses.filter((v) => v.verse >= start && v.verse <= end);
-          if (targetVerses.length > 0) {
-            void sendVerses(targetVerses, { direct: true });
+        const ref = (await parseViaService(effectiveQuery, selectedVersion))?.reference || null;
+        /* A reference sends from the service's own text, so the chapter on
+           screen can never answer for a different one. A passage that spans
+           verses or chapters is one scene; anything shorter is the verse it
+           names. */
+        if (ref) {
+          const verses = await passageVerses(ref);
+          if (verses.length > 0) {
+            if (referenceBounds(ref).spans) void sendVerses(verses, { direct: true });
+            else void sendVerse(verses[0], { direct: true });
             return;
           }
         }
-
-        let verseToSend: BibleVerse | undefined;
-        if (parsedRef && parsedRef.verse) {
-          /* Only when the chapter on screen is the one asked for: the verse
-             number alone would send Ruth 3:16 for "John 3:16". */
-          if (parsedRef.bookName === selectedBook && parsedRef.chapter === chapter) {
-            verseToSend = chapterVerses.find((v) => v.verse === parsedRef.verse);
-          }
-          if (!verseToSend) {
-            const verses = await window.BSP?.bible?.getChapter({
-              versionId: selectedVersion,
-              book: parsedRef.bookName,
-              chapter: parsedRef.chapter,
-            }).catch(() => []);
-            verseToSend = verses.find((v) => v.verse === parsedRef.verse);
-          }
-        }
-        if (!verseToSend) {
-          const found = await runSearch(effectiveQuery);
-          verseToSend = found[0] || results[0];
-        }
+        const found = await runSearch(effectiveQuery);
+        const verseToSend = found[0] || results[0];
         if (verseToSend) void sendVerse(verseToSend, { direct: true });
       })();
     }
@@ -1868,7 +1828,6 @@ export function BiblePanel() {
         {/* 6. FX Animation Popover Button */}
         <button
           ref={fxButtonRef}
-                data-version-id={v.id}
           type="button"
           onClick={() => setIsFxPopoverOpen((v) => !v)}
           style={{
@@ -1877,34 +1836,8 @@ export function BiblePanel() {
             padding: 0,
             background: isFxPopoverOpen ? 'rgba(255, 85, 0, 0.15)' : 'var(--chrome-control)',
             border: isFxPopoverOpen ? '1px solid #FF5500' : '1px solid var(--border-primary)',
-          <button
-            ref={pinButtonRef}
-            type="button"
-            className="bible-fast-version-pill bible-fast-version-pill--edit"
-            data-active={isPinEditorOpen || undefined}
-            onClick={() => setIsPinEditorOpen((open) => !open)}
-            title="Choose and order the translations shown here"
-            aria-label="Choose fast versions"
-            aria-haspopup="dialog"
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 17v5" />
-              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-            </svg>
-          </button>
             borderRadius: 6,
             color: isFxPopoverOpen ? '#FF5500' : 'var(--text-secondary)',
-        <VersionPinsPopover
-          isOpen={isPinEditorOpen}
-          onClose={() => setIsPinEditorOpen(false)}
-          anchorRef={pinButtonRef}
-          versions={versionOptions}
-          pinned={pinnedVersions}
-          onPin={pinVersion}
-          onUnpin={unpinVersion}
-          onMove={movePin}
-        />
-
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
@@ -1935,6 +1868,7 @@ export function BiblePanel() {
                 key={v.id}
                 type="button"
                 className="bible-fast-version-pill"
+                data-version-id={v.id}
                 data-active={isActive || undefined}
                 onClick={() => handleVersionChange(v.id)}
                 title={`Switch to ${v.name} (${v.abbreviation})`}
@@ -1943,7 +1877,33 @@ export function BiblePanel() {
               </button>
             );
           })}
+          <button
+            ref={pinButtonRef}
+            type="button"
+            className="bible-fast-version-pill bible-fast-version-pill--edit"
+            data-active={isPinEditorOpen || undefined}
+            onClick={() => setIsPinEditorOpen((open) => !open)}
+            title="Choose and order the translations shown here"
+            aria-label="Choose fast versions"
+            aria-haspopup="dialog"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+          </button>
         </div>
+
+        <VersionPinsPopover
+          isOpen={isPinEditorOpen}
+          onClose={() => setIsPinEditorOpen(false)}
+          anchorRef={pinButtonRef}
+          versions={versionOptions}
+          pinned={pinnedVersions}
+          onPin={pinVersion}
+          onUnpin={unpinVersion}
+          onMove={movePin}
+        />
 
         <div style={{ flex: 1 }} />
 
@@ -1991,7 +1951,15 @@ export function BiblePanel() {
             style={styles.searchInput}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onBlur={() => setQuery((current) => normalizeReferenceQuery(current))}
+            onBlur={() => {
+              const typed = query;
+              void (async () => {
+                const normalized = (await parseViaService(typed, selectedVersion))?.normalized || '';
+                /* Only canonize what the operator left in the box, never what
+                   they typed after it. */
+                if (normalized) setQuery((current) => (current === typed ? normalized : current));
+              })();
+            }}
             onKeyDown={handleSearchKeyDown}
             placeholder={t('bible.searchPlaceholder')}
           />
@@ -2661,7 +2629,6 @@ export function BiblePanel() {
                   borderRadius: 6,
                   background: '#FF5500',
                   color: '#FFF',
-            data-manage-versions-modal
                   fontWeight: 700,
                   border: 'none',
                   cursor: 'pointer',
@@ -2694,6 +2661,7 @@ export function BiblePanel() {
           onClick={closeManageTranslations}
         >
           <div
+            data-manage-versions-modal
             style={{
               background: 'var(--bg-secondary)',
               border: '1px solid var(--border-primary)',
@@ -2712,7 +2680,6 @@ export function BiblePanel() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-primary)', paddingBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF5500" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  data-version-row={ver.id}
                   <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
                   <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
                 </svg>
@@ -2745,6 +2712,7 @@ export function BiblePanel() {
               {versions.map((ver) => (
                 <div
                   key={ver.id}
+                  data-version-row={ver.id}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -2882,6 +2850,38 @@ export function BiblePanel() {
                             borderRadius: 6,
                             cursor: 'pointer',
                             whiteSpace: 'nowrap',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          {ver.isUser ? 'Delete' : 'Remove copy'}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)', fontStyle: 'italic', paddingRight: 4 }}>
+                          Built-in
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--border-primary)' }}>
+              <button
+                className="btn btn-secondary"
+                onClick={closeManageTranslations}
+                style={{ padding: '8px 18px', fontSize: 13, borderRadius: 6, cursor: 'pointer' }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const PIN_POPOVER_WIDTH = 340;
 
 interface VersionPinsPopoverProps {
@@ -3087,8 +3087,8 @@ function VersionPinsPopover({
   );
 }
 
-                            transition: 'all 0.15s ease',
-                          }}
+const styles: Record<string, React.CSSProperties> = {
+  panel: { height: '100%', minHeight: 0 },
   versionLabelInput: {
     flex: 1,
     minWidth: 0,
@@ -3114,38 +3114,6 @@ function VersionPinsPopover({
     whiteSpace: 'nowrap',
     transition: 'all 0.15s ease',
   },
-                        >
-                          {ver.isUser ? 'Delete' : 'Remove copy'}
-                        </button>
-                      ) : (
-                        <span style={{ fontSize: 11, color: 'var(--text-dim)', fontStyle: 'italic', paddingRight: 4 }}>
-                          Built-in
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--border-primary)' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={closeManageTranslations}
-                style={{ padding: '8px 18px', fontSize: 13, borderRadius: 6, cursor: 'pointer' }}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-const styles: Record<string, React.CSSProperties> = {
-  panel: { height: '100%', minHeight: 0 },
   header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   h2: { ...type.title },
   segmented: { display: 'flex', gap: 6 },

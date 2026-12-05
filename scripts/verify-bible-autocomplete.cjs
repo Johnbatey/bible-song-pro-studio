@@ -136,6 +136,32 @@ async function readPicker(win) {
   })()`);
 }
 
+/* The passage "Ps 23-24" names, in the words the panel would send for it. */
+async function psalmPassage(win, versionId = 'KJV') {
+  return win.webContents.executeJavaScript(`Promise.all([
+    window.BSP.bible.getChapter({ versionId: ${JSON.stringify(versionId)}, book: 'Psalms', chapter: 23 }),
+    window.BSP.bible.getChapter({ versionId: ${JSON.stringify(versionId)}, book: 'Psalms', chapter: 24 }),
+  ]).then(([first, second]) => ({
+    firstRef: first[0].reference,
+    lastRef: second[second.length - 1].reference,
+    name: first[0].reference + ' \u2013 ' + second[second.length - 1].reference,
+    openText: first[0].text,
+    nextText: second[0].text,
+  }))`);
+}
+
+/* Opening a chapter crosses IPC and a fetch, so wait for its words to land. */
+async function waitForBody(win, text, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  let body = '';
+  while (Date.now() < deadline) {
+    body = await win.webContents.executeJavaScript('document.body.innerText');
+    if (body.includes(text)) return body;
+    await wait(150);
+  }
+  return body;
+}
+
 /* Sending a verse crosses IPC and may refetch a chapter, so wait for the
    program to change rather than for a fixed delay. */
 async function waitForLive(win, reference, timeoutMs = 6000) {
@@ -354,6 +380,22 @@ async function main() {
   const compact = await waitForLive(win, 'Ecclesiastes 12:13');
   check('"ecc 12:13" + Enter still sends (abbreviation carried by the reference)',
     compact && compact.live === 'Ecclesiastes 12:13', JSON.stringify({ typedCompact, compact }));
+
+  /* 2b. A chapter range opens where it starts and goes out as one passage,
+     not as the list of search results it used to become. */
+  const psalms = await psalmPassage(win);
+  await typeInto(win, 'Ps 23-24');
+  const shown = await waitForBody(win, psalms.openText);
+  check('"Ps 23-24" opens the passage at its first chapter',
+    shown.includes(psalms.openText) && !shown.includes(psalms.nextText),
+    JSON.stringify({ open: shown.includes(psalms.openText), next: shown.includes(psalms.nextText) }));
+  await pressKey(win, 'Return');
+  const passage = await waitForLive(win, psalms.name);
+  check('Enter sends both chapters as one passage', passage && passage.live === psalms.name, JSON.stringify(passage));
+  const passageScene = await readLiveScene(win);
+  check('with the words of both chapters in it',
+    passageScene.text.includes(psalms.openText) && passageScene.text.includes(psalms.nextText),
+    JSON.stringify({ text: passageScene.text.slice(0, 60) }));
 
   /* 3. A prefix that fits several books lists them instead of guessing. */
   await typeInto(win, 'jo');
