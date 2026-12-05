@@ -461,6 +461,80 @@ const buildFakeGh = (tmp) => {
     }, null, 2) + '\n',
   );
 
+  /* The same record under the attempt-suffixed names release.yml uploads. Both
+     attempts are in the run and only the newer one describes the release: the older
+     one's feed names a size the release does not serve, and its digests are another
+     build's, so keeping the wrong attempt is a red either way. A green case is
+     therefore what says the newest attempt is the one read. */
+  const downloadAttempts = path.join(tmp, 'remote/download-attempts');
+  for (const attempt of [1, 2]) {
+    const stale = attempt === 1;
+    text(
+      path.join(downloadAttempts, `updater-metadata-win-${attempt}`, FEEDS.win),
+      stale ? metadata([{ ...FILES.win[0], size: SIZE + 1 }]) : metadata(FILES.win),
+    );
+    text(
+      path.join(downloadAttempts, `updater-metadata-win-${attempt}`, 'asset-digests-win.json'),
+      JSON.stringify(
+        { [safeName('win-x64.exe')]: stale ? sha256(Buffer.from('an older build')) : sha256(ZEROS) },
+        null,
+        2,
+      ) + '\n',
+    );
+    text(
+      path.join(downloadAttempts, `updater-metadata-linux-${attempt}`, FEEDS.linux),
+      stale
+        ? metadata([{ ...FILES.linux[0], size: FILES.linux[0].size + 1 }, FILES.linux[1]])
+        : metadata(FILES.linux),
+    );
+    text(
+      path.join(downloadAttempts, `updater-metadata-linux-${attempt}`, 'asset-digests-linux.json'),
+      JSON.stringify(
+        stale
+          ? {
+              [safeName('linux-x86_64.AppImage')]: sha256(Buffer.from('an older build')),
+              [safeName('linux-amd64.deb')]: sha256(Buffer.from('an older build')),
+            }
+          : {
+              [safeName('linux-x86_64.AppImage')]: sha256(APPIMAGE.buffer),
+              [safeName('linux-amd64.deb')]: sha256(ZEROS),
+            },
+        null,
+        2,
+      ) + '\n',
+    );
+    for (const arch of ['arm64', 'x64']) {
+      text(
+        path.join(downloadAttempts, `updater-digests-mac-${arch}-${attempt}`, `asset-digests-mac-${arch}.json`),
+        JSON.stringify(
+          {
+            [safeName(`mac-${arch}.dmg`)]: stale ? sha256(Buffer.from('an older build')) : sha256(ZEROS),
+          },
+          null,
+          2,
+        ) + '\n',
+      );
+    }
+  }
+
+  const tagRunsAttempts = path.join(tmp, 'remote/tag-runs-attempts');
+  text(path.join(tagRunsAttempts, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 1 }] }));
+  text(
+    path.join(tagRunsAttempts, 'run-1.json'),
+    JSON.stringify({
+      artifacts: [
+        { name: 'updater-metadata-win-1', expired: false },
+        { name: 'updater-metadata-win-2', expired: false },
+        { name: 'updater-metadata-linux-1', expired: false },
+        { name: 'updater-metadata-linux-2', expired: false },
+        { name: 'updater-digests-mac-arm64-1', expired: false },
+        { name: 'updater-digests-mac-arm64-2', expired: false },
+        { name: 'updater-digests-mac-x64-1', expired: false },
+        { name: 'updater-digests-mac-x64-2', expired: false },
+      ],
+    }),
+  );
+
   const tagRuns = path.join(tmp, 'remote/tag-runs');
   text(path.join(tagRuns, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 2 }, { id: 1 }] }));
   text(path.join(tagRuns, 'run-2.json'), JSON.stringify({ artifacts: [] }));
@@ -645,7 +719,9 @@ const buildFakeGh = (tmp) => {
     macNoDigest: path.join(tmp, 'remote/mac-no-digest.json'),
     macNoDigestSwapped: path.join(tmp, 'remote/mac-no-digest-swapped.json'),
     download: slashes(download),
+    downloadAttempts: slashes(downloadAttempts),
     tagRuns: slashes(tagRuns),
+    tagRunsAttempts: slashes(tagRunsAttempts),
     noRecord: slashes(noRecord),
     listDraft: path.join(tmp, 'remote/list-draft.json'),
     listWithMacFeed: path.join(tmp, 'remote/list-with-mac-feed.json'),
@@ -1073,6 +1149,31 @@ function runLiveCases(tmp, remote) {
   }
   add('the live check fails a release whose build kept no record', noRecord);
 
+  /* The record as release.yml really uploads it after a re-run: every artifact
+     carries the attempt on the end, and only the newest describes what was
+     published. This is the collector's rule reached through the live check rather
+     than through the publish job, so it is the path that would rot unnoticed if
+     the live check ever picked its own files. */
+  const rerun = run({
+    named: visibleTag,
+    runs: remote.tagRunsAttempts,
+    download: remote.downloadAttempts,
+  });
+  const newestAttempt = [];
+  if (rerun.status !== 0) newestAttempt.push(`exited ${rerun.status}: ${rerun.output}`);
+  if (!rerun.output.includes("the record is run 1's 8 updater-* artifact(s)")) {
+    newestAttempt.push(`the record was not taken from the run that kept one: ${rerun.output}`);
+  }
+  for (const arch of ['mac-arm64', 'mac-x64']) {
+    if (!rerun.output.includes(`${arch}.dmg on ${TAG} matches the digest this build recorded`)) {
+      newestAttempt.push(`the ${arch} DMG was not held to the newest attempt's digest: ${rerun.output}`);
+    }
+  }
+  if (/is not the .* this build wrote|hashes to /.test(rerun.output)) {
+    newestAttempt.push(`an older attempt's record was read: ${rerun.output}`);
+  }
+  add('the live check keeps the newest attempt when the artifacts carry one', newestAttempt);
+
   const invisible = run({
     tag: TAG,
     named: latest('latest-previous', { tag_name: previous, draft: false, prerelease: false }),
@@ -1264,7 +1365,9 @@ function main() {
         'the endpoint cannot answer for, while handing a visible release to the guard with the record ' +
         'its build run kept — both DMGs verified against it, from the newer run that kept nothing or ' +
         'from --built, and a release whose build kept no record failing rather than noting the DMGs ' +
-        'unverified — and passing the guard\'s refusal on while leaving tag-versus-package.json to it.',
+        "unverified; and the newest attempt is the one read when a run kept several, so a re-run's " +
+        "suffixed artifacts are collected the way the publish job collects them, and the guard's " +
+        'refusal is passed on while tag-versus-package.json stays its rule.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

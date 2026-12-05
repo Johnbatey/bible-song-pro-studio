@@ -20,9 +20,12 @@
 # are offered, so the run that made one should say so. workflow_dispatch is the
 # way to re-check afterwards, with or without a tag.
 #
-# The guard reads the uploads back (about 460 MB) because a published release has
-# no build artifacts beside it. That is once per release, and it is the only
-# check of the bytes an install would actually download.
+# The record the release is held to is the one its build run kept — the feeds and
+# the sha256 each upload hashed to — so this reads that run's artifacts. That is
+# what makes the two DMGs checkable at all: once the macOS feed is deleted at
+# publish, the digest the build recorded is the only thing that can say the .dmg
+# on the release is the one the build wrote. It also means the installers are
+# compared by the digest GitHub reports rather than downloaded and hashed.
 
 name: release live check
 
@@ -35,8 +38,12 @@ on:
         description: Release tag to check; defaults to the version in package.json
         required: false
 
+# contents for the release itself, actions for the artifacts of the run that built
+# it — which is where the DMGs' digest record lives. A permissions block turns
+# every scope it does not name off.
 permissions:
   contents: read
+  actions: read
 
 # Two publishes are two checks, and neither is worth cancelling the other for.
 concurrency:
