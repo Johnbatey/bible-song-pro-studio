@@ -7,15 +7,16 @@
 #
 # The checks whose verdict depends on a real window are the ones that need a
 # desktop: verify:app-exit (launches the app, asserts its window opened and
-# closed), verify:audience-close (window visible, then full screen), and the two
-# that boot main.cjs and wait for its operator window (verify:bible-autocomplete,
-# verify:deck-ipc). The rest build their own show: false window and read DOM or
-# pixels, so a desktop adds nothing to them.
+# closed) and verify:audience-close (window visible, then full screen) stay on
+# the machine with a screen. The rest build their own show: false window and read
+# DOM or pixels, so a desktop adds nothing to them.
 #
-# verify:bible-version-pins is the one window check that does run here: it drives
-# the real Bible panel, so its step gives the runner an X server with xvfb-run
-# and fetches the Electron binary this job otherwise skips, rather than trusting
-# a desktop the runner does not have.
+# Three boot main.cjs and wait for its operator window — verify:bible-version-pins,
+# verify:bible-autocomplete and verify:deck-ipc — and those do run here, in one
+# step that puts up its own X server with xvfb-run and fetches the Electron binary
+# this job otherwise skips. They are not skipped for want of a desktop: the step
+# is where the display comes from, so if there is none, that is a broken job and
+# fails loudly.
 #
 # Any display-dependent check added to a CI job has to wire the headless branch
 # the way verify-app-exit.cjs does — headlessReason() and reportHeadless() from
@@ -121,19 +122,26 @@ jobs:
       - name: Renderer build
         run: npm run build:renderer
 
-      # The five fast-version slots and the rename dialog are React in a real
-      # renderer, so this check needs a window: Xvfb is the display, and the
-      # renderer is the one built by the step above. The job deliberately installs
-      # without the Electron binary (that install is what proves a fresh Linux
-      # clone works), so the binary is fetched here for this step alone, with the
-      # skip variable unset — electron's installer reads any value, '0' included,
-      # as "skip". The runner's chrome-sandbox is not setuid root, and the
-      # sandbox aborts before any app code runs, so --no-sandbox goes on the
-      # command line rather than into the harness.
-      - name: Bible fast-version pins and rename dialog
+      # The fast-version pins and rename dialog, the reference box's completion
+      # and the deck:read bridge all boot main.cjs and wait for its operator
+      # window, and the first two also type into the real Bible panel: React and
+      # preload code in a real renderer, so they need a window. Xvfb is that
+      # window's display, and the renderer is the one the step above built. The
+      # job deliberately installs without the Electron binary (that install is
+      # what proves a fresh Linux clone works), so the binary is fetched here for
+      # these checks alone, with the skip variable unset — electron's installer
+      # reads any value, '0' included, as "skip". The runner's chrome-sandbox is
+      # not setuid root and the sandbox aborts before any app code runs, so
+      # --no-sandbox goes on the command line rather than into a harness.
+      - name: Window checks on a virtual display
         run: |
           set -euo pipefail
           unset ELECTRON_SKIP_BINARY_DOWNLOAD
           node node_modules/electron/install.js
-          xvfb-run -a -s "-screen 0 1920x1080x24" \
-            ./node_modules/.bin/electron --no-sandbox --disable-gpu scripts/verify-bible-version-pins.cjs
+          run_window_check() {
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              ./node_modules/.bin/electron --no-sandbox --disable-gpu "$@"
+          }
+          run_window_check scripts/verify-bible-version-pins.cjs
+          run_window_check scripts/verify-bible-autocomplete.cjs
+          run_window_check scripts/verify-deck-ipc.cjs
