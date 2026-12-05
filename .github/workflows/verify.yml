@@ -122,17 +122,18 @@ jobs:
         run: npm run build:renderer
 
       # The five fast-version slots and the rename dialog are React in a real
-      # renderer, so this check needs a window: Xvfb is the display. The job
-      # deliberately installs without the Electron binary (that install is what
-      # proves a fresh Linux clone works), so the binary is fetched here for this
-      # step alone, with the skip variable unset — electron's installer treats any
-      # value, '0' included, as "skip". No sudo either, so the unsetuid
-      # chrome-sandbox is bypassed with BSP_CI_NO_SANDBOX=1.
+      # renderer, so this check needs a window: Xvfb is the display, and the
+      # renderer is the one built by the step above. The job deliberately installs
+      # without the Electron binary (that install is what proves a fresh Linux
+      # clone works), so the binary is fetched here for this step alone, with the
+      # skip variable unset — electron's installer reads any value, '0' included,
+      # as "skip". The runner's chrome-sandbox is not setuid root, and the
+      # sandbox aborts before any app code runs, so --no-sandbox goes on the
+      # command line rather than into the harness.
       - name: Bible fast-version pins and rename dialog
-        env:
-          BSP_CI_NO_SANDBOX: '1'
         run: |
           set -euo pipefail
           unset ELECTRON_SKIP_BINARY_DOWNLOAD
           node node_modules/electron/install.js
-          xvfb-run -a -s "-screen 0 1920x1080x24" npm run verify:bible-version-pins
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            ./node_modules/.bin/electron --no-sandbox --disable-gpu scripts/verify-bible-version-pins.cjs

@@ -36,14 +36,6 @@ const { headlessReason, reportHeadless } = require('./headless-desktop.cjs');
 const profile = path.join(os.tmpdir(), 'bsp-bible-version-pins-profile');
 fs.rmSync(profile, { recursive: true, force: true });
 app.setPath('userData', profile);
-
-/* A Linux runner's chrome-sandbox is not setuid, so Chromium refuses to start
-   there and no GPU is attached: the CI step asks for the software path. */
-if (process.env.BSP_CI_NO_SANDBOX === '1') {
-  app.commandLine.appendSwitch('no-sandbox');
-  app.commandLine.appendSwitch('disable-gpu');
-}
-
 /* Only a run that never got a window may be called headless: a failure after
    the panel is on screen is this check's own verdict and stays red. */
 let windowUp = false;
