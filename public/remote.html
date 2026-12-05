@@ -816,6 +816,22 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
      the WebSocket, which cannot carry a custom header. The HttpOnly cookie
      the server set covers both if this is ever absent. */
   const TOKEN = new URLSearchParams(location.search).get('token') || '';
+  /* The barcode carries an invite, not the app's own launch key: a relaunch on
+     the desk would unpair the whole team, and a photograph of the code would
+     pair a phone until that same relaunch. The invite is exchanged once for a
+     credential this phone keeps, and after that the REST header, the socket
+     and a later page load all present it — so a restart leaves the team
+     connected, and a revoked phone stops answering. */
+  const CREW_TOKEN = 'bsp.remote.crew.token';
+  function storedCrewToken() {
+    try { return localStorage.getItem(CREW_TOKEN) || ''; } catch { return ''; }
+  }
+  function saveCrewToken(value) {
+    try { localStorage.setItem(CREW_TOKEN, value); } catch { /* storage off */ }
+  }
+  /* What this page presents. The invite is the fallback for the load that came
+     from the barcode; the cookie the server set covers the page either way. */
+  let CREDENTIAL = storedCrewToken() || TOKEN;
   const API_BASE = window.location.origin;
 
   const $ = (id) => document.getElementById(id);
@@ -1113,7 +1129,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   async function api(method, path, body) {
     try {
       const opts = { method, headers: {} };
-      if (TOKEN) opts.headers['x-bsp-token'] = TOKEN;
+      if (CREDENTIAL) opts.headers['x-bsp-token'] = CREDENTIAL;
       if (body) {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(body);
@@ -1121,7 +1137,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
       const res = await fetch(API_BASE + path, opts);
       if (res.status === 401 || res.status === 403) {
         unauthorized = true;
-        banner('This link has expired', 'The app restarted since this page was opened, so its key no longer works. Rescan the QR code in Settings → Output.');
+        banner('This phone is not paired any more', 'The desk revoked its access, or the code it was paired from has expired. Scan the code the app is showing now — the rest of the team is unaffected.');
         return { ok: false };
       }
       if (unauthorized) { unauthorized = false; banner(null); }
@@ -2418,6 +2434,32 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     try { return localStorage.getItem(CREW_NAME) || ''; } catch { return ''; }
   }
 
+  /**
+   * The one exchange this page makes from the barcode: the invite in, a
+   * credential of its own out. It then leaves the address bar, so a
+   * photograph of this phone's own screen cannot pair another one.
+   *
+   * A page opened without an invite — the https twin, a reload — has nothing
+   * to exchange and simply presents the credential (or its cookie) it already
+   * has. */
+  async function pairThisPhone() {
+    if (!TOKEN || storedCrewToken()) return;
+    try {
+      const res = await fetch(API_BASE + '/api/crew/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-bsp-token': TOKEN },
+        body: JSON.stringify({ invite: TOKEN, key: crewKey, name: crewDisplayName() }),
+      });
+      const data = await res.json();
+      if (!data || !data.ok || !data.token) return;
+      saveCrewToken(data.token);
+      CREDENTIAL = data.token;
+      history.replaceState(null, '', location.pathname);
+    } catch {
+      /* The invite still covers this page until its own window ends. */
+    }
+  }
+
   /** The name the desk sees. A blank field is not nothing to call them — but
    *  it must not be the first four letters of the key's own prefix either. */
   function crewDisplayName() {
@@ -3225,8 +3267,11 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     const needed = !window.isSecureContext && securePort > 0;
     link.hidden = !needed;
     if (!needed) return;
-    /* Same page, same token: the query string is what authorizes it. */
-    link.href = 'https://' + location.hostname + ':' + securePort + '/remote.html' + location.search;
+    /* Same page, same credential. The cookie ignores the port, so a phone
+       that paired here is already authorized on the https twin; the query
+       string is what covers the load before that cookie is there. */
+    link.href = 'https://' + location.hostname + ':' + securePort + '/remote.html'
+      + (CREDENTIAL ? '?token=' + encodeURIComponent(CREDENTIAL) : '');
   }
 
   /** Mic while the composer is empty, Send once there are words in it. */
@@ -3389,7 +3434,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(proto + '//' + location.host + (TOKEN ? '/?token=' + encodeURIComponent(TOKEN) : '/'));
+    ws = new WebSocket(proto + '//' + location.host + (CREDENTIAL ? '/?token=' + encodeURIComponent(CREDENTIAL) : '/'));
 
     /* Versions are re-read on every open, not only at load: a translation
        imported in the app while this page sat in a pocket should appear. */
@@ -3406,6 +3451,15 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
          display state and must not be mistaken for one. */
       if (msg && (msg.type === 'crew:message' || msg.type === 'crew:history' || msg.type === 'crew:edited' || msg.type === 'crew:removed')) { crewReceive(msg); return; }
       if (msg && msg.type === 'crew:identity') { return; }
+      /* The desk revoked this phone, or locked the crew link. The credential
+         in its storage is dead, so it is dropped rather than sent again on
+         every reconnect. */
+      if (msg && msg.type === 'crew:revoked') {
+        try { localStorage.removeItem(CREW_TOKEN); } catch { /* storage off */ }
+        CREDENTIAL = '';
+        banner('This phone was removed from the crew', 'The desk revoked its access, or locked the crew link. Scan the code the app is showing now to pair again.');
+        return;
+      }
       if (msg && msg.type === 'stage:update') {
         if (msg.state) { stage = msg.state; stageAt = Date.now(); renderScreens(); }
         return;
@@ -3608,7 +3662,9 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   paintTools();
   paintToolOptions();
   setConnected(false);
-  connect();
+  /* Paired first, so the socket and every fetch that follows present this
+     phone's own credential rather than the invite it was opened with. */
+  pairThisPhone().finally(() => connect());
 
   /* NDI consumers and session state change without a display update, so poll
      while the page is on screen — never in the background. Stage is not polled:

@@ -5,9 +5,9 @@ import qrcode from 'qrcode-generator';
  * The phone remote's link, as something a phone can open by pointing at it.
  *
  * The link is not something anyone should have to type: it is a LAN address
- * plus a 36-character session key, and the key changes on every launch. A QR
- * turns "read the token off the Settings panel and key it into a phone" into
- * one click of a camera.
+ * plus a pairing key — a short-lived invite, which the phone trades for a
+ * credential of its own — and nobody is going to read either off a screen and
+ * key it into a phone. A QR turns that into one click of a camera.
  *
  * The matrix is drawn as `<rect>` elements rather than an `<img>` from a data
  * URL or an SVG string handed to `dangerouslySetInnerHTML`. That keeps the URL

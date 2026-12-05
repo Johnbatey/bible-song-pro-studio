@@ -497,7 +497,8 @@ export function SettingsModal() {
   }, [isSettingsOpen, refreshAiStatus]);
 
   /* The phone link and its barcode are built by main from this machine's LAN
-   * address and the session key. They were read once when the window opened,
+   * address and the invite minted for it, which expires. They were read once
+   * when the window opened,
    * so a laptop that joined Wi-Fi after launch — or whose lease moved it to a
    * new address — kept showing one the phone could not open. Reading the
    * status again on open, and while the panel is up, keeps the code honest. */

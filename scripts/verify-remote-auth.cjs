@@ -6,6 +6,11 @@
  * API, the projector pages and the WebSocket handshake from a client that was
  * never handed the token, and allow a client that was?
  *
+ * It then asks the same of a paired phone: the credential the pair endpoint
+ * hands out has to open the API, the remote page and the socket, must not be
+ * the app's own key, and re-pairing the same phone has to retire the one it
+ * replaces rather than leaving two live keys for one device.
+ *
  * The token is generated with crypto.randomBytes at startup, so the harness
  * pins that call before requiring main.cjs. Nothing else in the process needs
  * randomness for this to work, and the real generator is restored immediately.
@@ -140,6 +145,29 @@ function request(port, pathname, headers = {}) {
   });
 }
 
+function postJson(port, pathname, body, headers = {}) {
+  return new Promise((resolve) => {
+    const payload = JSON.stringify(body || {});
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: pathname,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload), ...headers },
+    }, (res) => {
+      let text = '';
+      res.on('data', (chunk) => { text += chunk; });
+      res.on('end', () => {
+        let parsed = {};
+        try { parsed = JSON.parse(text); } catch { /* not JSON */ }
+        resolve({ status: res.statusCode, headers: res.headers, body: parsed });
+      });
+    });
+    req.on('error', () => resolve({ status: 0, headers: {}, body: {} }));
+    req.end(payload);
+  });
+}
+
 /*
  * Find the port this process's server actually bound. It is not necessarily
  * 8942: the installed app — or an earlier BSP instance — may already hold it,
@@ -230,8 +258,71 @@ const served = (status) => status === 200 || status === 302;
     'the WebSocket handshake must open for an authorized client',
   );
 
+  /* ── A paired phone: its own credential, not the app's key ──────────────── */
+
+  assert.equal(
+    (await postJson(port, '/api/crew/pair', { key: 'phone-harness', name: 'Harness' })).status, 401,
+    'pairing must refuse a client with no credential',
+  );
+
+  const paired = await postJson(
+    port, '/api/crew/pair', { key: 'phone-harness', name: 'Harness' }, { 'x-bsp-token': TOKEN },
+  );
+  assert.equal(
+    paired.status, 200,
+    `pairing must succeed for the desk's own key, got ${paired.status}: ${JSON.stringify(paired.body)}`,
+  );
+  assert.equal(paired.body.ok, true);
+  assert.equal(typeof paired.body.token, 'string', 'pairing must hand the phone a credential');
+  assert.notEqual(paired.body.token, TOKEN, 'a phone must never be handed the app key');
+  assert.equal(paired.body.token.length, 48, 'the credential is its own 24-byte key');
+
+  const deviceToken = paired.body.token;
+  assert.equal(
+    (await request(port, '/api/status', { 'x-bsp-token': deviceToken })).status, 200,
+    'the phone credential must open the API',
+  );
+
+  const remoteWithCredential = await request(port, `/remote.html?token=${deviceToken}`);
+  assert.ok(
+    served(remoteWithCredential.status),
+    `the remote page must be served to a paired phone, got ${remoteWithCredential.status}`,
+  );
+  assert.match(
+    String(remoteWithCredential.headers['set-cookie']),
+    new RegExp(`bsp_token=${deviceToken}`),
+    'the page load must hand the phone a cookie for its own credential, so a reload and the https twin work',
+  );
+  assert.equal(
+    await wsAttempt(`ws://127.0.0.1:${port}/?token=${deviceToken}`), 'open',
+    'the socket must open for a paired phone',
+  );
+
+  /* The same phone scanning again is the same phone, with a new key: the one
+     it replaced must stop working, or a revoked link would stay live through
+     the credential it was traded for. */
+  const rotated = await postJson(
+    port, '/api/crew/pair', { key: 'phone-harness', name: 'Harness' }, { 'x-bsp-token': TOKEN },
+  );
+  assert.equal(rotated.body.ok, true);
+  assert.notEqual(rotated.body.token, deviceToken, 're-pairing must mint a new credential');
+  assert.equal(
+    (await request(port, '/api/status', { 'x-bsp-token': deviceToken })).status, 401,
+    're-pairing must retire the credential it replaced',
+  );
+  assert.equal(
+    (await request(port, '/api/status', { 'x-bsp-token': rotated.body.token })).status, 200,
+    'the new credential must work',
+  );
+
+  const deviceFile = path.join(userData, 'crew-devices.json');
+  assert.ok(fs.existsSync(deviceFile), 'a paired phone must be written to the profile');
+  const saved = fs.readFileSync(deviceFile, 'utf8');
+  assert.ok(saved.includes('phone-harness'), 'the paired phone must be listed by its key');
+  assert.ok(!saved.includes(rotated.body.token), 'the credential must be stored hashed, not as the key itself');
+
   fs.rmSync(userData, { recursive: true, force: true });
-  console.log(`Remote auth verified against the running server (port ${port}): API, projector pages and WebSocket all refuse a tokenless client and accept the session token.`);
+  console.log(`Remote auth verified against the running server (port ${port}): API, projector pages and WebSocket all refuse a tokenless client and accept the session token; a paired phone holds its own revocable credential, its page and socket answer to that instead, and re-pairing retires the key it replaced.`);
   process.exit(0);
 })().catch((err) => {
   console.error('Remote auth FAILED:', err?.message || err);

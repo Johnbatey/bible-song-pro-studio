@@ -120,6 +120,15 @@ The local HTTP server (`startHttpServer`) gates `/display.html`, `/`,
 `isAuthorized`, then serves `browser-display.html` (the React entry), swapping
 `?token=` for an HttpOnly cookie in `authorizedPageHeaders`.
 
+Three credentials answer `isAuthorized`: the app's own launch token (its pages,
+an OBS source), the short-lived invite the pairing barcode carries, and the key
+a paired phone was given. A phone trades the invite once at
+`POST /api/crew/pair`; `src/electron/crew-devices.cjs` keeps the SHA-256 of
+each phone's key on disk, so a restart leaves the team paired, and from then on
+that phone's page, REST calls and socket answer to its own key — the one the
+Crew dock lists and can revoke. The pair response sets the cookie as well, so a
+reload with no `?token=` still works.
+
 That page takes the identical snapshot three ways: an immediate
 `GET /api/display/state`, a 150 ms poll of the same endpoint for OBS, and a
 WebSocket that receives the current state on connect and every broadcast after.

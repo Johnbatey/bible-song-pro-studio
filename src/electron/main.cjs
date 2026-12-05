@@ -120,6 +120,7 @@ const { createAppStoreService } = require('./app-store-service.cjs');
 const { createStageLayoutsService } = require('./stage-layouts-service.cjs');
 const { createMediaService } = require('./media-service.cjs');
 const { createCrewInbox, MAX_ATTACHMENT_BYTES: MAX_CREW_ATTACHMENT_BYTES } = require('./crew-inbox-service.cjs');
+const { createCrewDeviceStore } = require('./crew-devices.cjs');
 const deckService = require('./deck-service.cjs');
 const { createSettingsService } = require('./settings-service.cjs');
 const { createDeepgramService } = require('./deepgram-service.cjs');
@@ -187,6 +188,41 @@ let remoteSecureError = '';
  * ────────────────────────────────────────────────────────────────────────── */
 const AUTH_COOKIE = 'bsp_token';
 const remoteToken = crypto.randomBytes(18).toString('hex');
+
+/* ── The crew's own credentials ─────────────────────────────────────────────
+ *
+ * remoteToken above gates the app's own pages, and it is minted at launch — so
+ * it is the wrong thing to put in a barcode. A relaunch would unpair the whole
+ * team (a restart mid-service is exactly when nobody can rescan), and a photo
+ * of that barcode would pair a phone until that same relaunch.
+ *
+ * So the barcode carries an invite instead: short-lived, and exchanged once
+ * for a credential the phone keeps. The phones are listed, revoked and kept
+ * across restarts by ./crew-devices.cjs; the desk's own token is untouched, so
+ * the projector page and an OBS browser source behave as they always have.
+ * ────────────────────────────────────────────────────────────────────────── */
+const CREW_INVITE_MS = 10 * 60 * 1000;
+let crewDeviceStore = null;
+let crewInvite = null;
+
+function mintCrewInvite() {
+  /* 24 bytes rather than the app token's 18: an invite and the launch key are
+     different credentials, and two strings of equal length invite a comparison
+     that a stale pin of crypto.randomBytes can turn into an equality. */
+  crewInvite = { token: crypto.randomBytes(24).toString('hex'), expiresAt: Date.now() + CREW_INVITE_MS };
+  return crewInvite;
+}
+
+/** The invite behind the current barcode, or null once its window has passed. */
+function activeCrewInvite() {
+  if (!crewInvite || crewInvite.expiresAt <= Date.now()) return null;
+  return crewInvite;
+}
+
+/** Minted on demand: the panel showing the code is what keeps one alive. */
+function crewInviteForLink() {
+  return activeCrewInvite() || mintCrewInvite();
+}
 /** Set when the server could not bind at all, so the UI can say why. */
 let httpServerError = null;
 let activeDisplayId = null;
@@ -971,8 +1007,23 @@ function requestToken(req, url) {
   try { return decodeURIComponent(match[1]); } catch { return match[1]; }
 }
 
+/** The phone behind a credential, if the desk still trusts it. */
+function crewDeviceForToken(token) {
+  return crewDeviceStore ? crewDeviceStore.authorize(token) : null;
+}
+
+/**
+ * Three credentials answer here: the app's own token (its pages, OBS), the
+ * invite the barcode carries, and a paired phone's key. An invite that has
+ * expired is none of them, which is the point of it.
+ */
 function isAuthorized(req, url) {
-  return tokensMatch(requestToken(req, url), remoteToken);
+  const token = requestToken(req, url);
+  if (!token) return false;
+  if (tokensMatch(token, remoteToken)) return true;
+  const invite = activeCrewInvite();
+  if (invite && tokensMatch(token, invite.token)) return true;
+  return Boolean(crewDeviceForToken(token));
 }
 
 /**
@@ -982,8 +1033,17 @@ function isAuthorized(req, url) {
  */
 function authorizedPageHeaders(url) {
   const fromQuery = url?.searchParams?.get('token');
-  if (!fromQuery || !tokensMatch(fromQuery, remoteToken)) return {};
-  return { 'Set-Cookie': `${AUTH_COOKIE}=${remoteToken}; Path=/; HttpOnly; SameSite=Strict` };
+  if (!fromQuery) return {};
+  const invite = activeCrewInvite();
+  const known = tokensMatch(fromQuery, remoteToken)
+    || Boolean(invite && tokensMatch(fromQuery, invite.token))
+    || Boolean(crewDeviceForToken(fromQuery));
+  if (!known) return {};
+  /* The cookie carries whichever key got the page served — the app's, an
+     invite's, or a phone's own — so the page's fetches and its socket are
+     covered without the key in page source. An invite cookie dies with the
+     invite; pairing replaces it with the phone's own credential. */
+  return { 'Set-Cookie': `${AUTH_COOKIE}=${encodeURIComponent(fromQuery)}; Path=/; HttpOnly; SameSite=Strict` };
 }
 
 /**
@@ -1304,6 +1364,68 @@ function crewDeviceList() {
   return devices.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/* The phones the desk has paired, connected or not: one that left the room
+   still holds a credential, and the list it is revoked from has to show it.
+   `connected` is the live socket — what the header count and the reply picker
+   already mean by it. */
+function crewPairedList() {
+  if (!crewDeviceStore) return [];
+  return crewDeviceStore.list().map((device) => {
+    const live = crewDevices.get(device.key);
+    return {
+      ...device,
+      connected: Boolean(live && Array.from(live.sockets).some((socket) => socket.readyState === 1)),
+    };
+  });
+}
+
+function crewPairedState() {
+  const invite = activeCrewInvite();
+  return { devices: crewPairedList(), expiresAt: invite ? invite.expiresAt : null };
+}
+
+function announceCrewPaired() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('crew:paired-changed', crewPairedState());
+}
+
+/**
+ * Revoking forgets the key and closes the phone's socket: that socket was
+ * authorized once, at its handshake, so leaving it open would keep sending the
+ * team's messages to the phone the desk just removed.
+ */
+function dismissCrewDevice(key) {
+  const wanted = String(key || '');
+  if (!wanted) return false;
+  const live = crewDevices.get(wanted);
+  if (live) {
+    live.sockets.forEach((socket) => {
+      try { socket.send(JSON.stringify({ type: 'crew:revoked' })); socket.close(4003, 'Revoked'); } catch { /* closing */ }
+    });
+    crewDevices.delete(wanted);
+  }
+  const removed = crewDeviceStore ? crewDeviceStore.revoke(wanted) : false;
+  pushCrewInbox();
+  announceCrewPaired();
+  return removed;
+}
+
+/** Locking the crew link is every revoke at once, plus a barcode that pairs
+    nothing until the panel asks for a fresh one. */
+function lockCrewLink() {
+  crewDevices.forEach((device) => {
+    device.sockets.forEach((socket) => {
+      try { socket.send(JSON.stringify({ type: 'crew:revoked' })); socket.close(4003, 'Revoked'); } catch { /* closing */ }
+    });
+  });
+  crewDevices.clear();
+  const removed = crewDeviceStore ? crewDeviceStore.revokeAll() : 0;
+  crewInvite = null;
+  pushCrewInbox();
+  announceCrewPaired();
+  return removed;
+}
+
 function pushCrewInbox() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send('crew:changed', {
@@ -1313,10 +1435,18 @@ function pushCrewInbox() {
 }
 
 function identifyCrewDevice(ws, payload) {
-  const key = String((payload && payload.key) || '').slice(0, 64);
+  /* A socket that presented one of the desk's credentials is that phone: the
+     key comes from the credential, not from the message, so a paired phone
+     cannot claim another's thread. The app's own pages and an OBS source
+     identify themselves as before. */
+  const bound = ws._bspDeviceKey || '';
+  const key = bound || String((payload && payload.key) || '').slice(0, 64);
   if (!key) return;
   forgetCrewDevice(ws);
-  const name = String((payload && payload.name) || '').trim().slice(0, 40) || 'Phone';
+  const requested = String((payload && payload.name) || '').trim().slice(0, 40);
+  const name = requested
+    || (bound && crewDeviceStore ? crewDeviceStore.nameFor(bound) : '')
+    || 'Phone';
   let device = crewDevices.get(key);
   if (!device) {
     device = { key, name, sockets: new Set(), connectedAt: Date.now() };
@@ -1325,6 +1455,9 @@ function identifyCrewDevice(ws, payload) {
   device.name = name;
   device.sockets.add(ws);
   ws._crewKey = key;
+  /* The list the desk revokes from follows the name the phone calls itself. */
+  if (bound && crewDeviceStore) crewDeviceStore.rename(bound, name);
+  announceCrewPaired();
   try { ws.send(JSON.stringify({ type: 'crew:identity', key })); } catch { /* closing */ }
   /* Whatever the desk sent this phone while it was away is still its own. */
   const history = crewInbox ? crewInbox.visibleTo(key) : [];
@@ -1343,6 +1476,7 @@ function forgetCrewDevice(ws) {
   device.sockets.delete(ws);
   if (!device.sockets.size) crewDevices.delete(key);
   pushCrewInbox();
+  announceCrewPaired();
 }
 
 /** A phone speaking to the desk. */
@@ -1660,6 +1794,32 @@ const apiHandlers = {
   /* The phone's own thread: what it sent, and what the desk said back to it
      or to everyone. Keyed by the device, so one media member's notes are not
      another's to read. */
+  /* The one exchange a phone makes from the barcode: the invite in, a
+     credential of its own out. Everything after this — REST, the socket, the
+     page on a later load — answers to that credential instead. */
+  'POST /api/crew/pair': ({ body, token, setCookie }) => {
+    if (!crewDeviceStore) return { ok: false, error: 'Pairing is not ready yet' };
+    const invite = activeCrewInvite();
+    /* Either the invite in the barcode, or the desk's own key — a page holding
+       that one can already drive the projector, so refusing it here would only
+       make the operator's own tooling second-class. An expired invite is
+       neither, which is the point of it. */
+    const fromCode = Boolean(invite && tokensMatch(token, invite.token));
+    if (!fromCode && !tokensMatch(token, remoteToken)) {
+      return { ok: false, expired: true, error: 'That code has expired' };
+    }
+    const paired = crewDeviceStore.pair({
+      key: body && body.key,
+      name: body && body.name,
+    });
+    /* The phone keeps the key in its own storage; the cookie is what a later
+       page load has before the page's script can send anything. Cookie ports
+       are not compared, so the https twin a phone needs for its microphone
+       carries the same credential. */
+    setCookie(`${AUTH_COOKIE}=${encodeURIComponent(paired.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`);
+    announceCrewPaired();
+    return { ok: true, token: paired.token, key: paired.key, name: paired.name, expiresAt: invite ? invite.expiresAt : null };
+  },
   'GET /api/crew/messages': ({ query }) => ({
     ok: true,
     messages: crewInbox ? crewInbox.visibleTo(query && query.key) : [],
@@ -1756,13 +1916,21 @@ function startRemoteSecure(plainPort) {
 function phoneRemoteLinks() {
   const hosts = httpServerError ? [] : lanAddresses().slice(0, 4);
   const secure = Boolean(remoteSecurePort) && !httpServerError;
+  /* The barcode carries the invite, not the app's launch token: scanning it
+     hands over a phone credential that expires, and pairing gives the phone a
+     key of its own that outlives a restart and can be revoked. */
+  const invite = httpServerError ? null : crewInviteForLink();
+  const key = invite ? invite.token : remoteToken;
   const link = (host, isSecure) =>
-    `${isSecure ? 'https' : 'http'}://${host}:${isSecure ? remoteSecurePort : displayPort}/remote.html?token=${remoteToken}`;
+    `${isSecure ? 'https' : 'http'}://${host}:${isSecure ? remoteSecurePort : displayPort}/remote.html?token=${key}`;
   return {
     hosts,
     remoteUrl: hosts.length ? link(hosts[0], false) : null,
     secureRemoteUrl: secure && hosts.length ? link(hosts[0], true) : null,
     remoteUrls: hosts.map((host) => link(host, secure)),
+    /* When the code above stops pairing, so the panel can count it down and
+       mint the next one rather than leaving a dead barcode on screen. */
+    pairExpiresAt: invite ? invite.expiresAt : null,
   };
 }
 
@@ -1854,10 +2022,19 @@ function startHttpServer() {
           /* Awaited: some handlers answer through the renderer (the lexicon),
              and writing the response before the promise settles would send an
              empty body. */
-          Promise.resolve(handler({ body: parsed, query })).then((result) => {
+          /* A handler that pairs a phone answers with a cookie, so the
+             response's headers are built beside its body rather than above. */
+          const extraHeaders = {};
+          Promise.resolve(handler({
+            body: parsed,
+            query,
+            token: requestToken(req, url),
+            setCookie: (value) => { if (value) extraHeaders['Set-Cookie'] = value; },
+          })).then((result) => {
             res.writeHead(200, {
               'Content-Type': 'application/json',
               'Cache-Control': 'no-store, no-cache, must-revalidate',
+              ...extraHeaders,
             });
             res.end(JSON.stringify(result));
           }).catch((error) => {
@@ -1909,11 +2086,17 @@ function startHttpServer() {
         done(false, 400, 'Bad Request');
         return;
       }
+      /* Which phone this socket belongs to, decided once, at the handshake:
+         crew traffic after it is attributed from the credential rather than
+         from what the page claims about itself. */
+      const device = crewDeviceForToken(requestToken(info.req, reqUrl));
+      if (device) info.req._bspCrewDevice = { key: device.key, name: device.name };
       if (isAuthorized(info.req, reqUrl)) { done(true); return; }
       done(false, 401, 'Unauthorized');
     },
   });
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    ws._bspDeviceKey = (req && req._bspCrewDevice && req._bspCrewDevice.key) || null;
     ws.send(JSON.stringify({ type: 'display:update', state: displayState }));
     // Relay must re-send as text: forwarding the raw Buffer produces a binary frame,
     // which browsers surface as a Blob and JSON.parse silently rejects.
@@ -2653,6 +2836,7 @@ app.whenReady().then(async () => {
   stageLayoutsService = createStageLayoutsService({ app });
   mediaService = createMediaService({ app });
   crewInbox = createCrewInbox({ app, mediaService });
+  crewDeviceStore = createCrewDeviceStore({ app });
   settingsService = createSettingsService({ app });
   deepgramService = createDeepgramService({
     emit: (event) => {
@@ -3222,6 +3406,18 @@ app.whenReady().then(async () => {
     pushCrewInbox();
     return { ok: true, messages: [] };
   });
+  /* The phones the desk has paired, and the invite behind the barcode. */
+  ipcMain.handle('crew:paired', () => ({ ok: true, ...crewPairedState() }));
+  ipcMain.handle('crew:newInvite', () => {
+    mintCrewInvite();
+    announceCrewPaired();
+    return { ok: true, ...crewPairedState() };
+  });
+  ipcMain.handle('crew:revokeDevice', (_, p) => {
+    dismissCrewDevice(p && p.key);
+    return { ok: true, ...crewPairedState() };
+  });
+  ipcMain.handle('crew:lock', () => ({ ok: true, removed: lockCrewLink(), ...crewPairedState() }));
   ipcMain.handle('session:start', (_, p) => sessionHistory?.startSession(p?.name));
   ipcMain.handle('session:rename', (_, p) => sessionHistory?.renameSession(p?.name));
   ipcMain.handle('session:armEnd', (_, p) => ({ ok: true, ...setEndArm(p?.armed !== false) }));

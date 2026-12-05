@@ -671,6 +671,8 @@ export interface DisplayState {
     secureRemoteUrl?: string | null;
     /** Every ranked address as an openable link, best first; the first is the one shown. */
     remoteUrls?: string[];
+    /** When the pairing code in those links stops working. */
+    pairExpiresAt?: number | null;
     /** The local server did not bind, so there is nothing to link to. */
     serverError?: boolean;
     securePort?: number | null;
@@ -879,6 +881,19 @@ export interface CrewDevice {
   connectedAt: number;
 }
 
+/**
+ * A phone the desk has paired. It keeps this entry — and the credential the
+ * entry stands for — across a restart, so `connected` is the live socket while
+ * the rest is what the desk can revoke.
+ */
+export interface CrewPairedDevice {
+  key: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  connected: boolean;
+}
+
 declare global {
   interface Window {
     BSP: {
@@ -916,7 +931,7 @@ declare global {
         sendState: (state: any) => Promise<any>;
         getState: () => Promise<any>;
         isOpen: () => Promise<boolean>;
-        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string | null; remoteUrls?: string[]; secureRemoteUrl?: string | null; securePort?: number | null; secureError?: string | null; serverError?: boolean; clients: number; updatedAt: number }>;
+        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string | null; remoteUrls?: string[]; secureRemoteUrl?: string | null; pairExpiresAt?: number | null; securePort?: number | null; secureError?: string | null; serverError?: boolean; clients: number; updatedAt: number }>;
         onMessage: (cb: (message: any) => void) => () => void;
         /** FS/LT for the audience screen, from the phone remote. Returns an unsubscribe. */
         onOutputMode?: (cb: (mode: 'fullscreen' | 'lowerThird') => void) => () => void;
@@ -1071,6 +1086,16 @@ declare global {
           message never goes to air by itself — the operator decides. */
       crew?: {
         list: () => Promise<{ ok: boolean; messages: CrewMessage[]; devices: CrewDevice[] }>;
+        /** The phones the desk has paired, connected or not, and when the code
+            on screen stops pairing. */
+        paired: () => Promise<{ ok: boolean; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        /** A fresh barcode and invite; phones already paired keep their keys. */
+        newInvite: () => Promise<{ ok: boolean; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        revokeDevice: (key: string) => Promise<{ ok: boolean; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        /** Every phone at once, and a barcode that pairs nothing until a new
+            invite is asked for. */
+        lock: () => Promise<{ ok: boolean; removed: number; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        onPairedChanged: (cb: (payload: { devices: CrewPairedDevice[]; expiresAt: number | null }) => void) => () => void;
         /** `toKeys` empty (or absent) means everyone connected; one key is that
             phone; several keys are exactly those phones. `attachmentPath` is a
             local file the desk picks — it is imported into the media library

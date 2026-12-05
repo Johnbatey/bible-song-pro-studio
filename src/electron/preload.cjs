@@ -226,11 +226,28 @@ contextBridge.exposeInMainWorld('BSP', {
     /** Keep a voice note on disk, wherever the operator picks. */
     saveAttachment: (id, name) => ipcRenderer.invoke('crew:saveAttachment', { id, name }),
     clear: () => ipcRenderer.invoke('crew:clear'),
+    /** The phones the desk has paired, connected or not, and when the code
+        on screen stops pairing. */
+    paired: () => ipcRenderer.invoke('crew:paired'),
+    /** A fresh barcode, and with it a fresh invite; the phones already paired
+        keep the credentials they hold. */
+    newInvite: () => ipcRenderer.invoke('crew:newInvite'),
+    revokeDevice: (key) => ipcRenderer.invoke('crew:revokeDevice', { key }),
+    /** Every phone at once, and a barcode that pairs nothing until a new
+        invite is asked for. */
+    lock: () => ipcRenderer.invoke('crew:lock'),
     /** The whole inbox and the connected devices, whenever either changes. */
     onChanged: (cb) => {
       const handler = (_, payload) => cb(payload);
       ipcRenderer.on('crew:changed', handler);
       return () => ipcRenderer.removeListener('crew:changed', handler);
+    },
+    /** The paired list, whenever a phone pairs, connects, drops or is
+        revoked — so the dock counts what is actually there. */
+    onPairedChanged: (cb) => {
+      const handler = (_, payload) => cb(payload);
+      ipcRenderer.on('crew:paired-changed', handler);
+      return () => ipcRenderer.removeListener('crew:paired-changed', handler);
     },
     /** One message from a phone, for the desk's notice. */
     onMessage: (cb) => {

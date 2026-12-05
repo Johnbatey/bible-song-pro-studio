@@ -34,10 +34,11 @@ export function CrewPanel() {
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [clearArmed, setClearArmed] = useState(false);
-  /* The pairing code is asked for while this dock is open — and the floating
-     card's launcher is hidden then — so the panel carries it above the thread
-     rather than sending anyone to Settings. */
-  const [pairing, setPairing] = useState(false);
+  /* QR, Messages, Media — the card's own three views, in the same order, one
+     component behind the first. The code is here because the card's launcher
+     is hidden while this dock is open, and the two surfaces share the panel so
+     they cannot drift. */
+  const [tab, setTab] = useState<'qr' | 'messages' | 'media'>('messages');
   /* The message the operator is answering, if any. WhatsApp's quote, not a
      separate thread: the reply stays in the one conversation and carries the
      line it answers with it. */
@@ -157,6 +158,10 @@ export function CrewPanel() {
     return devices.find((device) => device.key === target)?.name || 'Everyone connected';
   }, [target, devices]);
 
+  /* Everything a phone attached, in the order it arrived: the card's Media
+     view, from the same thread. */
+  const media = useMemo(() => messages.filter((message) => message.attachment), [messages]);
+
   return (
     <Block
       className="blk-fill"
@@ -171,13 +176,6 @@ export function CrewPanel() {
             {devices.length} connected
           </span>
           <BlockButton
-            onClick={() => setPairing((value) => !value)}
-            title="Show the code a phone scans to reach this desk"
-            style={pairing ? { color: 'var(--tally-preview)', borderColor: 'var(--tally-preview)' } : undefined}
-          >
-            {pairing ? 'Messages' : 'Pair'}
-          </BlockButton>
-          <BlockButton
             onClick={clearAll}
             title="Remove every message from this inbox"
             style={clearArmed ? { color: 'var(--tally-program)', borderColor: 'var(--tally-program)' } : undefined}
@@ -188,8 +186,85 @@ export function CrewPanel() {
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        {pairing ? (
+        <nav style={{ display: 'flex', gap: 4, paddingBottom: 8, flex: '0 0 auto' }}>
+          {DOCK_VIEWS.map((view) => (
+            <BlockButton
+              key={view.id}
+              onClick={() => setTab(view.id)}
+              title={view.title}
+              style={tab === view.id ? { color: 'var(--accent)', borderColor: 'var(--accent)' } : undefined}
+            >
+              {view.label}
+            </BlockButton>
+          ))}
+        </nav>
+        {tab === 'qr' ? (
           <CrewPairingCode size={176} />
+        ) : tab === 'media' ? (
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+              gap: 6,
+              alignContent: 'start',
+            }}
+          >
+            {media.length === 0 && (
+              <p
+                style={{
+                  ...type.secondary,
+                  color: 'var(--text-dim)',
+                  margin: 'auto',
+                  padding: 20,
+                  textAlign: 'center',
+                  gridColumn: '1 / -1',
+                }}
+              >
+                Photos, videos and voice notes sent in this chat appear here. Nothing is on air until
+                you cue it from the Media dock.
+              </p>
+            )}
+            {media.slice().reverse().map((message) => (
+              <button
+                key={message.id}
+                type="button"
+                onClick={() => openDock('media')}
+                title={`${message.attachment?.name || 'File'} — open the Media dock`}
+                style={{
+                  minWidth: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: 2,
+                  padding: '7px 8px',
+                  background: 'var(--bg-primary)',
+                  border: '1px solid var(--border-primary)',
+                  borderRadius: 'var(--radius-sm)',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <span style={{ ...type.caption, fontWeight: fontWeight.semibold, color: 'var(--tally-preview)' }}>
+                  {message.attachment?.type === 'video' ? 'Video' : message.attachment?.type === 'image' ? 'Image' : 'File'}
+                </span>
+                <span
+                  style={{
+                    ...type.caption,
+                    color: 'var(--text-secondary)',
+                    width: '100%',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {message.attachment?.name}
+                </span>
+              </button>
+            ))}
+          </div>
         ) : (
           <>
           <div
@@ -388,6 +463,13 @@ export function CrewPanel() {
     </Block>
   );
 }
+
+/** The dock's three views, in the card's order: the code, the thread, the files. */
+const DOCK_VIEWS: { id: 'qr' | 'messages' | 'media'; label: string; title: string }[] = [
+  { id: 'qr', label: 'QR', title: 'The code a phone scans to reach this desk' },
+  { id: 'messages', label: 'Messages', title: 'Notes from the media team, and your replies' },
+  { id: 'media', label: 'Media', title: 'Everything the team attached in this chat' },
+];
 
 function SmallButton({ children, onClick, title }: { children: ReactNode; onClick: () => void; title?: string }) {
   return (

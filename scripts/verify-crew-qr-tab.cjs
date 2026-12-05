@@ -8,7 +8,7 @@
    link the running server actually built. This boots the real main process and
    the real renderer on a throwaway profile and drives what an operator does:
 
-     - the chat card is on the console, and its tabs are QR, Media, Messages;
+     - the chat card is on the console, and its tabs are QR, Messages, Media;
      - the QR tab draws a real matrix, not an empty square;
      - the link under it is the same secure-first link Settings hands out, and
        it carries /remote.html and this session's token;
@@ -111,8 +111,8 @@ async function main() {
 
   const labels = await run(win, `[...document.querySelectorAll('.crewcard-tabs button')]
     .map((b) => (b.textContent || '').trim())`);
-  check('the tabs are QR, Media and Messages in that order',
-    labels.length === 3 && labels[0] === 'QR' && labels[1].startsWith('Media') && labels[2].startsWith('Messages'),
+  check('the tabs are QR, Messages and Media in that order',
+    labels.length === 3 && labels[0] === 'QR' && labels[1] === 'Messages' && labels[2].startsWith('Media'),
     JSON.stringify(labels));
 
   check('the QR tab is clicked', await clickText(win, '.crewcard-tabs button', 'QR'));
@@ -227,19 +227,23 @@ async function main() {
   /* ── The dock, with the card closed ───────────────────────────────────── */
 
   /* The card's launcher is hidden while the Crew dock is open, so the dock has
-     to carry the same panel or the code is unreachable at exactly the moment
-     it is asked for. */
+     to carry the same three views or the code is unreachable at exactly the
+     moment it is asked for. */
   await run(win, `document.querySelector('.crewcard-x').click()`);
   const cardGone = await until(win, `!document.querySelector('[data-testid="remote-qr"]')`, 5000);
   check('closing the card takes the code with it', Boolean(cardGone));
 
   check('the Crew dock opens from the workspace launcher', await clickText(win, 'button, [role="button"]', 'Crew'));
-  const pairButton = await until(win, `(() => {
-    const el = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === 'Pair');
-    return el ? true : false;
+  const dockViews = await until(win, `(() => {
+    const labels = [...document.querySelectorAll('button')]
+      .map((b) => (b.textContent || '').trim())
+      .filter((text) => ['QR', 'Messages', 'Media'].includes(text));
+    return labels.length === 3 ? labels : false;
   })()`, 15000);
-  check('the dock offers the pairing panel', Boolean(pairButton));
-  await clickText(win, 'button', 'Pair');
+  check('the dock offers the card\u2019s three views, in its order',
+    JSON.stringify(dockViews) === JSON.stringify(['QR', 'Messages', 'Media']), JSON.stringify(dockViews));
+
+  await clickText(win, 'button', 'QR');
   const dockDrawn = await until(win, `Boolean(document.querySelector('.crewpair [data-testid="remote-qr"]'))`, 10000);
   check('the dock draws the same code', Boolean(dockDrawn));
 
@@ -249,30 +253,110 @@ async function main() {
       return el && el.value ? el.value : '';
     })()`, 5000)
     : '';
-  if (expected) {
-    check('the dock hands out the same link', dockLink === expected, `${dockLink} vs ${expected}`);
+  check('the dock hands out the same link', dockLink === expected, `${dockLink} vs ${expected}`);
 
-    /* The dock's rows get the same staged list, since the panel re-reads the
-       status when it mounts and this machine has one address. */
-    const extra = await run(win, `(() => {
-      const base = ${JSON.stringify(expected)};
-      const extra = ['10.8.0.9', '172.16.4.2'].map((host) => {
-        const url = new URL(base);
-        url.hostname = host;
-        return url.toString();
-      });
-      window.__BSP_TEST__.store.getState().setOutputStatus({ remoteUrls: [base].concat(extra) });
-      return extra;
-    })()`);
-    const dockRows = await until(win, `document.querySelectorAll('.crewpair-altrow').length === 2
-      ? [...document.querySelectorAll('.crewpair-altrow span')].map((el) => (el.textContent || '').trim())
-      : false`, 5000);
-    check('the dock lists the same fallback addresses',
-      JSON.stringify(dockRows) === JSON.stringify(extra), `${JSON.stringify(dockRows)} vs ${JSON.stringify(extra)}`);
-    const dockPng = path.join(outDir, 'dock-pairing.png');
-    fs.writeFileSync(dockPng, (await win.webContents.capturePage()).toPNG());
-    console.log(`      screenshot ${dockPng}`);
-  }
+  /* ── A phone pairs, and the desk can take it away ─────────────────────── */
+
+  const invite = expected ? new URL(expected).searchParams.get('token') : '';
+  const base = `http://127.0.0.1:${status.port}`;
+  const pairPhone = (key, name) => fetch(`${base}/api/crew/pair`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-bsp-token': invite },
+    body: JSON.stringify({ invite, key, name }),
+  }).then((res) => res.json());
+
+  const first = await pairPhone('phone-ci-one', 'CI One');
+  check('a phone pairs from the code and is handed its own credential',
+    Boolean(first.ok && first.token && first.token !== invite), JSON.stringify(first).slice(0, 140));
+  const withCredential = await fetch(`${base}/api/status`, { headers: { 'x-bsp-token': first.token } });
+  check('the phone\u2019s own credential opens the API', withCredential.status === 200, `${withCredential.status}`);
+
+  const listedName = await until(win, `document.querySelectorAll('.crewpair-list li').length === 1
+    ? (document.querySelector('.crewpair-name') || {}).textContent : ''`, 8000);
+  check('the dock lists the phone that just paired', String(listedName || '').trim() === 'CI One', String(listedName));
+
+  const listedPng = path.join(outDir, 'dock-pairing.png');
+  fs.writeFileSync(listedPng, (await win.webContents.capturePage()).toPNG());
+  console.log(`      screenshot ${listedPng}`);
+
+  check('the dock offers a revoke beside it', await run(win, `(() => {
+    const button = document.querySelector('.crewpair-list button');
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`));
+  const emptied = await until(win, `document.querySelectorAll('.crewpair-list li').length === 0`, 8000);
+  check('revoking forgets the phone', Boolean(emptied));
+  const revoked = await fetch(`${base}/api/status`, { headers: { 'x-bsp-token': first.token } });
+  check('the revoked credential stops working at once', revoked.status === 401, `${revoked.status}`);
+
+  /* Locking is every phone at once, and a code that has to be asked for again:
+     the invite that paired those two must not pair a third. */
+  const second = await pairPhone('phone-ci-one', 'CI One');
+  const third = await pairPhone('phone-ci-two', 'CI Two');
+  await until(win, `document.querySelectorAll('.crewpair-list li').length === 2`, 8000);
+  await clickText(win, 'button', 'Lock crew link');
+  await clickText(win, 'button', 'Lock all?');
+  const locked = await until(win, `document.querySelectorAll('.crewpair-list li').length === 0`, 8000);
+  check('locking clears every paired phone', Boolean(locked));
+  const afterLock = await fetch(`${base}/api/status`, { headers: { 'x-bsp-token': second.token } });
+  const thirdAfter = await fetch(`${base}/api/status`, { headers: { 'x-bsp-token': third.token } });
+  check('a locked link leaves no credential working',
+    afterLock.status === 401 && thirdAfter.status === 401, `${afterLock.status}/${thirdAfter.status}`);
+  const freshStatus = await until(win, `(async () => {
+    const fresh = await window.BSP.display.getStatus();
+    const token = new URL(fresh.secureRemoteUrl || fresh.remoteUrl).searchParams.get('token');
+    return token && token !== ${JSON.stringify(invite)} ? { token, port: fresh.port } : false;
+  })()`, 8000);
+  const freshInvite = freshStatus ? freshStatus.token : '';
+  const freshPort = freshStatus ? freshStatus.port : 0;
+  check('locking issues a new code', Boolean(freshInvite), String(freshInvite).slice(0, 12));
+  const staleInvite = await fetch(`${base}/api/status`, { headers: { 'x-bsp-token': invite } });
+  check('the old code cannot pair after a lock', staleInvite.status === 401, `${staleInvite.status}`);
+
+  /* ── The page itself, as a phone loads it ─────────────────────────────── */
+
+  /* The desk's half of pairing is only half the feature: the phone has to
+     trade the code for a credential, drop the code from its own address bar,
+     keep working on a reload without one, and lose access when revoked. */
+  const phone = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true } });
+  await phone.loadURL(`http://127.0.0.1:${freshPort}/remote.html?token=${freshInvite}`);
+  await wait(1200);
+  const phoneToken = await phone.webContents.executeJavaScript(
+    `localStorage.getItem('bsp.remote.crew.token') || ''`,
+  ).catch(() => '');
+  check('the phone page trades the code for a credential of its own',
+    Boolean(phoneToken) && phoneToken !== freshInvite, String(phoneToken).slice(0, 10));
+  const phoneSearch = await phone.webContents.executeJavaScript('location.search').catch(() => '?');
+  check('the code does not stay in the phone\u2019s address bar',
+    !String(phoneSearch).includes('token='), String(phoneSearch));
+  const listedAfterPage = await until(win, `document.querySelectorAll('.crewpair-list li').length >= 1`, 8000);
+  check('the desk sees the page pair itself', Boolean(listedAfterPage));
+
+  /* A reload, with the invite gone from the URL: the credential it keeps is
+     what has to keep it on the desk. */
+  await phone.webContents.reload();
+  await wait(1200);
+  const reloaded = await until(phone, `fetch('/api/status', {
+    headers: { 'x-bsp-token': localStorage.getItem('bsp.remote.crew.token') || '' },
+  }).then((res) => res.status)`, 8000);
+  check('a reload keeps the phone paired', reloaded === 200, `${reloaded}`);
+
+  await run(win, `(() => {
+    const button = [...document.querySelectorAll('.crewpair-list li')]
+      .find((row) => (row.textContent || '').length)
+      ?.querySelector('button');
+    if (button) button.click();
+    return Boolean(button);
+  })()`);
+  const phoneLost = await until(phone, `localStorage.getItem('bsp.remote.crew.token') === null`, 8000);
+  check('revoking reaches the phone and drops its credential', Boolean(phoneLost));
+  phone.destroy();
+
+  /* The dock's third view is what the team sent along with the words. */
+  await clickText(win, 'button', 'Media');
+  const mediaView = await until(win, `document.body.innerText.includes('Nothing is on air until')`, 5000);
+  check('the dock\u2019s Media view lists what was attached', Boolean(mediaView));
 
   /* ── The version ──────────────────────────────────────────────────────── */
 
