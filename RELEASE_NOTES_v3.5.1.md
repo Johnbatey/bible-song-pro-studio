@@ -21,6 +21,7 @@ and the fixes below came in with it.
 - Logo Hold: LOGO holds the logo over the program, keeping scenes and alerts waiting behind it and off the feeds until it is lifted; the theme's motion background keeps playing.
 - Sound Through the Hold: A held logo no longer silences a playing media scene — the audio follows mute, transport, volume and output routing, including a YouTube scene's player.
 - Phone Pairing: The barcode ranks the machine's interfaces, so a VPN, Docker or hypervisor adapter is never the address handed to the phone, and Settings re-reads the status and lists the other networks the machine is on.
+- Pairing in the Chat Card: The crew card has a QR tab beside Media and Messages with the same barcode and copyable link Settings shows, and the other networks the machine is on listed under it, so the team can pair a phone without leaving the conversation.
 
 🐞 Fixes
 - On-Device Models: A truncated or locked model download is cleared and retried instead of failing with EPERM (#38) until the app is reinstalled, and the message names the folder and the way back.

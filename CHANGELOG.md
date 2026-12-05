@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Bible Reference Ranges in the Dock**: The reference box opens a passage where it starts and Enter sends the whole of it as one scene in reading order — a chapter range like `Ps 23-24` or a range across the chapter break like `John 3:16-4:2` — with the verses taken from the service rather than from the chapter on screen.
 - **EasyWorship .ewb Bible Import**: EasyWorship 6 and later Bible plugins import with their own abbreviation and language, and a plugin named after a bundled translation is kept beside it under its own id; the older encrypted binary `.ewb` is refused with a reason instead of being handed to the JSON parser.
 - **Fast-Version Pins and Translation Rename**: The Bible bar keeps five translations in the operator's order, and Manage Translations renames a translation without touching its id, with Reset returning the file's own name.
+- **Pairing Code in the Chat Card**: The crew card has a QR tab beside Media and Messages, drawing the same barcode and copyable link Settings shows and listing the other networks the machine is on, so a phone on a second network can pair from the conversation already on screen.
 
 ### Changed
 - **One Reference Parser**: The dock asks the service what was typed, so abbreviations, numbered books, translated book names and the separators a printed Bible uses resolve the same way they do everywhere else, and a reference-shaped query no longer falls through to keyword search.
