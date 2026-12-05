@@ -12,6 +12,10 @@
    The second check is the one that catches a rename: TypeScript cannot see
    across the contextBridge, so a channel typo compiles cleanly and only fails
    at runtime, in Electron, where it is expensive to notice.
+
+   The package read runs against a parity deck when one is staged, and otherwise
+   against scripts/fixtures/deck-sample.pptx, which is committed — so a fresh
+   checkout and CI read a real package instead of skipping it.
    ========================================================================= */
 const assert = require('assert');
 const fs = require('fs');
@@ -65,20 +69,19 @@ const write = (name, bytes) => {
 
   /* ---- happy path, on a real package ---- */
 
-  const real = path.join(__dirname, '..', 'public', '__parity', 'feature-test.pptx');
-  let realPackageRead = false;
-  if (fs.existsSync(real)) {
-    const result = await deckService.readDeck(real);
-    assert(result.ok, `Expected to read ${real}, got ${result.error}`);
-    assert(Buffer.isBuffer(result.data), 'Returns a Buffer the renderer can hand to JSZip');
-    assert.strictEqual(result.name, 'feature-test.pptx', 'Reports the basename');
-    assert.strictEqual(result.size, result.data.length, 'Reported size matches the bytes');
-    // Every .pptx is a ZIP, so the first two bytes are "PK".
-    assert.strictEqual(result.data.slice(0, 2).toString(), 'PK', 'Bytes come back intact');
-    realPackageRead = true;
-  } else {
-    console.log('  (skipped real-package read — public/__parity/feature-test.pptx not staged)');
-  }
+  /* The parity decks are staged locally and gitignored, so the committed sample
+     is what a fresh checkout and CI read. */
+  const parityDeck = path.join(__dirname, '..', 'public', '__parity', 'feature-test.pptx');
+  const sampleDeck = path.join(__dirname, 'fixtures', 'deck-sample.pptx');
+  const real = fs.existsSync(parityDeck) ? parityDeck : sampleDeck;
+  assert(fs.existsSync(real), `No deck fixture to read: ${sampleDeck} is missing from the repository`);
+  const result = await deckService.readDeck(real);
+  assert(result.ok, `Expected to read ${real}, got ${result.error}`);
+  assert(Buffer.isBuffer(result.data), 'Returns a Buffer the renderer can hand to JSZip');
+  assert.strictEqual(result.name, path.basename(real), 'Reports the basename');
+  assert.strictEqual(result.size, result.data.length, 'Reported size matches the bytes');
+  // Every .pptx is a ZIP, so the first two bytes are "PK".
+  assert.strictEqual(result.data.slice(0, 2).toString(), 'PK', 'Bytes come back intact');
 
   // Not "DECK.PPTX": macOS is case-insensitive, so that name would resolve
   // to the directory created above and the fixture write itself would fail.
@@ -130,13 +133,10 @@ const write = (name, bytes) => {
     assert(types.includes(member), `window.BSP.deck is missing ${member} in its type`);
   }
 
-  /* public/__parity/ is gitignored, so on a fresh checkout the real package is
-     absent. Say so in the verdict — "all checks passed" while five of them
-     never ran is the same shape as a check that silently reports success. */
+  /* Every check ran, the package read included: the deck is either the staged
+     parity file or the committed sample, and a missing sample fails above. */
   const wired = `${channels.length} channels wired: ${channels.join(', ')}`;
-  console.log(realPackageRead
-    ? `deck-read: all checks passed (${wired})`
-    : `deck-read: guards, stub read and IPC wiring passed; real package read SKIPPED — public/__parity/feature-test.pptx is not staged (${wired})`);
+  console.log(`deck-read: all checks passed, read ${path.relative(path.join(__dirname, '..'), real)} (${wired})`);
 })()
   .catch((err) => {
     /* Not process.exit(): the cleanup in `finally` still has to run. Setting the
