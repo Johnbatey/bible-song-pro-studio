@@ -6,7 +6,9 @@ const initSqlJs = require('sql.js');
 const { importBibleFile, bibleShowData, getVersions, getChapter, search, deleteVersion, repairStoredBookNumbers, parseReference } = require('../src/electron/bible-service.cjs');
 
 const userDir = path.join(__dirname, '../userData/bibles');
-const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST', 'SHARED_XML_TEST', 'ORDER_TEST', 'ORDER_RESET_TEST'];
+const { canonCheck } = require('./verify-bibleshow-libraries.cjs');
+
+const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST', 'SHARED_XML_TEST', 'ORDER_TEST', 'ORDER_RESET_TEST', 'SHIFT_TEST'];
 
 /* An EasyWorship "Bible plugin": a header row, one books row and one zlib stream
    per book. A verse's 8-byte verse_info record holds its place in the stream and
@@ -398,9 +400,51 @@ async function run() {
     ['23:1', '23:2', '23:3', '23:4', '23:5', '23:6', '24:1'],
     'a chapter range reads on into the next chapter of the book this library spells its own way');
 
+  // Test 18: a library whose book numbers are shifted agrees with itself and is
+  // still wrong, so the name check cannot see it — the content oracle can
+  const shiftStructure = [
+    { BibPosition: 16, DisplayTitle: 'Nnwom', ListTitle: 'Nnwom' },
+    { BibPosition: 19, DisplayTitle: 'Nehemiah', ListTitle: 'Nehemiah' },
+  ];
+  const shiftVerses = [];
+  for (let shiftedChapter = 1; shiftedChapter <= 150; shiftedChapter += 1) {
+    shiftVerses.push({ Book: 16, Chapter: shiftedChapter, Verse: 1, Scripture: `Nnwom ${shiftedChapter}:1` });
+  }
+  for (let shiftedChapter = 1; shiftedChapter <= 13; shiftedChapter += 1) {
+    shiftVerses.push({ Book: 19, Chapter: shiftedChapter, Verse: 1, Scripture: `Nehemiah ${shiftedChapter}:1` });
+  }
+  const shifted = bibleShowData({
+    info: { BibleFullName: 'Shifted Numbering Test', BibleShortName: 'SHN' },
+    structure: shiftStructure,
+    verses: shiftVerses,
+  }, 'SHIFT');
+  /* Written as the BibleShow reader would write it, book numbers and all, then
+     the index is rebuilt by the same import the app performs. */
+  fs.writeFileSync(path.join(userDir, 'SHIFT_TEST.json'), JSON.stringify({
+    id: 'SHIFT_TEST',
+    name: 'Shifted Numbering Test',
+    abbreviation: 'SHN',
+    books: shifted.bibleData,
+    localizedBookNames: shifted.localizedBookNames,
+  }, null, 2), 'utf8');
+  const shiftReset = await importBibleFile({ filePath: resetFile, overwrite: true });
+  assert.strictEqual(shiftReset.ok, true, 'the index reset should import: ' + (shiftReset.error || ''));
+
+  assert.deepStrictEqual(shifted.localizedBookNames, [
+    { number: 16, code: 'NEH', name: 'Nnwom' },
+    { number: 19, code: 'PSA', name: 'Nehemiah' },
+  ], 'the shifted library reports the names its own book numbers claim');
+  assert.strictEqual(parseReference('Psalms 1', 'SHIFT_TEST').book, 'Nehemiah',
+    'so Psalms answers with the 13-chapter book filed where it belongs, as the name check expects');
+  assert.strictEqual(getChapter('SHIFT_TEST', 'Psalms', 1).length, 1, 'and reads it back without complaint');
+  assert.deepStrictEqual(
+    canonCheck({ label: 'SHIFT_TEST', versionId: 'SHIFT_TEST', passages: shifted.bibleData, carried: new Set([16, 19]) }).failures,
+    ['SHIFT_TEST: Psalms resolved to "Nehemiah", which has 13 chapters, not 150'],
+    'the content oracle, not the book numbers, must be what rejects a shifted library');
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   cleanUserDataBibles();
-  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, unique localized book names, bundled-id refusal, orphan recovery, named-book XML mapping, stored book-number repair, and reference resolution in a library in its own book order confirmed 100%.');
+  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, unique localized book names, bundled-id refusal, orphan recovery, named-book XML mapping, stored book-number repair, reference resolution in a library in its own book order, and the content oracle rejecting a library whose book numbers are shifted confirmed 100%.');
 }
 
 run().catch((err) => {
