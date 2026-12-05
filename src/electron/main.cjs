@@ -90,6 +90,19 @@ process.on('unhandledRejection', (reason) => {
  * ─────────────────────────────────────────────────────────────────────────── */
 
 const path = require('path');
+
+/* The version this build carries, read from the package.json shipped inside it.
+   app.getVersion() reads that same file in a packaged app and under `electron .`,
+   but falls back to Electron's own version when the entry point is a script —
+   which is how the window checks boot — and then every report says 33.x. */
+const APP_VERSION = (() => {
+  try {
+    return require(path.join(__dirname, '../../package.json')).version || app.getVersion();
+  } catch {
+    return app.getVersion();
+  }
+})();
+
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
@@ -1934,7 +1947,7 @@ function createSplashWindow() {
   });
   /* The splash has no preload and no node access, so the version is passed in
      the URL. It is read from the running build, never hardcoded in the page. */
-  const v = `?v=${encodeURIComponent(app.getVersion())}`;
+  const v = `?v=${encodeURIComponent(APP_VERSION)}`;
   s.loadURL(isDev
     ? `http://localhost:5173/splash.html${v}`
     : `file://${path.join(__dirname, '../../dist/splash.html')}${v}`);
@@ -2932,7 +2945,7 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('get:platform', () => process.platform);
   ipcMain.handle('get:userDataPath', () => app.getPath('userData'));
-  ipcMain.handle('get:version', () => app.getVersion());
+  ipcMain.handle('get:version', () => APP_VERSION);
   ipcMain.handle('get:displayUrl', () => `http://127.0.0.1:${displayPort}/display.html?token=${remoteToken}`);
 
   let cachedSystemFonts = null;
@@ -3237,7 +3250,9 @@ app.whenReady().then(async () => {
       const timer = setTimeout(() => controller.abort(), 10000);
       const res = await fetch(url, {
         headers: {
-          'User-Agent': 'BibleSongProStudio/3.5.1 (https://github.com/Johnbatey/bible-song-pro-studio)',
+          /* The running version, not a literal: a hardcoded one goes stale on
+             the next bump and then misreports itself to every request. */
+          'User-Agent': `BibleSongProStudio/${APP_VERSION} (https://github.com/Johnbatey/bible-song-pro-studio)`,
         },
         signal: controller.signal,
       });
@@ -3672,7 +3687,7 @@ app.whenReady().then(async () => {
       const issueBody = `### ${typeLabel}\n\n` +
         `**Church / Community**: ${church}\n` +
         `**Blocking Issue**: ${isBlocking}\n` +
-        `**App Version**: ${app.getVersion()}\n` +
+        `**App Version**: ${APP_VERSION}\n` +
         `**OS**: ${process.platform} (${process.arch})\n\n` +
         `---\n` +
         `### Description\n\n${desc}\n`;
@@ -3688,7 +3703,7 @@ app.whenReady().then(async () => {
           body: issueBody,
           type: payload?.type,
           churchName: church,
-          version: app.getVersion(),
+          version: APP_VERSION,
         });
         const req = https.request(url, {
           method: 'POST',
@@ -3883,7 +3898,7 @@ app.whenReady().then(async () => {
   /* The one check the banner, the Settings row and the background poll all
      use. The notes are GitHub's, because that is where they are written. */
   ipcMain.handle('app:checkForUpdates', async () => {
-    const currentVersion = app.getVersion();
+    const currentVersion = APP_VERSION;
     try {
       const release = await fetchLatestRelease();
       lastRelease = release;
