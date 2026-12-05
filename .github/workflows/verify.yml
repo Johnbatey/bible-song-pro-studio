@@ -116,6 +116,12 @@ jobs:
       - name: Remote auth gate
         run: node scripts/ci-verify.cjs npm run verify:remote-auth
 
+      # The link a phone opens: the LAN address ranking, the barcode's capacity at
+      # the panel size, and that Settings and the crew chat card both draw the
+      # one session link. Pure Node, no display, no server.
+      - name: Phone pairing link and barcode
+        run: node scripts/ci-verify.cjs npm run verify:phone-pairing
+
       # Also stubs `electron` and boots main.cjs: it closes the main window after
       # opening and hiding a stage designer, and asserts that the app quits, that
       # the hidden prewarmed designer is closed, and that no window survives.
