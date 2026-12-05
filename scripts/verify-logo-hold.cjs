@@ -18,6 +18,11 @@
  * and poll rather than over IPC. It is opened during the hold, like a browser
  * source added mid-service.
  *
+ * Three holds that are not the same shape as the first are covered at the end:
+ * no standby logo configured (the theme ground is the hold), a video standby
+ * logo (the logo is a clip that must play above the theme's), and blackout
+ * raised over a hold (blackout wins on the display and on the branded feed).
+ *
  * It also pins the feed edge cases found the first time this was run by hand:
  *   - a feed opened *during* a hold starts empty (or logo-only with branding
  *     allowed), not with the hidden verse it would otherwise inherit;
@@ -58,6 +63,7 @@ app.setPath('userData', profile);
 
 const LOGO_ID = 'logo-hold-logo';
 const VIDEO_ID = 'logo-hold-theme-video';
+const STANDBY_VIDEO_ID = 'logo-hold-standby-video';
 const FEED_ID = 'logo-hold-feed';
 const VERSE = {
   id: 'logo-hold-verse',
@@ -106,6 +112,15 @@ fs.writeFileSync(
       size: fs.statSync(logoPath).size,
       addedAt: Date.now(),
       url: `/media/${LOGO_ID}`,
+    },
+    {
+      id: STANDBY_VIDEO_ID,
+      sourcePath: videoPath,
+      name: 'Standby Motion Logo',
+      type: 'video',
+      size: fs.statSync(videoPath).size,
+      addedAt: Date.now(),
+      url: `/media/${STANDBY_VIDEO_ID}`,
     },
   ], null, 2),
 );
@@ -181,18 +196,33 @@ function surfaceReading(win, selector) {
   return run(win, `(() => {
     const surface = document.querySelector(${JSON.stringify(selector)});
     if (!surface) return null;
-    const image = surface.querySelector('img');
-    const video = surface.querySelector('video');
+    const box = surface.getBoundingClientRect();
+    const readVideo = (video) => ({
+      src: video.currentSrc || video.src || '',
+      paused: video.paused,
+      loop: video.loop,
+      time: video.currentTime,
+      ready: video.readyState,
+      z: Number(getComputedStyle(video).zIndex) || 0,
+    });
+    const images = Array.from(surface.querySelectorAll('img'))
+      .map((image) => image.getAttribute('src') || '');
+    const videos = Array.from(surface.querySelectorAll('video')).map(readVideo);
+    /* The first element at the centre of the surface. capturePage omits video
+       layers, so this is how a video logo is shown to actually be on screen. */
+    const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     return {
       text: (surface.innerText || '').replace(/\\s+/g, ' ').trim(),
-      logo: image ? image.getAttribute('src') || '' : '',
-      video: video ? {
-        src: video.currentSrc || video.src || '',
-        paused: video.paused,
-        loop: video.loop,
-        time: video.currentTime,
-        ready: video.readyState,
-      } : null,
+      logo: images[0] || '',
+      images,
+      video: videos[0] || null,
+      videos,
+      top: top
+        ? (top.tagName === 'VIDEO'
+          ? 'video:' + (top.currentSrc || top.src || '').split('/').pop()
+          : top.tagName)
+        : '',
+      blackout: Boolean(surface.querySelector('.program-blackout')),
     };
   })()`);
 }
@@ -204,10 +234,22 @@ function readFeed(feed) {
     let state = null;
     try { state = await window.BSP.display.getState(); } catch (error) { state = { error: String(error) }; }
     const surface = document.querySelector('.program-surface');
-    const image = surface ? surface.querySelector('img') : null;
+    const images = surface
+      ? Array.from(surface.querySelectorAll('img')).map((image) => image.getAttribute('src') || '')
+      : [];
+    const videos = surface
+      ? Array.from(surface.querySelectorAll('video')).map((video) => ({
+        src: video.currentSrc || video.src || '',
+        paused: video.paused,
+        ready: video.readyState,
+      }))
+      : [];
     return {
       text: (document.body.innerText || '').replace(/\\s+/g, ' ').trim(),
-      logo: image ? image.getAttribute('src') || '' : '',
+      logo: images[0] || '',
+      images,
+      videos,
+      blackout: Boolean(surface && surface.querySelector('.program-blackout')),
       state: state ? {
         scene: state.scene || null,
         alert: state.activeAlert || null,
@@ -598,6 +640,130 @@ let sawOperatorWindow = false;
       browserCleared && browserCleared.text.slice(0, 120),
     );
     browserWin.destroy();
+
+    /* 11. A hold with no standby logo configured: there is no logo to paint, so
+           the theme ground is the hold. The verse and alert must still be
+           waiting behind it rather than showing. */
+    await run(operator, `window.__BSP_TEST__.store.setState({ standbyMedia: null })`);
+    await setContent(operator);
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    const bareHold = await until(
+      () => surfaceReading(display, '.program-surface').then((reading) => (
+        reading && reading.video && reading.video.ready >= 2
+          && !reading.text.includes(VERSE_TEXT) && !reading.text.includes(ALERT_TEXT)
+          ? reading : null
+      )),
+      12000,
+      'the theme ground on a hold with no standby media',
+    );
+    check(
+      'a hold with no standby logo shows the theme ground, not the verse',
+      bareHold.images.length === 0 && bareHold.videos.length === 1
+        && bareHold.video.src.includes(VIDEO_ID) && !bareHold.video.paused,
+      JSON.stringify({ images: bareHold.images, videos: bareHold.videos }),
+    );
+    await run(operator, `window.BSP.ndi.setSuppressBranding(false)`);
+    await wait(400);
+    const bareFeed = await readFeed(feed);
+    check(
+      'the branded NDI feed carries the theme but no logo or hidden verse',
+      bareFeed.images.length === 0 && bareFeed.videos.some((video) => video.src.includes(VIDEO_ID))
+        && !bareFeed.text.includes(VERSE_TEXT) && !bareFeed.text.includes(ALERT_TEXT)
+        && Boolean(bareFeed.state && bareFeed.state.scene === null),
+      JSON.stringify({ images: bareFeed.images, videos: bareFeed.videos, state: bareFeed.state }),
+    );
+    await clearEverything(operator);
+
+    /* 12. A video standby logo: the logo itself is a clip that has to play
+           above the theme's clip, still without showing the verse. */
+    await run(operator, `window.__BSP_TEST__.store.setState({
+      standbyMedia: { url: '/media/${STANDBY_VIDEO_ID}', type: 'video', name: 'Standby Motion Logo' },
+    })`);
+    await setContent(operator);
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    const videoHold = await until(
+      () => surfaceReading(display, '.program-surface').then((reading) => {
+        if (!reading) return null;
+        const standby = reading.videos.find((video) => video.src.includes(STANDBY_VIDEO_ID));
+        const theme = reading.videos.find((video) => video.src.includes(VIDEO_ID));
+        return standby && standby.ready >= 2 && theme ? { ...reading, standby, theme } : null;
+      }),
+      15000,
+      'the video standby logo over the theme',
+    );
+    /* capturePage on this transparent window omits video layers, so this case
+       is proven from paint order instead: the logo clip is mounted, playing,
+       sits above the theme clip and is the first element at the centre. The
+       static logo and blackout cases carry the pixel claim. */
+    check(
+      'a video standby logo plays above the theme and hides the verse',
+      !videoHold.text.includes(VERSE_TEXT) && !videoHold.text.includes(ALERT_TEXT)
+        && !videoHold.standby.paused && videoHold.standby.z > videoHold.theme.z
+        && videoHold.top === `video:${STANDBY_VIDEO_ID}`,
+      JSON.stringify({ standby: videoHold.standby, theme: videoHold.theme, top: videoHold.top }),
+    );
+    const videoFeed = await readFeed(feed);
+    check(
+      'the branded NDI feed carries the video logo but not the hidden verse',
+      videoFeed.videos.some((video) => video.src.includes(STANDBY_VIDEO_ID))
+        && !videoFeed.text.includes(VERSE_TEXT) && !videoFeed.text.includes(ALERT_TEXT)
+        && Boolean(videoFeed.state && videoFeed.state.scene === null),
+      JSON.stringify({ videos: videoFeed.videos, state: videoFeed.state }),
+    );
+    await clearEverything(operator);
+
+    /* 13. Blackout raised over the hold: the room is black, so blackout has to
+           win on the display and on the branded feed, then stay up when the
+           hold is lifted. */
+    await setContent(operator);
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    await run(operator, `window.__BSP_TEST__.store.getState().setBlackout(true)`);
+    await until(
+      () => run(display, `Boolean(document.querySelector('.program-surface .program-blackout'))`),
+      6000,
+      'the blackout overlay',
+    );
+    await wait(300);
+    const blackoutHold = await surfaceReading(display, '.program-surface');
+    const blackoutHoldShot = await capture(display, 'display-blackout-hold.png');
+    const blackoutHoldBright = brightShare(blackoutHoldShot.toBitmap());
+    const holdPill = await run(operator, `document.querySelector('.titlebar-live-btn').innerText.trim()`);
+    check(
+      'blackout wins over the hold on the audience output',
+      blackoutHold.blackout && blackoutHoldBright < 0.002 && holdPill === 'BLACKOUT',
+      JSON.stringify({ blackout: blackoutHold.blackout, brightShare: blackoutHoldBright, pill: holdPill }),
+    );
+    const holdBlackoutFeed = await readFeed(feed);
+    check(
+      'the branded NDI feed stays black under the hold and blackout',
+      holdBlackoutFeed.blackout && !holdBlackoutFeed.text.includes(VERSE_TEXT)
+        && Boolean(holdBlackoutFeed.state && holdBlackoutFeed.state.blackout === true
+          && holdBlackoutFeed.state.scene === null),
+      JSON.stringify({ blackout: holdBlackoutFeed.blackout, state: holdBlackoutFeed.state }),
+    );
+    await run(operator, `window.BSP.ndi.setSuppressBranding(true)`);
+    await wait(400);
+    const cleanBlackoutFeed = await readFeed(feed);
+    check(
+      'the clean NDI feed is empty under the hold and blackout',
+      cleanBlackoutFeed.images.length === 0 && cleanBlackoutFeed.videos.length === 0
+        && !cleanBlackoutFeed.text.includes(VERSE_TEXT) && !cleanBlackoutFeed.text.includes(ALERT_TEXT)
+        && Boolean(cleanBlackoutFeed.state && cleanBlackoutFeed.state.blackout === false
+          && cleanBlackoutFeed.state.scene === null && cleanBlackoutFeed.state.theme === null),
+      JSON.stringify(cleanBlackoutFeed.state),
+    );
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    await wait(300);
+    const stillBlack = await run(operator, `(() => {
+      const s = window.__BSP_TEST__.store.getState();
+      return { logo: s.logoActive, blackout: s.display.blackout };
+    })()`);
+    check(
+      'lifting the hold under blackout leaves the room blacked out',
+      stillBlack.logo === false && stillBlack.blackout === true,
+      JSON.stringify(stillBlack),
+    );
+    await clearEverything(operator);
 
     await capture(operator, 'operator-window.png');
 
