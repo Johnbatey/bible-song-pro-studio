@@ -139,10 +139,11 @@ jobs:
       - name: Renderer build
         run: npm run build:renderer
 
-      # The fast-version pins and rename dialog, the reference box's completion
-      # and the deck:read bridge all boot main.cjs and wait for its operator
-      # window, and the first two also type into the real Bible panel: React and
-      # preload code in a real renderer, so they need a window. Xvfb is that
+      # The fast-version pins and rename dialog, the reference box's completion,
+      # the deck:read bridge and the chat card's QR tab all boot main.cjs and
+      # wait for its operator window, and the first two also type into the real
+      # Bible panel: React and preload code in a real renderer, so they need a
+      # window. The QR check also reads the version Settings shows. Xvfb is that
       # window's display, and the renderer is the one the step above built. The
       # job deliberately installs without the Electron binary (that install is
       # what proves a fresh Linux clone works), so the binary is fetched here for
@@ -165,3 +166,4 @@ jobs:
           run_window_check scripts/verify-bible-version-pins.cjs
           run_window_check scripts/verify-bible-autocomplete.cjs
           run_window_check scripts/verify-deck-ipc.cjs
+          run_window_check scripts/verify-crew-qr-tab.cjs
