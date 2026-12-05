@@ -34,9 +34,11 @@
 # attempt-suffixed name release.yml gives them, so the collector has to hand the
 # publish guard one directory holding both feeds and one digest record per platform.
 # The download-and-collect half of the publish job had only ever run against
-# artifacts a single attempt made; a re-run of a tag gives every artifact a sibling
-# named apart only by the attempt, and the step that picks between them — or refuses
-# to — is worth proving on a runner.
+# artifacts a single attempt made; re-running the failed jobs of a tag leaves the
+# jobs that passed their earlier attempt's artifacts in place beside the new
+# attempt's, named apart only by the attempt, and the step that picks between them —
+# or refuses to — is worth proving on a runner. A full re-run proves the other half
+# of that: it deletes the earlier attempt's artifacts, so nothing is left to pick.
 #
 # The last two jobs are the publish job itself, which only ever runs on a tag: its
 # steps — find the draft through the list endpoints because /releases/tags answers
@@ -644,10 +646,28 @@ jobs:
       - name: Gather what the draft should carry
         run: |
           set -euo pipefail
+          # A partial re-run leaves the earlier attempt's artifacts beside the new
+          # one, and a glob over both hands cp two sources with one file name, which
+          # GNU cp refuses rather than overwriting. So the newest attempt of each kind
+          # is chosen here, by the rule the collection step below applies: a draft
+          # gathered from one attempt and checked against another would fail the guard
+          # on bytes that are fine, which is the confusion this step must not create.
+          newest() {
+            local found
+            found=$(ls -d "built-artifacts/$1-"* 2>/dev/null | sort -V | tail -n 1) || true
+            if [ -z "$found" ]; then
+              echo "::error::no $1 artifact was downloaded, so the draft has no feed from it" >&2
+              exit 1
+            fi
+            echo "$found"
+          }
+          win=$(newest rehearsal-metadata-win)
+          linux=$(newest rehearsal-metadata-linux)
+          echo "Gathering the feeds from $win and $linux."
           mkdir -p upload
           cp rehearsal-assets/* upload/
-          cp built-artifacts/rehearsal-metadata-win-*/latest.yml upload/
-          cp built-artifacts/rehearsal-metadata-linux-*/latest-linux.yml upload/
+          cp "$win/latest.yml" upload/
+          cp "$linux/latest-linux.yml" upload/
           cp rehearsal-extras/latest-mac.yml upload/
           ls -l upload
 
