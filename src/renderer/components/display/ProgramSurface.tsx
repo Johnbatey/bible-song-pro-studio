@@ -8,6 +8,7 @@ import { formatBibleReference } from '../../utils/bible-abbreviations';
 import { assetUrl, parseYouTubeId } from '../../utils/asset-url';
 import { passSeconds } from '../../utils/alert-ticker';
 import { resolveBgVideoLoop } from '../../utils/background';
+import { resolveFxTransition } from '../../utils/fxTransition';
 import { useAppStore } from '../../stores/appStore';
 import './ProgramSurface.css';
 
@@ -131,11 +132,10 @@ export function SlideTransitionContainer({
 
   useEffect(() => {
     if (sceneId !== prevSceneIdRef.current) {
-      const type = transition?.type || "fade";
-      const durationSec =
-        typeof transition?.duration === "number" && transition.duration > 0
-          ? transition.duration
-          : defaultDuration;
+      /* The operator's settings keep the choice in `transitionType` and a scene
+         keeps it in `type`; reading only one spelling made Cut fade for the
+         duration slider's time. */
+      const { type, duration: durationSec } = resolveFxTransition(transition, defaultDuration);
 
       if (type === "cut" || !prevSlideRef.current) {
         setActiveSlide({ id: sceneId, projection: currentSlide });
@@ -166,8 +166,9 @@ export function SlideTransitionContainer({
     }
   }, [sceneId, currentSlide, transition, defaultDuration]);
 
-  const transType = outgoingSlide ? outgoingSlide.transitionType : (transition?.type || "fade");
-  const durSec = outgoingSlide ? outgoingSlide.durationSec : (typeof transition?.duration === "number" ? transition.duration : defaultDuration);
+  const incoming = resolveFxTransition(transition, defaultDuration);
+  const transType = outgoingSlide ? outgoingSlide.transitionType : incoming.type;
+  const durSec = outgoingSlide ? outgoingSlide.durationSec : incoming.duration;
   const timing = `${durSec}s cubic-bezier(0.16, 1, 0.3, 1) both`;
 
   let incomingAnim = "none";
@@ -331,8 +332,9 @@ export function resolveFxAnimation(
   sceneAnimateBg?: boolean,
   stateAnimateBg?: boolean
 ) {
-  const type = transition?.type || 'fade';
-  const durationSec = typeof transition?.duration === 'number' && transition.duration > 0 ? transition.duration : 0.4;
+  /* Cut resolves to no duration at all, and the settings spelling
+     (`transitionType`) is read as well as the scene's. */
+  const { type, duration: durationSec } = resolveFxTransition(transition);
   const animateBg = transition?.animateBackground ?? sceneAnimateBg ?? stateAnimateBg ?? false;
 
   if (type === 'cut') {
@@ -1250,6 +1252,18 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
      last frame on the standby and logo screens — the ground stopped moving. */
   const videoLoop = resolveBgVideoLoop(scene?.background, activeTheme);
   const visibleYouTubeId = video ? parseYouTubeId(video) : null;
+  /* A clip the operator clicked keeps its element across takes of that same
+     clip: remounting it re-fetched and re-buffered the file, which is the delay
+     between the click and the first frame on the screen. A new scene with a new
+     source still gets a new element, and the theme's motion background still
+     restarts its animation per scene. */
+  const videoKey = scene?.type === 'media'
+    ? `${video}-fs-video`
+    : (fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-video` : 'fs-video') : 'static-fs-video');
+
+  /* A source that failed once used to hide every source after it: the flag was
+     never cleared, so the surface fell back to the theme ground from then on. */
+  useEffect(() => { setVideoLoadError(false); }, [video]);
 
   const fsOffsetX = activeTheme?.fullScreen?.offsetX || 0;
   const fsOffsetY = activeTheme?.fullScreen?.offsetY || 0;
@@ -1461,7 +1475,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
           />
         ) : (
           <video
-            key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-video` : 'fs-video') : 'static-fs-video'}
+            key={videoKey}
             ref={videoRef}
             className="program-surface-video"
             src={video}
