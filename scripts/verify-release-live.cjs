@@ -46,7 +46,7 @@
  *
  * Usage:
  *   node scripts/verify-release-live.cjs               # the version package.json names
- *   node scripts/verify-release-live.cjs --tag v3.5.1  # the tag a release event names
+ *   node scripts/verify-release-live.cjs --tag v3.5.2  # the tag a release event names
  *   node scripts/verify-release-live.cjs --built built-metadata   # a record by hand
  *
  * Exit code 1 means installed copies are not being offered this release, or the

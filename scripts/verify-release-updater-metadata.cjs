@@ -72,17 +72,17 @@
  *     than on somebody's install.
  *
  * Naming: GitHub refuses some characters in asset names, so electron-builder
- * renames "Bible Song Pro Studio-3.5.1-win-x64.exe" to the dashed form for
+ * renames "Bible Song Pro Studio-3.5.2-win-x64.exe" to the dashed form for
  * both the upload and the url in the metadata
  * (computeSafeArtifactNameIfNeeded: "if space is the only problem, just replace
  * only space to dash"). The file on disk keeps its spaces, so a local url is
  * resolved against both names; on GitHub both sides are already the safe name.
  *
  * Usage:
- *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.1
- *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.1 --dist release --platform mac
- *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.1 --remote
- *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.1 --remote --built built-metadata
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.2
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.2 --dist release --platform mac
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.2 --remote
+ *   node scripts/verify-release-updater-metadata.cjs --tag v3.5.2 --remote --built built-metadata
  *
  * Exit code 1 means this release is not publishable.
  */

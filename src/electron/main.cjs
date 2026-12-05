@@ -3884,7 +3884,7 @@ app.whenReady().then(async () => {
     });
   });
 
-  /** True when `candidate` (3.5.1) is a later release than `current` (3.4.2). */
+  /** True when `candidate` (3.5.2) is a later release than `current` (3.4.2). */
   const isNewerVersion = (candidate, current) => {
     const a = String(candidate).split('.').map((n) => parseInt(n, 10) || 0);
     const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);
