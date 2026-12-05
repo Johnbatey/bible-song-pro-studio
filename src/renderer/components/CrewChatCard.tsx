@@ -742,7 +742,7 @@ export function CrewChatCard() {
               <div className="crewcard-qr">
                 {phoneRemoteUrl ? (
                   <>
-                    <RemoteQrCode url={phoneRemoteUrl} size={188} />
+                    <RemoteQrCode url={phoneRemoteUrl} size={168} />
                     <p className="crewcard-qr-hint">
                       Scan this with a phone on the same network, or copy the link and send it to the team.
                     </p>
@@ -771,10 +771,7 @@ export function CrewChatCard() {
                     )}
                     {otherRemoteUrls.length > 0 && (
                       <div className="crewcard-qr-alt">
-                        <p className="crewcard-qr-hint">
-                          This laptop is on more than one network. If the phone cannot open the code,
-                          use the address for the network it is on:
-                        </p>
+                        <p className="crewcard-qr-hint">Or use the address for the phone&rsquo;s network:</p>
                         {otherRemoteUrls.map((url) => (
                           <div key={url} className="crewcard-qr-altrow">
                             <span title={url}>{url}</span>
@@ -1052,8 +1049,8 @@ const CHAT_CSS = `
 /* The pairing code, in a card narrow enough that the matrix has to stay at a
    size a phone camera can still read: one column, code first, then the link. */
 .crewcard-qr{
-  flex:1;min-height:0;overflow-y:auto;padding:16px 14px 14px;
-  display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;
+  flex:1;min-height:0;overflow-y:auto;padding:14px 14px 12px;
+  display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;
 }
 .crewcard-qr-hint{margin:0;max-width:280px;font-size:11.5px;line-height:1.55;color:var(--text-dim,#8e8686)}
 .crewcard-qr-link{display:flex;align-items:center;gap:6px;width:100%}
