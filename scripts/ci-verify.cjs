@@ -9,7 +9,9 @@
 
    Every verify step in .github/workflows/verify.yml runs through this
    wrapper. It streams the step's output unchanged, keeps the step's exit
-   code, and fails the job when the step reported that it skipped. On CI a
+   code, and fails the job when the step reported that it skipped — in its
+   output, or only in the job summary it appended to, which is where
+   scripts/headless-desktop.cjs puts the skip it reports to CI. On CI a
    skip verdict means the job is missing something the check needs — the
    committed deck fixture, the display the window step supplies — and that
    has to be red rather than quiet. A skip stays honest on a machine where
@@ -18,6 +20,7 @@
    ========================================================================= */
 'use strict';
 
+const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 
 /* The shapes a skip verdict takes here. scripts/headless-desktop.cjs reports
@@ -39,6 +42,20 @@ if (!command.length) {
   console.error('usage: node scripts/ci-verify.cjs <command> [args...]');
   process.exit(2);
 }
+
+/* A step can stand down by writing its verdict only to the job summary, so that
+   file is read before and after the step: only what this step added counts.
+   Content an earlier step in the job wrote is already there and is not this
+   step's verdict. */
+const summaryPath = process.env.GITHUB_STEP_SUMMARY || '';
+const readSummary = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch (_) {
+    return null;
+  }
+};
+const summaryBefore = summaryPath ? readSummary(summaryPath) : null;
 
 const child = spawn(command[0], command.slice(1), { stdio: ['inherit', 'pipe', 'pipe'] });
 
@@ -83,7 +100,18 @@ child.on('close', (code, signal) => {
   }
 
   const isVerdict = (line) => VERDICTS.some((pattern) => pattern.test(line.trim()));
-  const verdicts = seen.split('\n').filter(isVerdict).map((line) => line.trim());
+  const summaryAfter = summaryPath ? readSummary(summaryPath) : null;
+  let added = '';
+  if (summaryAfter !== null) {
+    added =
+      summaryBefore !== null && summaryAfter.startsWith(summaryBefore)
+        ? summaryAfter.slice(summaryBefore.length)
+        : summaryAfter;
+  }
+  const verdicts = [
+    ...seen.split('\n').filter(isVerdict).map((line) => line.trim()),
+    ...added.split('\n').filter(isVerdict).map((line) => `${line.trim()}  (from the job summary)`),
+  ];
   if (!verdicts.length) {
     process.exitCode = 0;
     return;

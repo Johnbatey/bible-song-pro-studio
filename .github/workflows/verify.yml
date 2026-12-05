@@ -68,9 +68,10 @@ jobs:
 
       # Every verify step below runs through scripts/ci-verify.cjs, so its own
       # failure modes are checked before anything relies on it: a step that
-      # reports a skip, a command that never launched, a child killed by a
-      # signal. Those cases cannot be produced by a healthy job, so the guard's
-      # self-test produces them against the wrapper under this node.
+      # reports a skip in its output or only in its job summary, a command that
+      # never launched, a child killed by a signal. Those cases cannot be
+      # produced by a healthy job, so the guard's self-test produces them
+      # against the wrapper under this node.
       - name: CI verify guard self-test
         run: node scripts/ci-verify.cjs npm run verify:ci-guard
 
