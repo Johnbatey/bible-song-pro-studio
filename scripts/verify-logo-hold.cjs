@@ -64,6 +64,13 @@ app.setPath('userData', profile);
 const LOGO_ID = 'logo-hold-logo';
 const VIDEO_ID = 'logo-hold-theme-video';
 const STANDBY_VIDEO_ID = 'logo-hold-standby-video';
+/* The only fixture in this run with a soundtrack: the claim at the end is
+   about the room hearing the scene, which needs sound to lose. */
+const AUDIO_VIDEO_ID = 'logo-hold-audio-video';
+/* A YouTube scene has no media element to keep: its sound is inside the embed,
+   so the hold mounts the embed again. This is the URL it is given. */
+const YOUTUBE_ID = 'aqz-KE-bpKQ';
+const YOUTUBE_URL = `https://www.youtube.com/watch?v=${YOUTUBE_ID}`;
 const FEED_ID = 'logo-hold-feed';
 const VERSE = {
   id: 'logo-hold-verse',
@@ -92,6 +99,7 @@ fs.writeFileSync(
   + '</svg>',
 );
 const videoPath = path.join(ROOT, 'public/fixtures/display-video-fixture.mp4');
+const audioVideoPath = path.join(ROOT, 'public/fixtures/display-audio-fixture.mp4');
 fs.writeFileSync(
   path.join(mediaDir, 'index.json'),
   JSON.stringify([
@@ -121,6 +129,15 @@ fs.writeFileSync(
       size: fs.statSync(videoPath).size,
       addedAt: Date.now(),
       url: `/media/${STANDBY_VIDEO_ID}`,
+    },
+    {
+      id: AUDIO_VIDEO_ID,
+      sourcePath: audioVideoPath,
+      name: 'Logo Hold Audio',
+      type: 'video',
+      size: fs.statSync(audioVideoPath).size,
+      addedAt: Date.now(),
+      url: `/media/${AUDIO_VIDEO_ID}`,
     },
   ], null, 2),
 );
@@ -258,6 +275,47 @@ function readFeed(feed) {
         blackout: Boolean(state.blackout),
       } : null,
     };
+  })()`);
+}
+
+/* What each video element on a surface is doing with sound. `decoded` is the
+   only field that proves a soundtrack is being decoded rather than a <video>
+   sitting on the page silent; `paints` says whether it is part of the picture. */
+function audioReading(win) {
+  return run(win, `(() => {
+    const surface = document.querySelector('.program-surface');
+    if (!surface) return [];
+    return Array.from(surface.querySelectorAll('video')).map((video) => ({
+      src: (video.currentSrc || video.src || '').split('/').pop(),
+      paused: video.paused,
+      muted: video.muted,
+      decoded: video.webkitAudioDecodedByteCount || 0,
+      paints: getComputedStyle(video).opacity !== '0'
+        && video.getBoundingClientRect().width > 2,
+    }));
+  })()`);
+}
+
+/* What each iframe on a surface is showing and how much of the picture it
+   takes. YouTube's sound cannot be read from here — the player is cross-origin
+   — so a held embed is proven by being mounted, unmuted and out of the frame;
+   that is also what tells a hold that kept it from one that dropped it. */
+function iframeReading(win) {
+  return run(win, `(() => {
+    const surface = document.querySelector('.program-surface');
+    if (!surface) return [];
+    return Array.from(surface.querySelectorAll('iframe')).map((frame) => {
+      const src = frame.getAttribute('src') || '';
+      const box = frame.getBoundingClientRect();
+      const style = getComputedStyle(frame);
+      return {
+        src,
+        muted: /[?&]mute=1(?:&|$)/.test(src),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        paints: style.opacity !== '0' && box.width > 2,
+      };
+    });
   })()`);
 }
 
@@ -762,6 +820,164 @@ let sawOperatorWindow = false;
       'lifting the hold under blackout leaves the room blacked out',
       stillBlack.logo === false && stillBlack.blackout === true,
       JSON.stringify(stillBlack),
+    );
+    await clearEverything(operator);
+
+    /* 14. Program audio belongs to the playing scene, and LOGO drops the scene
+           so its picture cannot show through the logo. On a media scene that
+           element is also what the room hears, so the hold must keep the sound
+           and drop only the picture. */
+    await run(operator, `window.__BSP_TEST__.store.setState({
+      standbyMedia: { url: '/media/${LOGO_ID}', type: 'image', name: 'Church Logo' },
+    })`);
+    await run(operator, `(() => {
+      window.__BSP_TEST__.store.getState().setCurrentScene({
+        id: 'logo-hold-audio-scene',
+        name: 'Logo Hold Audio',
+        type: 'media',
+        background: { type: 'video', mediaUrl: '/media/${AUDIO_VIDEO_ID}', muted: false, loop: true },
+      });
+      return true;
+    })()`);
+    const audible = (videos) => videos.find((video) => video.src.includes(AUDIO_VIDEO_ID)
+      && !video.paused && !video.muted && video.decoded > 0) || null;
+    const soundBefore = await until(
+      () => audioReading(display).then(audible),
+      12000,
+      "the scene's audio on the audience output",
+    );
+    check(
+      'a media scene plays its audio on the audience output',
+      Boolean(soundBefore),
+      JSON.stringify(await audioReading(display)),
+    );
+
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    await until(
+      () => surfaceReading(display, '.program-surface').then((reading) => reading && reading.logo.includes(LOGO_ID)),
+      8000,
+      'the logo on the audience output',
+    );
+    await wait(500);
+    const soundHeldStart = await audioReading(display);
+    await wait(700);
+    const soundHeld = await audioReading(display);
+    const heldPicture = await surfaceReading(display, '.program-surface');
+    const soundElement = audible(soundHeld);
+    const decodedAt = (videos) => videos
+      .filter((video) => video.src.includes(AUDIO_VIDEO_ID))
+      .reduce((sum, video) => sum + video.decoded, 0);
+    check(
+      'pressing LOGO keeps the playing scene audio alive behind the logo',
+      Boolean(soundElement && decodedAt(soundHeld) > decodedAt(soundHeldStart)
+        && heldPicture.logo.includes(LOGO_ID) && !heldPicture.text.includes(ALERT_TEXT)),
+      JSON.stringify({ videos: soundHeld, decoded: [decodedAt(soundHeldStart), decodedAt(soundHeld)], logo: heldPicture.logo }),
+    );
+    check(
+      'the element carrying the held audio stays out of the picture',
+      Boolean(soundElement && soundElement.paints === false),
+      JSON.stringify(soundHeld),
+    );
+
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    await until(
+      () => surfaceReading(display, '.program-surface').then((reading) => (
+        reading && reading.logo === '' && reading.videos.some((video) => video.src.includes(AUDIO_VIDEO_ID) && !video.paused)
+          ? reading : null
+      )),
+      10000,
+      'the scene back on the audience output',
+    );
+    await wait(400);
+    const soundLifted = await audioReading(display);
+    const carrying = soundLifted.filter((video) => video.src.includes(AUDIO_VIDEO_ID));
+    check(
+      'lifting LOGO hands the audio back to the scene without a second copy',
+      carrying.length === 1 && Boolean(audible(soundLifted)) && carrying[0].paints === true,
+      JSON.stringify(soundLifted),
+    );
+    await clearEverything(operator);
+
+    /* 15. A YouTube-backed scene keeps its sound in the embed itself, so the
+           hold cannot keep a media element the way it does for a file. The
+           embed is mounted again behind the logo instead: unmuted, one pixel,
+           no picture. The player is cross-origin, so this is the limit of what
+           can be proven — that the embed is mounted and unmuted, not how loud
+           it is. A scene the operator muted mounts nothing. */
+    await run(operator, `window.__BSP_TEST__.store.setState({
+      standbyMedia: { url: '/media/${LOGO_ID}', type: 'image', name: 'Church Logo' },
+    })`);
+    const onYouTube = (frames) => frames.filter((frame) => frame.src.includes(YOUTUBE_ID));
+    const showYouTubeScene = (muted) => run(operator, `(() => {
+      window.__BSP_TEST__.store.getState().setCurrentScene({
+        id: 'logo-hold-youtube-scene',
+        name: 'Logo Hold YouTube',
+        type: 'media',
+        background: { type: 'video', mediaUrl: '${YOUTUBE_URL}', muted: ${muted}, loop: true },
+      });
+      return true;
+    })()`);
+
+    /* The embed has to be on the screens before the hold, or "kept alive"
+       would only mean "mounted once". */
+    await showYouTubeScene(false);
+    await until(
+      () => iframeReading(display).then((frames) => onYouTube(frames).find((frame) => frame.paints) || null),
+      12000,
+      'the YouTube embed on the audience output',
+    );
+
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    await until(
+      () => surfaceReading(display, '.program-surface').then((reading) => reading && reading.logo.includes(LOGO_ID)),
+      8000,
+      'the logo over the YouTube scene',
+    );
+    await wait(500);
+    const youtubeHeld = onYouTube(await iframeReading(display));
+    const youtubeHeldPicture = await surfaceReading(display, '.program-surface');
+    const heldEmbed = youtubeHeld.length === 1 ? youtubeHeld[0] : null;
+    check(
+      "pressing LOGO keeps a YouTube scene's sound mounted behind the logo",
+      Boolean(heldEmbed && !heldEmbed.muted && !heldEmbed.paints
+        && youtubeHeldPicture.logo.includes(LOGO_ID)),
+      JSON.stringify({ held: youtubeHeld, logo: youtubeHeldPicture.logo }),
+    );
+
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    const youtubeLifted = await until(
+      () => iframeReading(display).then((frames) => {
+        const embeds = onYouTube(frames);
+        return embeds.length === 1 && embeds[0].paints ? embeds : null;
+      }),
+      10000,
+      'the embed back in the picture',
+    );
+    check(
+      'lifting LOGO puts the embed back in the picture without a second player',
+      youtubeLifted.length === 1 && !youtubeLifted[0].muted,
+      JSON.stringify(youtubeLifted),
+    );
+    await clearEverything(operator);
+
+    await showYouTubeScene(true);
+    await until(
+      () => iframeReading(display).then((frames) => onYouTube(frames).find((frame) => frame.paints) || null),
+      12000,
+      'the muted YouTube embed',
+    );
+    await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
+    await until(
+      () => surfaceReading(display, '.program-surface').then((reading) => reading && reading.logo.includes(LOGO_ID)),
+      8000,
+      'the logo over the muted YouTube scene',
+    );
+    await wait(500);
+    const mutedHeld = onYouTube(await iframeReading(display));
+    check(
+      'a muted YouTube scene leaves no player playing behind the logo',
+      mutedHeld.length === 0,
+      JSON.stringify(mutedHeld),
     );
     await clearEverything(operator);
 

@@ -28,6 +28,22 @@
   pointer-events: none;
 }
 
+/* Program audio while the logo holds the picture: the scene's element (or, for
+   a YouTube background, its embed) is still the sound the room hears, but the
+   logo is what is on screen. One pixel, no opacity, no border and no hit area —
+   only the soundtrack is wanted from it. */
+.program-surface-audio {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  border: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
 .program-surface-standby {
   position: absolute;
   inset: 0;

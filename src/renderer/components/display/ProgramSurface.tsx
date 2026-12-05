@@ -872,6 +872,14 @@ function videoSource(state: ProgramSurfaceState, assetBaseUrl?: string) {
   return '';
 }
 
+/** The YouTube player URL for a background clip. One builder, because the
+    surface's embed and the audio-only copy the hold mounts must ask for the
+    same player — a differing parameter is a silent difference in what plays. */
+function youTubeEmbedSrc(id: string, muted: boolean) {
+  return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=${muted ? 1 : 0}`
+    + `&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&iv_load_policy=3`;
+}
+
 function songCredit(scene: Scene) {
   const credit = scene.content?.songCredit;
   if (!credit) return '';
@@ -982,6 +990,7 @@ function useTickerPass(alert: Alert | null | undefined) {
  */
 export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const holdAudioRef = useRef<HTMLVideoElement | null>(null);
   const [videoLoadError, setVideoLoadError] = useState(false);
   /* The logo screen holds the display: it paints the standby screen and none
      of the scene that was sent while it is up. Dropping the flattened scene
@@ -995,6 +1004,29 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
      the hold covers, and the standby screen was already moving. Only the
      scene's own clip is dropped, along with the scene. */
   const video = videoSource(surfaceState, assetBaseUrl);
+  const transport = state.videoTransport;
+  /* Program audio, though, is the scene's: it comes from that same element,
+     and dropping the scene takes the sound the room hears off the page for as
+     long as the logo is up. The held clip keeps playing in an audio-only
+     element instead, so the hold covers the picture and not the programme.
+     When the hold's visible clip already is the scene's source there is nothing
+     to add — the two would be one element. */
+  const heldVideo = logoHold ? videoSource(state, assetBaseUrl) : '';
+  const holdAudio = heldVideo && heldVideo !== video ? heldVideo : '';
+  const holdAudioLoop = holdAudio
+    ? resolveBgVideoLoop(state.scene?.background, resolveEffectiveTheme(state.theme, state.scene?.type))
+    : false;
+  /* A YouTube background is a player in an iframe, not a media element: there
+     is no source to hand the audio-only <video> below. The hold mounts the
+     embed again instead — same URL, unmuted, out of the frame — because the
+     sound is the programme and the hold only covers the screen. A scene the
+     operator muted mounts nothing, so the hold stays as quiet as the scene.
+     It is a second player, though: it starts its clip again rather than
+     continuing the one the hold dropped, and YouTube owns its volume, so
+     nothing here can route or read it. */
+  const holdYouTubeId = holdAudio && !preview && !transport?.muted && !state.scene?.background?.muted
+    ? parseYouTubeId(holdAudio)
+    : null;
   const alertView = useAlertExit(state.activeAlert);
   const shownAlert = logoHold ? undefined : alertView?.alert;
   const alertLeaving = alertView?.leaving ?? false;
@@ -1053,7 +1085,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   useEffect(() => {
     setVideoLoadError(false);
   }, [video]);
-  const transport = state.videoTransport;
 
   /* Play state follows the operator. Ensured video playback for both preview and program */
   useEffect(() => {
@@ -1082,33 +1113,53 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
 
   const scene = surfaceState.scene || null;
 
-  /* Audio output device routing, mute state & master volume */
+  /* Audio output device routing, mute state & master volume. Two elements can
+     be carrying program audio at once — the scene's visible one, and the
+     audio-only one while the logo holds the picture — and both follow the same
+     settings, or the room hears one of them at the wrong volume. */
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-
-    const isMuted = Boolean(
-      scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)
-    );
-    el.muted = isMuted;
-
     const targetDeviceId = preview
       ? state.settings?.audioCueDeviceId
       : state.settings?.audioOutputDeviceId;
-    attachAudioOutputSink(el, targetDeviceId);
-
     const masterVol = (state.settings?.audioMasterVolume ?? 100) / 100;
     const transportVol = transport?.volume !== undefined ? transport.volume : 1.0;
-    el.volume = Math.max(0, Math.min(1, masterVol * transportVol));
+    const wire = (el: HTMLVideoElement | null, isMuted: boolean) => {
+      if (!el) return;
+      el.muted = isMuted;
+      attachAudioOutputSink(el, targetDeviceId);
+      el.volume = Math.max(0, Math.min(1, masterVol * transportVol));
+    };
+
+    wire(
+      videoRef.current,
+      Boolean(scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)),
+    );
+    /* The held scene is the one that was sent, not the null the hold paints,
+       so its own mute switch decides. */
+    wire(
+      holdAudioRef.current,
+      Boolean(state.scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)),
+    );
   }, [
     preview,
     scene?.background?.muted,
+    state.scene?.background?.muted,
+    holdAudio,
     transport?.muted,
     transport?.volume,
     state.settings?.audioOutputDeviceId,
     state.settings?.audioCueDeviceId,
     state.settings?.audioMasterVolume,
   ]);
+
+  /* The held clip follows the transport too: a scene the operator paused stays
+     silent under the logo, and one that was playing starts again. */
+  useEffect(() => {
+    const el = holdAudioRef.current;
+    if (!el) return;
+    if (!transport || transport.playing) void el.play().catch(() => {});
+    else el.pause();
+  }, [holdAudio, transport?.playing]);
 
   const mode = state.outputMode || state.mode || 'fullscreen';
   const activeTheme = resolveEffectiveTheme(state.theme, scene?.type);
@@ -1198,6 +1249,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
      `bgVideoLoop` is false while idle, which stopped a theme motion clip at its
      last frame on the standby and logo screens — the ground stopped moving. */
   const videoLoop = resolveBgVideoLoop(scene?.background, activeTheme);
+  const visibleYouTubeId = video ? parseYouTubeId(video) : null;
 
   const fsOffsetX = activeTheme?.fullScreen?.offsetX || 0;
   const fsOffsetY = activeTheme?.fullScreen?.offsetY || 0;
@@ -1388,11 +1440,11 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
         />
       )}
       {mode === 'fullscreen' && showStageBackground && video && !videoLoadError && (
-        parseYouTubeId(video) ? (
+        visibleYouTubeId ? (
           <iframe
             key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-yt` : 'fs-yt') : 'static-fs-yt'}
             className="program-surface-video"
-            src={`https://www.youtube-nocookie.com/embed/${parseYouTubeId(video)}?autoplay=1&mute=${(preview || transport?.muted || scene?.background?.muted) ? 1 : 0}&loop=1&playlist=${parseYouTubeId(video)}&controls=0&modestbranding=1&rel=0&iv_load_policy=3`}
+            src={youTubeEmbedSrc(visibleYouTubeId, Boolean(preview || transport?.muted || scene?.background?.muted))}
             title="Motion Background Video"
             allow="autoplay; encrypted-media"
             style={{
@@ -1453,6 +1505,33 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             }}
           />
         )
+      )}
+
+      {/* The sound of the scene the logo is holding, with no picture of its
+          own: the hold covers the screen, not the programme. */}
+      {mode === 'fullscreen' && holdAudio && !holdYouTubeId && (
+        <video
+          ref={holdAudioRef}
+          className="program-surface-audio"
+          src={holdAudio}
+          preload="auto"
+          loop={holdAudioLoop}
+          playsInline
+          onCanPlay={(e) => { void e.currentTarget.play().catch(() => {}); }}
+        />
+      )}
+
+      {/* A YouTube scene's sound is inside its embed, so it cannot be carried by
+          the <video> above. The embed is mounted again, one pixel and no
+          picture, with the player unmuted: the room keeps the sound the hold
+          would otherwise take with it. */}
+      {mode === 'fullscreen' && holdYouTubeId && (
+        <iframe
+          className="program-surface-audio"
+          src={youTubeEmbedSrc(holdYouTubeId, false)}
+          title="Program Audio"
+          allow="autoplay; encrypted-media"
+        />
       )}
 
       {!scene && Boolean(state.standbyMedia?.url) && (
