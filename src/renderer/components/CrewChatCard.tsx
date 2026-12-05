@@ -72,6 +72,30 @@ function clockOf(seconds: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** The async clipboard needs a focused document, and a Copy button that does
+    nothing when focus went to another window is worse than the legacy path. */
+async function copyToClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch { /* fall through to the selection path */ }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand('copy');
+    area.remove();
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 export function CrewChatCard() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'qr' | 'media' | 'messages'>('messages');
@@ -319,13 +343,11 @@ export function CrewChatCard() {
 
   const copyUrl = async (url: string) => {
     if (!url) return;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedUrl(url);
-      /* Cleared only if nothing newer was copied in the meantime, so a second
-         press on another row keeps its own confirmation. */
-      window.setTimeout(() => setCopiedUrl((current) => (current === url ? '' : current)), 1600);
-    } catch { /* clipboard refused; the link is still selectable */ }
+    if (!(await copyToClipboard(url))) return;
+    setCopiedUrl(url);
+    /* Cleared only if nothing newer was copied in the meantime, so a second
+       press on another row keeps its own confirmation. */
+    window.setTimeout(() => setCopiedUrl((current) => (current === url ? '' : current)), 1600);
   };
 
   const beginEdit = (message: CrewMessage) => {
