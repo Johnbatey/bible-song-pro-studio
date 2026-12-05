@@ -368,38 +368,42 @@ function runBookNumberRepairOnce() {
 
 function loadVersion(meta) {
   const filePath = meta.userPath || path.join(getBibleDir(), meta.file);
-  if (!fs.existsSync(filePath)) return {};
-  if (meta.type === 'xml') return parseKjvXml(fs.readFileSync(filePath, 'utf8'));
+  if (!fs.existsSync(filePath)) return { books: {}, localizedBookNames: [] };
+  if (meta.type === 'xml') return { books: parseKjvXml(fs.readFileSync(filePath, 'utf8')), localizedBookNames: [] };
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     const books = (parsed && parsed.books && typeof parsed.books === 'object') ? parsed.books : parsed;
-    if (parsed && Array.isArray(parsed.localizedBookNames)) {
-      meta.localizedBookNames = parsed.localizedBookNames;
-      parsed.localizedBookNames.forEach((b) => {
-        if (b.name) {
-          const canonical = matchCanonicalBook(b.code || b.name || String(b.number));
-          if (canonical) {
-            addBookAlias(b.name, canonical.name);
-            addBookAlias(canonical.name, b.name);
-            addBookAlias(canonical.code, b.name);
-          }
+    const localizedBookNames = (parsed && Array.isArray(parsed.localizedBookNames)) ? parsed.localizedBookNames : [];
+    localizedBookNames.forEach((b) => {
+      if (b.name) {
+        const canonical = matchCanonicalBook(b.code || b.name || String(b.number));
+        if (canonical) {
+          addBookAlias(b.name, canonical.name);
+          addBookAlias(canonical.name, b.name);
+          addBookAlias(canonical.code, b.name);
         }
-      });
-    }
-    return books;
+      }
+    });
+    return { books, localizedBookNames };
   } catch (_) {
-    return {};
+    return { books: {}, localizedBookNames: [] };
   }
 }
 
 function getData() {
   if (cache) return cache;
   const versions = {};
-  const allMeta = getAllVersionMeta();
-  allMeta.forEach((meta) => {
-    versions[meta.id] = loadVersion(meta);
+  const localizedBookNames = {};
+  getAllVersionMeta().forEach((meta) => {
+    const { books, localizedBookNames: ownNames } = loadVersion(meta);
+    versions[meta.id] = books;
+    /* Kept beside the loaded text, not on the meta object: meta is a fresh copy
+       on every listing, and without the library's own book spellings a lookup
+       falls back to book order — how 'Psalms 23' came back as Nehemiah 23 from
+       an imported library. */
+    if (ownNames.length) localizedBookNames[meta.id] = ownNames;
   });
-  cache = { versions };
+  cache = { versions, localizedBookNames };
   return cache;
 }
 
@@ -581,8 +585,11 @@ function bibleShowData({ info, structure, verses }, fallbackName) {
     if (!Number.isFinite(position) || !name) return;
     bookByPosition.set(position, name);
     /* The bilingual view pairs on the canonical number, so a book the library
-       spells its own way (Mose I for Genesis) has to be recorded with it. */
-    const canonical = CANONICAL_BOOKS[position - 1];
+       spells its own way (Mose I for Genesis) has to be recorded with it. The
+       position is BibleShow's own book number; the name is only used when the
+       place is outside the canon, since a short local name can mean another
+       book here (Dangme 'La' is Psalms, not Lamentations). */
+    const canonical = CANONICAL_BOOKS[position - 1] || matchCanonicalBook(name) || null;
     if (canonical && fold(name) !== fold(canonical.name)) {
       localizedBookNames.push({ number: canonical.number, code: canonical.code, name });
     }
@@ -866,10 +873,30 @@ async function importBibleFile({ filePath, overwrite = false }) {
   };
 }
 
+/* The name a version uses for a canonical book. Its own localized spelling
+   wins, then any name that still means the book ('Psalm' for Psalms, 'Song of
+   Songs' for Song of Solomon), because a library lists its books in its own
+   order, so the book standing in a canonical place is often another book. Only
+   a language no table knows falls back to that place, and never to an entry
+   that is plainly another book. */
+function versionBookFor(books, canonical, localizedBookNames) {
+  const loc = (localizedBookNames || []).find((b) => b.number === canonical.number || b.code === canonical.code);
+  if (loc && books.includes(loc.name)) return loc.name;
+  const named = books.find((book) => {
+    const asBook = matchCanonicalBook(book);
+    return Boolean(asBook) && asBook.number === canonical.number;
+  });
+  if (named) return named;
+  const positional = books[canonical.number - 1];
+  return positional && !matchCanonicalBook(positional) ? positional : null;
+}
+
 function normalizeBookName(input, versionId = 'KJV') {
   const raw = String(input || '').trim();
   if (!raw) return '';
-  const bible = getData().versions[versionId] || getData().versions.KJV || {};
+  const data = getData();
+  const bible = data.versions[versionId] || data.versions.KJV || {};
+  const localizedBookNames = data.localizedBookNames[versionId] || [];
   const books = Object.keys(bible);
   const rawKey = fold(raw);
   const compactRaw = rawKey.replace(/\s+/g, '');
@@ -879,22 +906,21 @@ function normalizeBookName(input, versionId = 'KJV') {
 
   const canonical = matchCanonicalBook(raw);
   if (canonical) {
-    const meta = getAllVersionMeta().find((m) => m.id === versionId);
-    if (meta && Array.isArray(meta.localizedBookNames)) {
-      const loc = meta.localizedBookNames.find((b) => b.number === canonical.number || b.code === canonical.code);
-      if (loc && books.includes(loc.name)) return loc.name;
-    }
-    if (books[canonical.number - 1]) return books[canonical.number - 1];
+    const book = versionBookFor(books, canonical, localizedBookNames);
+    if (book) return book;
   }
 
+  /* Ordinal-word spellings ('First Corinthians', 'I John', 'revelations') are
+     not in the canon table, so they arrive here as an English book name to look
+     up again, in the spelling this translation gives it. */
   const aliased = BOOK_ALIASES.get(rawKey) || BOOK_ALIASES.get(compactRaw);
-  if (aliased) {
-    const aliasExact = books.find((book) => fold(book) === fold(aliased));
-    if (aliasExact) return aliasExact;
+  const aliasCanonical = aliased && matchCanonicalBook(aliased);
+  if (aliasCanonical) {
+    const book = versionBookFor(books, aliasCanonical, localizedBookNames);
+    if (book) return book;
   }
 
-  return books.find((book) => fold(book) === rawKey)
-    || books.find((book) => fold(book).startsWith(rawKey))
+  return books.find((book) => fold(book).startsWith(rawKey))
     || books.find((book) => fold(book).replace(/\s+/g, '').startsWith(compactRaw))
     || books.find((book) => rawKey.startsWith(fold(book)))
     || raw;
@@ -902,6 +928,10 @@ function normalizeBookName(input, versionId = 'KJV') {
 
 function normalizeReferenceQuery(query) {
   let raw = String(query || '').replace(/\s+/g, ' ').trim();
+  /* A dot or comma between two numbers is the chapter and verse an operator
+     copies from a printed Bible ('John 3.16', 'John 3,16'). A book keeps its
+     own dot — '1. Samuel' — so only a digit on both sides counts. */
+  raw = raw.replace(/(\d)\s*[.,]\s*(\d)/g, '$1:$2');
   raw = raw.replace(/^([1-3])(?=\p{L})/u, '$1 ');
   raw = raw.replace(/^(.+?\s+\d+)\s+(\d+(?:\s*[-–]\s*\d+)?)$/u, '$1:$2');
   raw = raw.replace(/\b(chapters?|chap|ch)\s+(\d+)\b/gi, '$2');
@@ -914,15 +944,38 @@ function normalizeSearchText(value) {
   return fold(value);
 }
 
+/* A reference is a book, a chapter, optionally a verse and the verse that ends
+   it, and optionally a second chapter when the passage runs past the chapter
+   break: 'Book C', 'Book C:V', 'Book C-C', 'Book C:V-V', 'Book C:V-C:V'. */
+const REFERENCE_PATTERN = /^(.+?)\s+(\d+)(?::(\d*))?(?:-(\d+)(?::(\d*))?)?$/u;
+
 function parseReference(query, versionId = 'KJV') {
-  const raw = normalizeReferenceQuery(query);
-  const match = raw.match(/^(.+?)\s+(\d+)(?::(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
-  if (!match) return null;
+  const [, bookPart, chapterPart, versePart, tailPart, tailVersePart] =
+    normalizeReferenceQuery(query).match(REFERENCE_PATTERN) || [];
+  if (!chapterPart) return null;
+  const chapter = Number(chapterPart);
+  /* 'John 3:' names a chapter and no verse, so it reads like 'John 3'. */
+  const verseGiven = Boolean(versePart);
+  const acrossChapter = tailVersePart !== undefined;
+  let chapterEnd = chapter;
+  let verseEnd = verseGiven ? Number(versePart) : 999;
+  if (tailPart !== undefined) {
+    /* A dash closes whichever number opened the reference — a chapter in
+       '23-24', a verse in '3:16-18' — and in '3:16-4:2' it opens a chapter that
+       brings its own closing verse. */
+    if (verseGiven && !acrossChapter) {
+      verseEnd = Number(tailPart);
+    } else {
+      chapterEnd = Number(tailPart);
+      if (acrossChapter) verseEnd = tailVersePart ? Number(tailVersePart) : 999;
+    }
+  }
   return {
-    book: normalizeBookName(match[1], versionId),
-    chapter: Number(match[2]),
-    verseStart: match[3] ? Number(match[3]) : 1,
-    verseEnd: match[4] ? Number(match[4]) : (match[3] ? Number(match[3]) : 999),
+    book: normalizeBookName(bookPart, versionId),
+    chapter,
+    chapterEnd,
+    verseStart: verseGiven ? Number(versePart) : 1,
+    verseEnd,
   };
 }
 
@@ -999,9 +1052,7 @@ function getBibleSearchIndex(versionId = 'KJV') {
 
 function isBibleReferenceQuery(query) {
   const q = normalizeReferenceQuery(query);
-  if (!q) return false;
-  if (q.includes(':')) return /^(.+?)\s+\d+:\d*(?:-\d+)?$/u.test(q);
-  return /^(.+?)\s+\d+$/u.test(q);
+  return Boolean(q) && REFERENCE_PATTERN.test(q);
 }
 
 function searchKeywords(versionId = 'KJV', query = '', limit = 30, options = {}) {
@@ -1026,9 +1077,16 @@ function search(versionId = 'KJV', query = '', limit = 30, options = {}) {
   const bible = getData().versions[versionId] || getData().versions.KJV || {};
   const ref = parseReference(query, versionId);
   if (ref && bible[ref.book]?.[String(ref.chapter)]) {
-    return getChapter(versionId, ref.book, ref.chapter)
-      .filter((v) => v.verse >= ref.verseStart && v.verse <= ref.verseEnd)
-      .slice(0, limit);
+    /* A chapter range reads on into the next chapter; the verses named at each
+       end of it are the only ones a cross-chapter range trims. */
+    const verses = [];
+    for (let chapter = ref.chapter; chapter <= ref.chapterEnd && verses.length < limit; chapter++) {
+      verses.push(...getChapter(versionId, ref.book, chapter).filter((verse) => (
+        (chapter > ref.chapter || verse.verse >= ref.verseStart)
+        && (chapter < ref.chapterEnd || verse.verse <= ref.verseEnd)
+      )));
+    }
+    return verses.slice(0, limit);
   }
 
   if (!isBibleReferenceQuery(query)) return searchKeywords(versionId, query, limit, options);

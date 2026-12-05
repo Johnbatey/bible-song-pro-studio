@@ -25,7 +25,7 @@ const CANONICAL_BOOKS = [
   { number: 19, code: 'PSA', name: 'Psalms', aliases: ['psa', 'psalms', 'psalm', 'ps'] },
   { number: 20, code: 'PRO', name: 'Proverbs', aliases: ['pro', 'proverbs', 'prov', 'pr'] },
   { number: 21, code: 'ECC', name: 'Ecclesiastes', aliases: ['ecc', 'ecclesiastes', 'eccl', 'ec'] },
-  { number: 22, code: 'SNG', name: 'Song of Solomon', aliases: ['sng', 'song of solomon', 'song', 'so', 'canticles'] },
+  { number: 22, code: 'SNG', name: 'Song of Solomon', aliases: ['sng', 'song of solomon', 'song of songs', 'song', 'so', 'canticles'] },
   { number: 23, code: 'ISA', name: 'Isaiah', aliases: ['isa', 'isaiah', 'is'] },
   { number: 24, code: 'JER', name: 'Jeremiah', aliases: ['jer', 'jeremiah', 'jr'] },
   { number: 25, code: 'LAM', name: 'Lamentations', aliases: ['lam', 'lamentations', 'la'] },
@@ -110,12 +110,18 @@ function matchCanonicalBook(identifier = '') {
     const num = parseInt(str, 10);
     if (num >= 1 && num <= 66) return CANONICAL_BOOKS[num - 1];
   }
-  const clean = str.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const matchCode = CANONICAL_BOOKS.find((b) => b.code === clean || b.code === clean.slice(0, 3));
-  if (matchCode) return matchCode;
-
   const lower = str.toLowerCase().trim();
-  return CANONICAL_BOOKS.find((b) => b.name.toLowerCase() === lower || b.aliases.includes(lower));
+  /* A name answers first: 'JUDGES' shortened to three letters is 'JUD', the
+     code for Jude, which is how the book of Judges resolved to Jude. */
+  const named = CANONICAL_BOOKS.find((b) => b.name.toLowerCase() === lower || b.aliases.includes(lower));
+  if (named) return named;
+
+  /* What is left is an identifier a code can read: 'PSA23' and '1SA1' carry a
+     chapter number after the code, which is what lets three letters be a book
+     there and nowhere else. */
+  const clean = str.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return CANONICAL_BOOKS.find((b) => b.code === clean)
+    || (/^\d/.test(clean.slice(3)) ? CANONICAL_BOOKS.find((b) => b.code === clean.slice(0, 3)) : null);
 }
 
 const { BIBLE_BOOK_TRANSLATIONS } = require('./bible-translations.cjs');

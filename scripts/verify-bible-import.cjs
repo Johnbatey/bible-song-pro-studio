@@ -3,10 +3,10 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const initSqlJs = require('sql.js');
-const { importBibleFile, bibleShowData, getVersions, getChapter, deleteVersion, repairStoredBookNumbers } = require('../src/electron/bible-service.cjs');
+const { importBibleFile, bibleShowData, getVersions, getChapter, search, deleteVersion, repairStoredBookNumbers, parseReference } = require('../src/electron/bible-service.cjs');
 
 const userDir = path.join(__dirname, '../userData/bibles');
-const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST', 'SHARED_XML_TEST'];
+const TESTS = ['NIV_TEST', 'SQLITE_TEST', 'JP_TEST', 'LEGACY_TEST', 'EWB_TEST', 'KJV_EWB', 'XML_MODULE_TEST', 'KHMER_XML_TEST', 'SHARED_XML_TEST', 'ORDER_TEST', 'ORDER_RESET_TEST'];
 
 /* An EasyWorship "Bible plugin": a header row, one books row and one zlib stream
    per book. A verse's 8-byte verse_info record holds its place in the stream and
@@ -300,6 +300,9 @@ async function run() {
     structure: [
       { BibPosition: 1, DisplayTitle: 'Genesis', ListTitle: 'Genesis' },
       { BibPosition: 8, DisplayTitle: 'Rut', ListTitle: 'Rut' },
+      /* Dangme spells Psalms 'La', a word that also matches Lamentations, so the
+         library's own book number has to place it. */
+      { BibPosition: 19, DisplayTitle: 'La', ListTitle: 'La' },
       { BibPosition: 67, DisplayTitle: 'Tobit', ListTitle: 'Tobit' },
     ],
     verses: [
@@ -317,6 +320,8 @@ async function run() {
   assert.strictEqual(show.bibleData.Rut['1']['16'], 'And she said, "Who art thou?"');
   assert.strictEqual(show.bibleData.Genesis['1']['2'], undefined, 'a verse of whitespace is not a verse');
   assert.deepStrictEqual(show.localizedBookNames.find((b) => b.name === 'Rut'), { number: 8, code: 'RUT', name: 'Rut' });
+  assert.deepStrictEqual(show.localizedBookNames.find((b) => b.name === 'La'), { number: 19, code: 'PSA', name: 'La' },
+    'the library\'s book number, not a name that happens to match another book, places a localized book');
 
   // Test 15: no language table gives two books the same name
   const { BIBLE_BOOK_TRANSLATIONS } = require('../src/electron/bible-translations.cjs');
@@ -350,9 +355,52 @@ async function run() {
   assert.strictEqual(getChapter('SHARED_XML_TEST', '3 John', 1)[0].text, 'The elder unto the wellbeloved Gaius.',
     'the second book\'s verses must not land in the first');
 
+  // Test 17: a library whose books are not in canonical order resolves a
+  // canonical reference to the book it actually stores, not to whatever sits in
+  // that place in its list
+  const orderBooks = [
+    'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth',
+    '1 Samuel', '2 Samuel', '1 Kings', '2 Kings', '1 Chronicles', '2 Chronicles', 'Ezra',
+    'Esther', 'Job', 'Nnwom', 'Nehemiah', 'Song of Songs',
+  ];
+  const orderBooksData = Object.fromEntries(orderBooks.map((name) => [name, { '1': { '1': `${name} 1:1` } }]));
+  delete orderBooksData.Nnwom['1'];
+  orderBooksData.Nnwom['23'] = { '1': 'Awurade ne me hwɛfo.', '2': 'He ma me da.', '3': 'O nsen me kra.', '4': 'Mpo ano.', '5': 'Me didi.', '6': 'Nokware.' };
+  orderBooksData.Nnwom['24'] = { '1': 'Asase ne ne ma nyinaa yɛ Awurade dea.' };
+  const orderPath = path.join(userDir, 'ORDER_TEST.json');
+  fs.writeFileSync(orderPath, JSON.stringify({
+    id: 'ORDER_TEST',
+    name: 'File Order Test',
+    abbreviation: 'FOT',
+    /* Recorded as the BibleShow reader records them: the library's own spelling,
+       so a localized book is not mistaken for one that sits in its place. */
+    localizedBookNames: [{ number: 19, code: 'PSA', name: 'Nnwom' }],
+    books: orderBooksData,
+  }, null, 2), 'utf8');
+  /* Anything that writes into the bibles folder rebuilds the index, as the
+     app's own import does; a stale index would hide the file just written. */
+  const resetFile = path.join(tmpDir, 'ORDER_RESET.json');
+  fs.writeFileSync(resetFile, JSON.stringify({ id: 'ORDER_RESET_TEST', name: 'Order Reset Test', books: { Genesis: { '1': { '1': 'In the beginning.' } } } }), 'utf8');
+  const resetRes = await importBibleFile({ filePath: resetFile });
+  assert.strictEqual(resetRes.ok, true, 'the index reset should import: ' + (resetRes.error || ''));
+
+  assert.strictEqual(parseReference('Nehemiah 1', 'ORDER_TEST').book, 'Nehemiah', 'a book keeps its own name');
+  assert.strictEqual(parseReference('Psalms 23', 'ORDER_TEST').book, 'Nnwom',
+    'Psalms must resolve to the library\'s own name, not to the book in its 19th place');
+  assert.strictEqual(getChapter('ORDER_TEST', 'Psalms', 23).length, 6, 'and that book answers with Psalm 23');
+  assert.strictEqual(parseReference('Psalm 23', 'ORDER_TEST').book, 'Nnwom', 'either spelling finds it');
+  assert.strictEqual(parseReference('Song of Solomon 1', 'ORDER_TEST').book, 'Song of Songs',
+    'a book named the other way is still that book');
+  assert.strictEqual(parseReference('Song of Songs 1', 'ORDER_TEST').book, 'Song of Songs');
+  assert.strictEqual(parseReference('Psalms 23', 'KJV').book, 'Psalms', 'a bundled translation keeps its own name');
+  assert.deepStrictEqual(
+    search('ORDER_TEST', 'Psalms 23-24', 20).map((v) => `${v.chapter}:${v.verse}`),
+    ['23:1', '23:2', '23:3', '23:4', '23:5', '23:6', '24:1'],
+    'a chapter range reads on into the next chapter of the book this library spells its own way');
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
   cleanUserDataBibles();
-  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, unique localized book names, bundled-id refusal, orphan recovery, named-book XML mapping, and stored book-number repair confirmed 100%.');
+  console.log('✓ Custom Bible import, SQLite import, EasyWorship .ewb and BibleShow .bib import, numbered bible modules, unique localized book names, bundled-id refusal, orphan recovery, named-book XML mapping, stored book-number repair, and reference resolution in a library in its own book order confirmed 100%.');
 }
 
 run().catch((err) => {
