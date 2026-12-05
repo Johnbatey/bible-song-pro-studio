@@ -12,6 +12,11 @@
 # verify:deck-ipc). The rest build their own show: false window and read DOM or
 # pixels, so a desktop adds nothing to them.
 #
+# verify:bible-version-pins is the one window check that does run here: it drives
+# the real Bible panel, so its step gives the runner an X server with xvfb-run
+# and fetches the Electron binary this job otherwise skips, rather than trusting
+# a desktop the runner does not have.
+#
 # Any display-dependent check added to a CI job has to wire the headless branch
 # the way verify-app-exit.cjs does — headlessReason() and reportHeadless() from
 # scripts/headless-desktop.cjs — so a runner with no desktop reports a skip
@@ -115,3 +120,19 @@ jobs:
 
       - name: Renderer build
         run: npm run build:renderer
+
+      # The five fast-version slots and the rename dialog are React in a real
+      # renderer, so this check needs a window: Xvfb is the display. The job
+      # deliberately installs without the Electron binary (that install is what
+      # proves a fresh Linux clone works), so the binary is fetched here for this
+      # step alone, with the skip variable unset — electron's installer treats any
+      # value, '0' included, as "skip". No sudo either, so the unsetuid
+      # chrome-sandbox is bypassed with BSP_CI_NO_SANDBOX=1.
+      - name: Bible fast-version pins and rename dialog
+        env:
+          BSP_CI_NO_SANDBOX: '1'
+        run: |
+          set -euo pipefail
+          unset ELECTRON_SKIP_BINARY_DOWNLOAD
+          node node_modules/electron/install.js
+          xvfb-run -a -s "-screen 0 1920x1080x24" npm run verify:bible-version-pins

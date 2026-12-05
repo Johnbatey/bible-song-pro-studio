@@ -18,11 +18,17 @@
        does not reopen still in edit mode.
 
    Run: npm run verify:bible-version-pins   (needs a build in dist/)
+
+   A runner with no interactive desktop never gets as far as the panel, which
+   would read exactly like a broken bar: that case is reported as a skip through
+   headless-desktop.cjs, and as a failure again when BSP_CI_REQUIRE_DESKTOP=1
+   says the runner was supposed to have one.
    ========================================================================= */
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const { app, BrowserWindow } = require('electron');
+const { headlessReason, reportHeadless } = require('./headless-desktop.cjs');
 
 /* A throwaway profile, so the operator's own dock layout, pins and labels are
    neither read nor written by this run — a profile showing Songs instead of
@@ -30,6 +36,17 @@ const { app, BrowserWindow } = require('electron');
 const profile = path.join(os.tmpdir(), 'bsp-bible-version-pins-profile');
 fs.rmSync(profile, { recursive: true, force: true });
 app.setPath('userData', profile);
+
+/* A Linux runner's chrome-sandbox is not setuid, so Chromium refuses to start
+   there and no GPU is attached: the CI step asks for the software path. */
+if (process.env.BSP_CI_NO_SANDBOX === '1') {
+  app.commandLine.appendSwitch('no-sandbox');
+  app.commandLine.appendSwitch('disable-gpu');
+}
+
+/* Only a run that never got a window may be called headless: a failure after
+   the panel is on screen is this check's own verdict and stays red. */
+let windowUp = false;
 
 // Booting the real main process registers the real handlers.
 require(path.resolve(__dirname, '../src/electron/main.cjs'));
@@ -154,6 +171,7 @@ const versionRowText = (win, id) => run(win, `(() => {
 async function main() {
   await app.whenReady();
   const win = await windowReady();
+  windowUp = true;
 
   if (!(await openBiblePanel(win))) throw new Error('the Bible panel did not open');
   await until(win, `window.BSP.bible.getVersions().then((v) => v.length >= 7)`);
@@ -282,6 +300,18 @@ async function main() {
 }
 
 main().catch((error) => {
+  if (!windowUp) {
+    const reason = headlessReason();
+    if (reason) {
+      reportHeadless({
+        title: 'Bible fast-version pins and rename dialog',
+        reason,
+        output: String((error && error.stack) || error),
+        exit: (code) => app.exit(code),
+      });
+      return;
+    }
+  }
   console.error(error);
   app.exit(1);
 });
