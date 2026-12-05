@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.5.1] - 2026-12-05
+
+### Added
+- **Bible Reference Ranges in the Dock**: The reference box opens a passage where it starts and Enter sends the whole of it as one scene in reading order — a chapter range like `Ps 23-24` or a range across the chapter break like `John 3:16-4:2` — with the verses taken from the service rather than from the chapter on screen.
+- **EasyWorship .ewb Bible Import**: EasyWorship 6 and later Bible plugins import with their own abbreviation and language, and a plugin named after a bundled translation is kept beside it under its own id; the older encrypted binary `.ewb` is refused with a reason instead of being handed to the JSON parser.
+- **Fast-Version Pins and Translation Rename**: The Bible bar keeps five translations in the operator's order, and Manage Translations renames a translation without touching its id, with Reset returning the file's own name.
+
+### Changed
+- **One Reference Parser**: The dock asks the service what was typed, so abbreviations, numbered books, translated book names and the separators a printed Bible uses resolve the same way they do everywhere else, and a reference-shaped query no longer falls through to keyword search.
+- **Phone Pairing Across Networks**: Pairing ranks the machine's interfaces, so a VPN, Docker or hypervisor adapter is never the address handed to the phone, and Settings lists the other networks the machine is on.
+
+### Fixed
+- **Fixed Book Resolution in Imported Libraries**: A reference resolves by the library's own name for a book, then by any name that still means it, and only then by position, so `Psalms 23` no longer reads Nehemiah 23 from an imported NIV and an English alias is no longer mapped by position through a short book list.
+- **Fixed BibleShow .bib Import in the App**: The `.bib` reader loads as a module, so the import works inside the app and not only under Node; language tables that give two books one name keep both books, and an imported copy is labelled by its abbreviation on the stage, the phone and the audience display alike.
+- **Fixed the Logo Hold Silencing the Program**: A held logo no longer silences a playing media scene; the sound keeps playing and follows mute, transport, volume and output routing, including a YouTube scene's player.
+- **Fixed Phone Pairing Staleness**: The pairing barcode is re-read when Settings opens and while it stays up, instead of being read once at launch.
+- **Fixed the On-Device Model Cache**: A truncated or locked model file is cleared and the download retried instead of failing with EPERM (#38) until the app is reinstalled, and the failure text names the folder and the way back.
+- **Fixed the Bible Panel Build**: The version-pin and rename edits had been committed with their blocks spliced into other components, so the committed panel did not parse; the blocks are back where they belong and the version-pins harness passes.
+
+---
+
 ## [3.5.0] - 2026-12-04
 
 ### Added
