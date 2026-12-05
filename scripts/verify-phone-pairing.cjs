@@ -238,6 +238,14 @@ checkThat('the chat card has a QR tab with the same code and link',
     /value=\{phoneRemoteUrl\}/.test(chat),
   'CrewChatCard must derive phoneRemoteUrl and show it as a code and a link');
 
+/* A phone on the laptop's second network cannot open a code pointing at the
+   first one, so the card has to list the same fallbacks Settings does. */
+checkThat('the chat card lists the other networks under the code',
+  /const otherRemoteUrls = \(outputStatus\.remoteUrls \|\| \[\]\)[\s\S]{0,120}filter\(\(url\) => url !== phoneRemoteUrl\)/.test(chat) &&
+    /\{otherRemoteUrls\.map\(\(url\) =>/.test(chat) &&
+    /copyUrl\(url\)/.test(chat),
+  'CrewChatCard must show and copy the other ranked remote links');
+
 /* ── Result ──────────────────────────────────────────────────────────────── */
 
 console.log('');

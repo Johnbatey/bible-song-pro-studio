@@ -81,7 +81,7 @@ export function CrewChatCard() {
   const [replying, setReplying] = useState<CrewMessage | null>(null);
   const [editing, setEditing] = useState<CrewMessage | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState('');
   const [origin, setOrigin] = useState('');
   const [devices, setDevices] = useState<CrewDevice[]>([]);
   /* Empty means everyone connected. One key is that phone; several are
@@ -98,6 +98,12 @@ export function CrewChatCard() {
   const outputStatus = useAppStore((s) => s.display.outputStatus);
   const setOutputStatus = useAppStore((s) => s.setOutputStatus);
   const phoneRemoteUrl = outputStatus.secureRemoteUrl || outputStatus.remoteUrl || '';
+  /* The other networks this laptop is on, so a phone that cannot reach the
+     address in the code is not left with a code that does nothing — the same
+     fallbacks Settings lists. */
+  const otherRemoteUrls = (outputStatus.remoteUrls || [])
+    .filter((url) => url !== phoneRemoteUrl)
+    .slice(0, 2);
   /* The Crew dock shows the same thread, and the button would land on its
      reply composer. While that dock is open, the dock is the way in. */
   const crewDockOpen = useAppStore((s) => s.openDockIds.includes('crew'));
@@ -311,12 +317,14 @@ export function CrewChatCard() {
     } catch { /* clipboard refused; nothing else to try here */ }
   };
 
-  const copyLink = async () => {
-    if (!phoneRemoteUrl) return;
+  const copyUrl = async (url: string) => {
+    if (!url) return;
     try {
-      await navigator.clipboard.writeText(phoneRemoteUrl);
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 1600);
+      await navigator.clipboard.writeText(url);
+      setCopiedUrl(url);
+      /* Cleared only if nothing newer was copied in the meantime, so a second
+         press on another row keeps its own confirmation. */
+      window.setTimeout(() => setCopiedUrl((current) => (current === url ? '' : current)), 1600);
     } catch { /* clipboard refused; the link is still selectable */ }
   };
 
@@ -726,11 +734,11 @@ export function CrewChatCard() {
                       />
                       <button
                         type="button"
-                        className={copiedLink ? 'on' : ''}
-                        onClick={() => void copyLink()}
-                        aria-label={copiedLink ? 'Link copied' : 'Copy the phone remote link'}
+                        className={copiedUrl === phoneRemoteUrl ? 'on' : ''}
+                        onClick={() => void copyUrl(phoneRemoteUrl)}
+                        aria-label={copiedUrl === phoneRemoteUrl ? 'Link copied' : 'Copy the phone remote link'}
                       >
-                        {copiedLink ? 'Copied' : 'Copy'}
+                        {copiedUrl === phoneRemoteUrl ? 'Copied' : 'Copy'}
                       </button>
                     </div>
                     {!outputStatus.secureRemoteUrl && (
@@ -738,6 +746,27 @@ export function CrewChatCard() {
                         The secure link a phone needs for voice notes could not be made on this machine
                         {outputStatus.secureError ? `: ${outputStatus.secureError}` : ''}. Everything else works over this one.
                       </p>
+                    )}
+                    {otherRemoteUrls.length > 0 && (
+                      <div className="crewcard-qr-alt">
+                        <p className="crewcard-qr-hint">
+                          This laptop is on more than one network. If the phone cannot open the code,
+                          use the address for the network it is on:
+                        </p>
+                        {otherRemoteUrls.map((url) => (
+                          <div key={url} className="crewcard-qr-altrow">
+                            <span title={url}>{url}</span>
+                            <button
+                              type="button"
+                              className={copiedUrl === url ? 'on' : ''}
+                              onClick={() => void copyUrl(url)}
+                              aria-label={copiedUrl === url ? 'Link copied' : `Copy ${url}`}
+                            >
+                              {copiedUrl === url ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </>
                 ) : (
@@ -1020,6 +1049,20 @@ const CHAT_CSS = `
 }
 .crewcard-qr-link button.on{background:var(--accent,#FF5500);color:#1a0f0a}
 .crewcard-qr-warn{margin:0;max-width:290px;font-size:10.5px;line-height:1.5;color:var(--chat-err,#FFB4B4)}
+.crewcard-qr-alt{display:flex;flex-direction:column;gap:5px;width:100%;padding-top:2px}
+.crewcard-qr-altrow{display:flex;align-items:center;gap:6px}
+.crewcard-qr-altrow span{
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--text-secondary,#cfc8c8);font-family:var(--mono,ui-monospace,monospace);
+  font-size:10.5px;text-align:left;
+}
+.crewcard-qr-altrow button{
+  height:24px;padding:0 9px;flex:0 0 auto;border:none;border-radius:7px;
+  background:var(--chat-control);color:var(--text-dim,#8e8686);
+  font-family:inherit;font-size:10.5px;font-weight:600;cursor:pointer;
+}
+.crewcard-qr-altrow button:hover{color:var(--text-primary,#eee)}
+.crewcard-qr-altrow button.on{background:var(--accent,#FF5500);color:#1a0f0a}
 
 .crewcard-media{
   flex:1;min-height:0;overflow-y:auto;padding:12px;
