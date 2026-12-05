@@ -36,9 +36,12 @@ let renewing = false;
 
 export function CrewPairingDetails() {
   const setOutputStatus = useAppStore((s) => s.setOutputStatus);
-  const statusExpiry = useAppStore((s) => s.display.outputStatus.pairExpiresAt ?? null);
   const [devices, setDevices] = useState<CrewPairedDevice[]>([]);
-  const [expiresAt, setExpiresAt] = useState<number | null>(statusExpiry);
+  /* The invite's window, as the main process reports it: `crew:paired` on mount
+     and the change event after every mint, revoke or lock. It is deliberately
+     not read from `display:getStatus` as well — one invite, one carrier, or the
+     two copies disagree the moment one of them is refreshed. */
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [lockArmed, setLockArmed] = useState(false);
   const lockTimer = useRef<number | null>(null);
@@ -69,13 +72,16 @@ export function CrewPairingDetails() {
     return () => window.clearInterval(timer);
   }, []);
 
-  /* A new invite, and the links that carry it. */
+  /* A new invite, and the link that carries it. The mint announces itself, so
+     this window's new expiry arrives with that event; the drawn link is the
+     main process's own URL and has to be re-read. */
   const renew = useCallback(async () => {
     if (renewing) return;
     renewing = true;
     try {
-      const res = await window.BSP?.crew?.newInvite?.();
-      if (res?.expiresAt) setExpiresAt(res.expiresAt);
+      /* Ordered: a status read racing the mint can answer with the invite
+         being replaced, and then the drawn code and the live invite differ. */
+      await window.BSP?.crew?.newInvite?.();
       const status = await window.BSP?.display?.getStatus?.();
       if (status) setOutputStatus(status);
       setNow(Date.now());
@@ -85,11 +91,14 @@ export function CrewPairingDetails() {
   }, [setOutputStatus]);
 
   /* A code on screen has to pair when it is looked at: once its window is over
-     it is replaced instead of sitting there refusing every phone. */
+     it is replaced instead of sitting there refusing every phone. Timed to the
+     window itself rather than noticed on the next countdown tick, which could
+     leave the code refusing phones for a quarter of a minute after it lapsed. */
   useEffect(() => {
-    if (!expiresAt || expiresAt > now) return;
-    void renew();
-  }, [expiresAt, now, renew]);
+    if (!expiresAt) return;
+    const timer = window.setTimeout(() => void renew(), Math.max(0, expiresAt - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt, renew]);
 
   const minutesLeft = expiresAt ? Math.max(0, Math.ceil((expiresAt - now) / 60000)) : 0;
 

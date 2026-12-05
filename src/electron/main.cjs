@@ -1935,7 +1935,6 @@ function phoneRemoteLinks() {
     remoteUrls: hosts.map((host) => link(host, secure)),
     /* When the code above stops pairing, so the panel can count it down and
        mint the next one rather than leaving a dead barcode on screen. */
-    pairExpiresAt: invite ? invite.expiresAt : null,
   };
 }
 

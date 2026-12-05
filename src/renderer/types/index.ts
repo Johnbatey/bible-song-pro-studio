@@ -672,7 +672,6 @@ export interface DisplayState {
     /** Every ranked address as an openable link, best first; the first is the one shown. */
     remoteUrls?: string[];
     /** When the pairing code in those links stops working. */
-    pairExpiresAt?: number | null;
     /** The local server did not bind, so there is nothing to link to. */
     serverError?: boolean;
     securePort?: number | null;
@@ -931,7 +930,7 @@ declare global {
         sendState: (state: any) => Promise<any>;
         getState: () => Promise<any>;
         isOpen: () => Promise<boolean>;
-        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string | null; remoteUrls?: string[]; secureRemoteUrl?: string | null; pairExpiresAt?: number | null; securePort?: number | null; secureError?: string | null; serverError?: boolean; clients: number; updatedAt: number }>;
+        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string | null; remoteUrls?: string[]; secureRemoteUrl?: string | null; securePort?: number | null; secureError?: string | null; serverError?: boolean; clients: number; updatedAt: number }>;
         onMessage: (cb: (message: any) => void) => () => void;
         /** FS/LT for the audience screen, from the phone remote. Returns an unsubscribe. */
         onOutputMode?: (cb: (mode: 'fullscreen' | 'lowerThird') => void) => () => void;
