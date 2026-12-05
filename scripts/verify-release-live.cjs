@@ -28,16 +28,26 @@
  * re-implemented: whatever release.yml holds a draft to, this holds the live
  * release to, and a rule that only held before the flip is reported here.
  *
- * --remote without --built is deliberate. A published release has no build
- * artifacts beside it to compare feeds with, so the guard falls back to reading
- * the uploads back and hashing each installer its feed names — about 460 MB and
- * a couple of minutes, once per release, which is the price of checking the
- * bytes an install would actually download. A --built record belongs to the
- * publish job that built them, not to whatever runs this later.
+ * The record it holds the release to is the one the tag build kept — the digests
+ * --dist recorded for each upload and the feeds the build jobs uploaded — read
+ * from that run's artifacts rather than from the release being checked. It is
+ * the only reference that can say a .dmg is the file the build wrote: the macOS
+ * feed is deleted at publish, and a digest GitHub reports for its own copy says
+ * nothing about where that copy came from. So it is fetched here through the
+ * same collector the publish job uses and handed to the guard with --built;
+ * without it the guard can only note that both DMGs are present, which is not a
+ * check of them at all. A release whose build kept no record therefore fails
+ * here rather than passing quietly, and --built supplies one by hand when it
+ * lives somewhere this cannot find.
+ *
+ * Having the record also makes the check cheaper than the alternative: the guard
+ * compares GitHub's own digest of each upload with the recorded one instead of
+ * downloading ~460 MB to hash it.
  *
  * Usage:
  *   node scripts/verify-release-live.cjs               # the version package.json names
- *   node scripts/verify-release-live.cjs --tag v3.5.0  # the tag a release event names
+ *   node scripts/verify-release-live.cjs --tag v3.5.1  # the tag a release event names
+ *   node scripts/verify-release-live.cjs --built built-metadata   # a record by hand
  *
  * Exit code 1 means installed copies are not being offered this release, or the
  * release they are offered is not one the guard can stand behind.
@@ -45,6 +55,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
@@ -54,6 +65,10 @@ const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 /* The guard is the rulebook for what is publishable; this only decides whether
    the release installed copies read is the one to hand it. */
 const GUARD = path.join(__dirname, 'verify-release-updater-metadata.cjs');
+
+/* The publish job's own collector, so the newest-attempt rule is applied the same
+   way to the record this reads. */
+const COLLECTOR = path.join(__dirname, 'collect-release-artifacts.cjs');
 
 const failures = [];
 const fail = (message) => failures.push(message);
@@ -65,11 +80,12 @@ const note = (message) => console.log(`note  ${message}`);
 const stripTag = (value) => String(value ?? '').trim().replace(/^v/i, '');
 
 function parseArgs(argv) {
-  const options = { tag: null, help: false };
+  const options = { tag: null, built: null, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--tag') options.tag = argv[(i += 1)] ?? null;
+    else if (arg === '--built') options.built = argv[(i += 1)] ?? null;
     else throw new Error(`unknown argument: ${arg}`);
   }
   return options;
@@ -87,15 +103,18 @@ function publishTarget() {
    through bash, which is how the harness reaches a shim on Windows too. */
 const GH_SHIM = process.env.BSP_GH_SHIM || '';
 
-function ghApi(args) {
+function gh(args, options = {}) {
   const command = GH_SHIM ? 'bash' : 'gh';
-  const argv = GH_SHIM ? [GH_SHIM, 'api', ...args] : ['api', ...args];
+  const argv = GH_SHIM ? [GH_SHIM, ...args] : args;
   return execFileSync(command, argv, {
     encoding: 'utf8',
     maxBuffer: 8 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
+    ...options,
   });
 }
+
+const ghApi = (args, options) => gh(['api', ...args], options);
 
 function firstLine(error) {
   const text = String(error?.stderr || error?.message || error).trim();
@@ -149,13 +168,86 @@ function checkLatest(release, wanted) {
   note(`/releases/latest names ${named} (draft=false, prerelease=false)`);
 }
 
+/* The newest run of release.yml for the tag that still holds an updater-*
+   artifact. It is chosen by what it kept rather than by being newest because a
+   tag really does have several runs — a cancelled one after a failed one, and
+   the cancelled one can hold nothing at all — and the record is what matters
+   here, not the conclusion of the run that made it. */
+function buildRecordRun(slug, tag) {
+  let runs;
+  try {
+    runs = JSON.parse(
+      ghApi([
+        `repos/${slug}/actions/workflows/release.yml/runs?branch=${encodeURIComponent(tag)}&per_page=20`,
+      ]),
+    );
+  } catch (error) {
+    fail(`the runs of release.yml for ${tag} could not be read (${firstLine(error)})`);
+    return null;
+  }
+
+  const list = Array.isArray(runs.workflow_runs) ? runs.workflow_runs : [];
+  for (const run of list) {
+    let artifacts;
+    try {
+      artifacts = JSON.parse(ghApi([`repos/${slug}/actions/runs/${run.id}/artifacts?per_page=100`]));
+    } catch (error) {
+      fail(`the artifacts of run ${run.id} could not be read (${firstLine(error)})`);
+      return null;
+    }
+    const kept = (Array.isArray(artifacts.artifacts) ? artifacts.artifacts : []).filter(
+      (artifact) => String(artifact.name || '').startsWith('updater-') && !artifact.expired,
+    );
+    if (kept.length) return { id: run.id, artifacts: kept };
+  }
+  return null;
+}
+
+/* The build's record, downloaded the way the publish job downloads it and
+   collected by the same script, so the attempt rule cannot differ between the two
+   places it is applied. Returns the directory to hand the guard, which the caller
+   removes. */
+function fetchRecord(slug, tag) {
+  const run = buildRecordRun(slug, tag);
+  if (!run) {
+    if (!failures.length) {
+      fail(
+        `no run of release.yml kept a feed and digest record for ${tag}, so nothing holds the .dmg ` +
+          'files an install downloads to the bytes the build wrote. Pass --built <dir> with a record ' +
+          'obtained another way.',
+      );
+    }
+    return null;
+  }
+
+  note(`the record is run ${run.id}'s ${run.artifacts.length} updater-* artifact(s)`);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-live-check-'));
+  try {
+    const downloaded = path.join(scratch, 'built-artifacts');
+    gh(['run', 'download', String(run.id), '--pattern', 'updater-*', '--dir', downloaded]);
+
+    const record = path.join(scratch, 'built-metadata');
+    const collected = spawnSync(process.execPath, [COLLECTOR, downloaded, record], { encoding: 'utf8' });
+    if (collected.status !== 0) {
+      const detail = `${collected.stderr || ''}${collected.stdout || ''}`.trim().split(/\r?\n/)[0];
+      fail(`the artifacts run ${run.id} kept could not be collected (${detail || `exit ${collected.status}`})`);
+      return null;
+    }
+    return { dir: record, scratch };
+  } catch (error) {
+    fs.rmSync(scratch, { recursive: true, force: true });
+    fail(`the artifacts run ${run.id} kept could not be downloaded (${firstLine(error)})`);
+    return null;
+  }
+}
+
 /* The guard's verdict on the release as it is served, printed straight into the
    job log: its failures are more specific than anything this could restate. */
-function runGuard(wanted) {
-  note(`reading ${wanted} back through the guard (--remote --require-blockmaps), which hashes each installer`);
+function runGuard(wanted, record) {
+  note(`reading ${wanted} back through the guard (--remote --built --require-blockmaps)`);
   const result = spawnSync(
     process.execPath,
-    [GUARD, '--tag', wanted, '--remote', '--require-blockmaps'],
+    [GUARD, '--tag', wanted, '--remote', '--built', record, '--require-blockmaps'],
     { stdio: 'inherit', env: process.env },
   );
 
@@ -197,12 +289,14 @@ function main(argv) {
   if (options.help) {
     console.log(
       [
-        'Usage: node scripts/verify-release-live.cjs [--tag vX.Y.Z]',
+        'Usage: node scripts/verify-release-live.cjs [--tag vX.Y.Z] [--built <dir>]',
         '',
-        '  --tag  the release to check; defaults to the version package.json names',
+        '  --tag    the release to check; defaults to the version package.json names',
+        '  --built  a directory of the latest*.yml copies and asset digest records the',
+        '           build kept; defaults to the ones that build run still holds',
         '',
         'Fails unless /releases/latest names that release with draft and prerelease both',
-        'false, and the guard accepts the release with --remote --require-blockmaps.',
+        'false, and the guard accepts it with --remote --built --require-blockmaps.',
       ].join('\n'),
     );
     return 0;
@@ -230,8 +324,24 @@ function main(argv) {
     return report();
   }
 
-  runGuard(wanted);
-  return report();
+  let scratch = null;
+  try {
+    /* A record given by hand wins; otherwise it comes from the build's own run,
+       because the DMGs have nothing else to be held to once the macOS feed is
+       gone. */
+    let record = options.built ? path.resolve(process.cwd(), options.built) : null;
+    if (!record) {
+      const fetched = fetchRecord(`${target.owner}/${target.repo}`, wanted);
+      if (!fetched) return report();
+      record = fetched.dir;
+      scratch = fetched.scratch;
+    }
+
+    runGuard(wanted, record);
+    return report();
+  } finally {
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 process.exitCode = main(process.argv.slice(2));

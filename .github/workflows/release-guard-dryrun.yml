@@ -52,7 +52,9 @@
 # macOS feed the way release does, runs the same guard against the release itself,
 # publishes that release and runs the guard again through /releases/tags — the
 # endpoint only a published release answers, which is what the flip turns on —
-# checks /releases/latest still names the release it named before that flip,
+# checks /releases/latest still names the release it named before that flip, runs
+# the live check on the published throwaway and requires it to refuse a release no
+# install is offered — the red a real publish that leaves --latest off produces —
 # shows that guard going red with one download taken away, and deletes the release
 # whatever happened.
 #
@@ -825,7 +827,7 @@ jobs:
       # to whatever polls during the seconds it lives; as a prerelease it never enters
       # that endpoint. Reading the endpoint either side of the flip is what turns that
       # from a claim about GitHub's behaviour into evidence: whatever it named before
-      # the flip — v3.5.0 at the time of writing — it has to name after it.
+      # the flip — v3.5.1 at the time of writing — it has to name after it.
       - name: /releases/latest still names the release it named before the flip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -845,6 +847,48 @@ jobs:
             exit 1
           fi
           echo "/releases/latest still names $latest — the same release as before the flip, so publishing the throwaway did not move what an installed copy reads."
+
+      # The red the live check exists for, against GitHub's own answers rather than
+      # the harness's fake gh: the throwaway is published, complete, and
+      # /releases/latest does not name it — precisely the state a real publish that
+      # left --latest off leaves a release in. It is a prerelease as well, so both
+      # reasons it cannot be offered appear in one run. The build record is never
+      # looked up: which bytes a release nothing is offered serves is not the
+      # question yet, so this costs no download.
+      - name: The live check goes red on a release no install is offered
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if output=$(node scripts/verify-release-live.cjs --tag "$REHEARSAL_TAG" 2>&1); then
+            echo "::error::the live check passed a throwaway /releases/latest does not name, so the red a forgotten --latest produces is still unproven"
+            exit 1
+          fi
+          case "$output" in
+            *"/releases/latest names v"*"not $REHEARSAL_TAG"*) ;;
+            *)
+              echo "::error::the live check did not name the other release the endpoint serves:"
+              printf '%s\n' "$output"
+              exit 1
+              ;;
+          esac
+          case "$output" in
+            *"marked prerelease"*) ;;
+            *)
+              echo "::error::the live check did not report the throwaway as a prerelease:"
+              printf '%s\n' "$output"
+              exit 1
+              ;;
+          esac
+          case "$output" in
+            *"skipped the release guard"*) ;;
+            *)
+              echo "::error::the live check went on to the guard for a release nothing is offered:"
+              printf '%s\n' "$output"
+              exit 1
+              ;;
+          esac
+          echo "The live check refused it as it should: /releases/latest names another release, and the throwaway is a prerelease."
 
       # The endpoint the guard reads first, and the one that 404s while the release is
       # a draft. If this answers, the guard below reads what a tag build's release

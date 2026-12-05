@@ -606,6 +606,7 @@ export interface MediaImportResult {
 
 export interface BibleVersion {
   id: string;
+  /** What the operator sees; their own wording when they have renamed it. */
   name: string;
   abbreviation: string;
   language: string;
@@ -614,6 +615,8 @@ export interface BibleVersion {
   /** A user file shares this built-in id, so it is not the text in use. */
   hasUserCopy?: boolean;
   userPath?: string;
+  /** True when the name or abbreviation above is the operator's, not the file's. */
+  isRenamed?: boolean;
 }
 
 export interface BibleBook {
@@ -632,6 +635,18 @@ export interface BibleVerse {
 
 export interface BibleSearchResult extends BibleVerse {
   score?: number;
+}
+
+/** What the shared parser makes of a typed reference. A chapter range ends at
+    chapterEnd; verseGiven says whether the operator named a verse at all, so
+    'John 3' is not mistaken for 'John 3:1-999'. */
+export interface BibleReference {
+  book: string;
+  chapter: number;
+  chapterEnd: number;
+  verseGiven: boolean;
+  verseStart: number;
+  verseEnd: number;
 }
 
 /**
@@ -932,9 +947,12 @@ declare global {
         getBooks: (versionId: string) => Promise<BibleBook[]>;
         getChapter: (payload: { versionId: string; book: string; chapter: number }) => Promise<BibleVerse[]>;
         search: (payload: { versionId: string; query: string; limit?: number; book?: string }) => Promise<BibleSearchResult[]>;
+        parseReference: (payload: { query: string; versionId: string }) => Promise<{ normalized: string; reference: BibleReference | null }>;
         pick: (payload?: any) => Promise<{ ok: boolean; filePaths?: string[]; canceled?: boolean }>;
         importFile: (payload: { filePath: string; overwrite?: boolean }) => Promise<{ ok: boolean; exists?: boolean; imported?: boolean; versionId?: string; versionName?: string; filePath?: string; error?: string }>;
         deleteVersion: (payload: { versionId: string } | string) => Promise<{ ok: boolean; error?: string; versionId?: string; removedUserCopyOnly?: boolean }>;
+        /** Label only: the id every saved scene resolves through is untouched. */
+        updateVersion: (payload: { versionId: string; name?: string; abbreviation?: string }) => Promise<{ ok: boolean; versions?: BibleVersion[]; error?: string }>;
       };
 
       verse: {

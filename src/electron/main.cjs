@@ -3043,6 +3043,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('verse:indexStatus', () => verseDetectionService.indexStatus());
 
   /* The renderer's own Strong's tagging, asked over IPC. The word table the
+  ipcMain.handle('bible:updateVersion', (_, p) => bibleService.updateVersionLabels(p || {}));
      desk tags with lives in the renderer, and a second copy up here is exactly
      how the phone came to show numbers the desk disagreed with. */
   ipcMain.on('lexicon:remote-reply', (_event, reply) => {

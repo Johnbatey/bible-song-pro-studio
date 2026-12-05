@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../stores/appStore';
 import type { BibleBook, BibleSearchResult, BibleVerse, BibleVersion, Scene, WordStudyEntry } from '../types';
@@ -49,6 +49,30 @@ function normalizeReferenceQuery(value: string) {
 
 function toSuperscript(num: number): string {
   const map: Record<string, string> = {
+/** The fast-version bar has five slots — the number it has always had. The
+    operator fills them; an unset key means "not chosen yet", which shows the
+    first five installed so a fresh profile looks exactly as it did before. */
+const PIN_STORAGE_KEY = 'bsp_biblePinnedVersions';
+const PIN_SLOTS = 5;
+
+function readPinnedVersions(): string[] | null {
+  try {
+    const raw = localStorage.getItem(PIN_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, PIN_SLOTS);
+  } catch (_) {
+    return null;
+  }
+}
+
+function storePinnedVersions(ids: string[]) {
+  try {
+    localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify(ids.slice(0, PIN_SLOTS)));
+  } catch (_) { /* a full quota is not a reason to stop switching translations */ }
+}
+
     '0': '⁰',
     '1': '¹',
     '2': '²',
@@ -419,6 +443,14 @@ function AnnotatedVerseText({
       })}
     </span>
   );
+  /** Which of the five fast-version slots the operator wants, in their order. */
+  const [pinnedVersionIds, setPinnedVersionIds] = useState<string[] | null>(readPinnedVersions);
+  const [isPinEditorOpen, setIsPinEditorOpen] = useState(false);
+  const pinButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [editingVersionId, setEditingVersionId] = useState<string | null>(null);
+  const [editVersionName, setEditVersionName] = useState('');
+  const [editVersionAbbreviation, setEditVersionAbbreviation] = useState('');
+  const [savingVersionLabel, setSavingVersionLabel] = useState(false);
 }
 
 export function BiblePanel() {
@@ -534,6 +566,45 @@ export function BiblePanel() {
       for (const filePath of paths) {
         const res = await window.BSP?.bible?.importFile({ filePath });
         if (res && res.ok === false) {
+  /* A half-finished rename must not survive the dialog: reopening it used to
+     land straight back in the edit row the last Close walked away from. */
+  const closeManageTranslations = () => {
+    setShowManageTranslations(false);
+    setEditingVersionId(null);
+  };
+
+  const beginEditVersion = (version: BibleVersion) => {
+    setEditingVersionId(version.id);
+    setEditVersionName(version.name);
+    setEditVersionAbbreviation(version.abbreviation);
+  };
+
+  const handleSaveVersionLabel = async (version: BibleVersion, reset = false) => {
+    if (savingVersionLabel) return;
+    setSavingVersionLabel(true);
+    try {
+      const res = await window.BSP?.bible?.updateVersion?.({
+        versionId: version.id,
+        name: reset ? '' : editVersionName,
+        abbreviation: reset ? '' : editVersionAbbreviation,
+      });
+      if (!res || res.ok === false) {
+        notify(res?.error || 'Could not rename that translation.', 'warning');
+        return;
+      }
+      if (res.versions) setVersions(res.versions);
+      setEditingVersionId(null);
+      notify(reset
+        ? `Restored the name the file gives ${version.id}.`
+        : `Renamed ${version.id} to "${editVersionName.trim() || editVersionAbbreviation.trim()}".`);
+    } catch (err) {
+      console.error('Bible label save failed:', err);
+      notify('Could not rename that translation.', 'warning');
+    } finally {
+      setSavingVersionLabel(false);
+    }
+  };
+
           notify(res.error || 'Could not import that Bible file.', 'warning');
           continue;
         }
@@ -559,6 +630,38 @@ export function BiblePanel() {
   const handleConfirmOverwrite = async () => {
     if (!pendingOverwrite) return;
     try {
+  /* The five the bar offers, in the operator's order. A translation deleted
+     since it was pinned drops out instead of leaving a dead pill behind. */
+  const pinnedVersions = useMemo(() => {
+    const byId = new Map(versionOptions.map((version) => [version.id, version]));
+    const ids = pinnedVersionIds ?? versionOptions.slice(0, PIN_SLOTS).map((version) => version.id);
+    return ids
+      .map((id) => byId.get(id))
+      .filter((version): version is BibleVersion => Boolean(version))
+      .slice(0, PIN_SLOTS);
+  }, [pinnedVersionIds, versionOptions]);
+
+  const savePinnedVersions = (ids: string[]) => {
+    const next = ids.slice(0, PIN_SLOTS);
+    setPinnedVersionIds(next);
+    storePinnedVersions(next);
+  };
+  const pinVersion = (id: string) => {
+    if (pinnedVersions.length >= PIN_SLOTS) return;
+    if (pinnedVersions.some((version) => version.id === id)) return;
+    savePinnedVersions([...pinnedVersions.map((version) => version.id), id]);
+  };
+  const unpinVersion = (id: string) => {
+    savePinnedVersions(pinnedVersions.filter((version) => version.id !== id).map((version) => version.id));
+  };
+  const movePin = (index: number, delta: number) => {
+    const ids = pinnedVersions.map((version) => version.id);
+    const target = index + delta;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    savePinnedVersions(ids);
+  };
+
       setImporting(true);
       const res = await window.BSP?.bible?.importFile({
         filePath: pendingOverwrite.filePath,
@@ -1765,6 +1868,7 @@ export function BiblePanel() {
         {/* 6. FX Animation Popover Button */}
         <button
           ref={fxButtonRef}
+                data-version-id={v.id}
           type="button"
           onClick={() => setIsFxPopoverOpen((v) => !v)}
           style={{
@@ -1773,8 +1877,34 @@ export function BiblePanel() {
             padding: 0,
             background: isFxPopoverOpen ? 'rgba(255, 85, 0, 0.15)' : 'var(--chrome-control)',
             border: isFxPopoverOpen ? '1px solid #FF5500' : '1px solid var(--border-primary)',
+          <button
+            ref={pinButtonRef}
+            type="button"
+            className="bible-fast-version-pill bible-fast-version-pill--edit"
+            data-active={isPinEditorOpen || undefined}
+            onClick={() => setIsPinEditorOpen((open) => !open)}
+            title="Choose and order the translations shown here"
+            aria-label="Choose fast versions"
+            aria-haspopup="dialog"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+          </button>
             borderRadius: 6,
             color: isFxPopoverOpen ? '#FF5500' : 'var(--text-secondary)',
+        <VersionPinsPopover
+          isOpen={isPinEditorOpen}
+          onClose={() => setIsPinEditorOpen(false)}
+          anchorRef={pinButtonRef}
+          versions={versionOptions}
+          pinned={pinnedVersions}
+          onPin={pinVersion}
+          onUnpin={unpinVersion}
+          onMove={movePin}
+        />
+
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
@@ -1796,9 +1926,9 @@ export function BiblePanel() {
           workspaceLabel="Bible"
         />
 
-        {/* 7. Fast-Version Switcher Pills */}
+        {/* 7. Fast-Version Switcher Pills — five slots the operator fills */}
         <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginLeft: 4 }}>
-          {versionOptions.slice(0, 5).map((v) => {
+          {pinnedVersions.map((v) => {
             const isActive = selectedVersion === v.id;
             return (
               <button
@@ -2531,6 +2661,7 @@ export function BiblePanel() {
                   borderRadius: 6,
                   background: '#FF5500',
                   color: '#FFF',
+            data-manage-versions-modal
                   fontWeight: 700,
                   border: 'none',
                   cursor: 'pointer',
@@ -2560,7 +2691,7 @@ export function BiblePanel() {
             zIndex: 9999,
             padding: 20,
           }}
-          onClick={() => setShowManageTranslations(false)}
+          onClick={closeManageTranslations}
         >
           <div
             style={{
@@ -2581,6 +2712,7 @@ export function BiblePanel() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-primary)', paddingBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF5500" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  data-version-row={ver.id}
                   <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
                   <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
                 </svg>
@@ -2590,7 +2722,7 @@ export function BiblePanel() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowManageTranslations(false)}
+                onClick={closeManageTranslations}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -2606,7 +2738,7 @@ export function BiblePanel() {
             </div>
 
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-              View installed translations and remove any custom Bibles you have imported into the app:
+              Rename what a translation is called, and remove any custom Bibles you have imported into the app:
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', maxHeight: 360, paddingRight: 4 }}>
@@ -2624,66 +2756,373 @@ export function BiblePanel() {
                     gap: 12,
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
-                        {ver.name}
+                  {editingVersionId === ver.id ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          data-version-name-input
+                          value={editVersionName}
+                          onChange={(e) => setEditVersionName(e.target.value)}
+                          placeholder="Display name"
+                          maxLength={80}
+                          autoFocus
+                          style={styles.versionLabelInput}
+                        />
+                        <input
+                          data-version-abbrev-input
+                          value={editVersionAbbreviation}
+                          onChange={(e) => setEditVersionAbbreviation(e.target.value)}
+                          placeholder="Abbrev."
+                          maxLength={24}
+                          style={{ ...styles.versionLabelInput, flex: '0 0 92px', textTransform: 'uppercase' }}
+                        />
+                      </div>
+                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                        Saved scenes keep resolving through {ver.id}; only the name on screen changes.
                       </span>
-                      <span style={{ fontSize: 11, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
-                        {ver.id}
-                      </span>
-                      {ver.isUser ? (
-                        <span style={{ fontSize: 10, color: '#3b82f6', background: 'rgba(59, 130, 246, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>
-                          Imported
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
+                          {ver.name}
                         </span>
-                      ) : ver.hasUserCopy ? (
-                        <span
-                          title="Your imported file shares this built-in translation's id, so the built-in text is the one in use."
-                          style={{ fontSize: 10, color: '#d97706', background: 'rgba(217, 119, 6, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}
-                        >
-                          Imported copy hidden
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
+                          {ver.id}
                         </span>
-                      ) : (
-                        <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
-                          Standard
+                        {ver.isRenamed && (
+                          <span
+                            title="Renamed by the operator. Saved scenes still resolve through this translation's own id."
+                            style={{ fontSize: 10, color: '#FF5500', background: 'rgba(255, 85, 0, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}
+                          >
+                            Renamed
+                          </span>
+                        )}
+                        {ver.isUser ? (
+                          <span style={{ fontSize: 10, color: '#3b82f6', background: 'rgba(59, 130, 246, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>
+                            Imported
+                          </span>
+                        ) : ver.hasUserCopy ? (
+                          <span
+                            title="Your imported file shares this built-in translation's id, so the built-in text is the one in use."
+                            style={{ fontSize: 10, color: '#d97706', background: 'rgba(217, 119, 6, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}
+                          >
+                            Imported copy hidden
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
+                            Standard
+                          </span>
+                        )}
+                      </div>
+                      {ver.language && (
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                          Language: {ver.language}
                         </span>
                       )}
                     </div>
-                    {ver.language && (
-                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                        Language: {ver.language}
-                      </span>
-                    )}
-                  </div>
+                  )}
 
-                  {ver.isUser || ver.hasUserCopy ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const verb = ver.isUser ? 'delete' : "remove your imported copy of";
-                        if (window.confirm(`Are you sure you want to ${verb} the translation "${ver.name}" (${ver.id})?`)) {
-                          void handleDeleteVersion(ver.id);
-                        }
-                      }}
-                      style={{
-                        padding: '5px 12px',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: '#ff4d4f',
-                        background: 'rgba(255, 77, 79, 0.1)',
-                        border: '1px solid rgba(255, 77, 79, 0.3)',
-                        borderRadius: 6,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {ver.isUser ? 'Delete' : 'Remove copy'}
-                    </button>
+                  {editingVersionId === ver.id ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        data-version-save
+                        onClick={() => void handleSaveVersionLabel(ver)}
+                        disabled={savingVersionLabel}
+                        style={{ ...styles.versionRowButton, color: '#FF5500', borderColor: 'rgba(255, 85, 0, 0.4)' }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        data-version-reset
+                        onClick={() => void handleSaveVersionLabel(ver, true)}
+                        disabled={savingVersionLabel}
+                        style={styles.versionRowButton}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        data-version-cancel
+                        onClick={() => setEditingVersionId(null)}
+                        style={styles.versionRowButton}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : (
-                    <span style={{ fontSize: 11, color: 'var(--text-dim)', fontStyle: 'italic', paddingRight: 4 }}>
-                      Built-in
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        data-rename-version={ver.id}
+                        onClick={() => beginEditVersion(ver)}
+                        title="Rename what this translation is called on screen"
+                        style={styles.versionRowButton}
+                      >
+                        Rename
+                      </button>
+                      {ver.isUser || ver.hasUserCopy ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const verb = ver.isUser ? 'delete' : "remove your imported copy of";
+                            if (window.confirm(`Are you sure you want to ${verb} the translation "${ver.name}" (${ver.id})?`)) {
+                              void handleDeleteVersion(ver.id);
+                            }
+                          }}
+                          style={{
+                            padding: '5px 12px',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#ff4d4f',
+                            background: 'rgba(255, 77, 79, 0.1)',
+                            border: '1px solid rgba(255, 77, 79, 0.3)',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+const PIN_POPOVER_WIDTH = 340;
+
+interface VersionPinsPopoverProps {
+  isOpen: boolean;
+  onClose: () => void;
+  anchorRef: React.RefObject<HTMLButtonElement | null>;
+  versions: BibleVersion[];
+  pinned: BibleVersion[];
+  onPin: (id: string) => void;
+  onUnpin: (id: string) => void;
+  onMove: (index: number, delta: number) => void;
+}
+
+/**
+ * Fills the five slots of the fast-version bar. The rows are the bar's own
+ * order, so a move here is a move on the bar — the bar itself never grows, and
+ * swapping a translation out is how a slot is reused.
+ */
+function VersionPinsPopover({
+  isOpen,
+  onClose,
+  anchorRef,
+  versions,
+  pinned,
+  onPin,
+  onUnpin,
+  onMove,
+}: VersionPinsPopoverProps) {
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  const measure = useCallback(() => {
+    if (!anchorRef.current) return;
+    const anchor = anchorRef.current.getBoundingClientRect();
+    const estimatedHeight = 260;
+    let top = anchor.bottom + 8;
+    if (top + estimatedHeight > window.innerHeight - 12) {
+      top = Math.max(12, anchor.top - estimatedHeight - 8);
+    }
+    const left = Math.max(12, Math.min(anchor.right - PIN_POPOVER_WIDTH, window.innerWidth - PIN_POPOVER_WIDTH - 12));
+    setPos({ top, left });
+  }, [anchorRef]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [isOpen, measure]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', onClickOutside, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose, anchorRef]);
+
+  if (!isOpen || !pos) return null;
+
+  const available = versions.filter((version) => !pinned.some((chosen) => chosen.id === version.id));
+  const slotButton = (label: string, glyph: string, disabled: boolean, onClick: () => void) => (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      style={{
+        width: 24,
+        height: 24,
+        padding: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'transparent',
+        border: '1px solid var(--border-primary)',
+        borderRadius: 5,
+        color: 'var(--text-secondary)',
+        fontSize: 12,
+        lineHeight: 1,
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.3 : 1,
+        flexShrink: 0,
+      }}
+    >
+      {glyph}
+    </button>
+  );
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      role="dialog"
+      aria-label="Fast versions"
+      style={{
+        position: 'fixed',
+        top: pos.top,
+        left: pos.left,
+        width: PIN_POPOVER_WIDTH,
+        zIndex: 100006,
+        background: 'var(--bsp-surface, var(--bg-elevated))',
+        border: '1px solid var(--border-primary)',
+        borderRadius: 10,
+        boxShadow: '0 18px 40px rgba(0, 0, 0, 0.5)',
+        padding: 12,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 750, color: 'var(--text-primary)' }}>Fast versions</span>
+        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{pinned.length} of {PIN_SLOTS}</span>
+      </div>
+
+      {pinned.length === 0 && (
+        <span style={{ fontSize: 11.5, color: 'var(--text-dim)' }}>
+          The bar is empty. Add up to {PIN_SLOTS} translations below.
+        </span>
+      )}
+
+      {pinned.map((version, index) => (
+        <div
+          key={version.id}
+          data-pin-row={index}
+          data-pin-version={version.id}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 6px',
+            background: 'var(--chrome-control)',
+            border: '1px solid var(--border-primary)',
+            borderRadius: 7,
+          }}
+        >
+          <span style={{ width: 14, fontSize: 11, color: 'var(--text-dim)', flexShrink: 0 }}>{index + 1}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>{version.abbreviation}</div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {version.name}
+            </div>
+          </div>
+          {slotButton('Move up', '\u2191', index === 0, () => onMove(index, -1))}
+          {slotButton('Move down', '\u2193', index === pinned.length - 1, () => onMove(index, 1))}
+          {slotButton('Remove from the bar', '\u2715', false, () => onUnpin(version.id))}
+        </div>
+      ))}
+
+      {pinned.length < PIN_SLOTS && available.length > 0 && (
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>Add a translation</span>
+          <select
+            data-pin-add
+            value=""
+            onChange={(event) => {
+              if (event.target.value) onPin(event.target.value);
+            }}
+            style={{
+              height: 32,
+              padding: '0 8px',
+              background: 'var(--chrome-control)',
+              border: '1px solid var(--border-primary)',
+              borderRadius: 6,
+              color: 'var(--text-primary)',
+              fontFamily: 'var(--font-ui)',
+              fontSize: 12,
+              outline: 'none',
+            }}
+          >
+            <option value="">Choose…</option>
+            {available.map((version) => (
+              <option key={version.id} value={version.id}>
+                {version.abbreviation} — {version.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {pinned.length >= PIN_SLOTS && (
+        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+          All {PIN_SLOTS} slots are in use. Remove one to swap in another.
+        </span>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+                            transition: 'all 0.15s ease',
+                          }}
+  versionLabelInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 30,
+    padding: '0 9px',
+    background: 'var(--bg-elevated)',
+    border: '1px solid var(--border-primary)',
+    borderRadius: 6,
+    color: 'var(--text-primary)',
+    fontFamily: 'var(--font-ui)',
+    fontSize: 12.5,
+    outline: 'none',
+  },
+  versionRowButton: {
+    padding: '5px 11px',
+    fontSize: 12,
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    background: 'var(--chrome-control)',
+    border: '1px solid var(--border-primary)',
+    borderRadius: 6,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    transition: 'all 0.15s ease',
+  },
+                        >
+                          {ver.isUser ? 'Delete' : 'Remove copy'}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)', fontStyle: 'italic', paddingRight: 4 }}>
+                          Built-in
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
@@ -2692,7 +3131,7 @@ export function BiblePanel() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--border-primary)' }}>
               <button
                 className="btn btn-secondary"
-                onClick={() => setShowManageTranslations(false)}
+                onClick={closeManageTranslations}
                 style={{ padding: '8px 18px', fontSize: 13, borderRadius: 6, cursor: 'pointer' }}
               >
                 Close

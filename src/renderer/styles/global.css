@@ -2483,6 +2483,25 @@ body.light-theme .pv-hud-pill-next {
   font-weight: 750 !important;
 }
 
+/* The five-slot editor sits at the end of the same row, as quiet as the pills
+   until it is pointed at, so the bar keeps the width and the look it had. */
+.bible-fast-version-pill--edit {
+  width: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.72;
+}
+
+.bible-fast-version-pill--edit:hover:not([data-active="true"]) {
+  opacity: 1;
+}
+
+.bible-fast-version-pill--edit[data-active="true"] {
+  opacity: 1;
+}
+
 [data-ui-theme="light"] .bible-fast-version-pill,
 body.light-theme .bible-fast-version-pill {
   background: var(--bsp-surface, #FFFFFF) !important;

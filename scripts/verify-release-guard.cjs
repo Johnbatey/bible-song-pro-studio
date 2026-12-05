@@ -26,8 +26,11 @@
      - the live check (scripts/verify-release-live.cjs, which release-live.yml
        runs when a release is published) must find /releases/latest naming the
        release with draft and prerelease false, and then hand that release to
-       this guard: a publish that left --latest off, or one marked prerelease,
-       leaves a finished release no installed copy is ever offered.
+       this guard with the record its build run kept: a publish that left
+       --latest off, or one marked prerelease, leaves a finished release no
+       installed copy is ever offered, and without that record neither DMG is
+       verified at all — the macOS feed is gone by then, so the digest the build
+       recorded is the only thing that can hold those bytes.
 
    The shapes themselves come from scripts/release-guard-fixtures.cjs, which the
    dry-run workflow's fixture writer uses as well: one place reads the version,
@@ -432,6 +435,53 @@ const buildFakeGh = (tmp) => {
     ),
   );
 
+  /* The tag build's artifacts, for the live check's record: the same feeds and
+     digest records the publish job collects, so the release it is set against is
+     one that passes. Run 2 is the newer one and kept nothing, which is what a
+     re-run cancelled after the run that built the assets looks like. */
+  const download = path.join(tmp, 'remote/download');
+  text(path.join(download, 'updater-metadata-win-2', FEEDS.win), metadata(FILES.win));
+  text(
+    path.join(download, 'updater-metadata-win-2', 'asset-digests-win.json'),
+    JSON.stringify({ [safeName('win-x64.exe')]: sha256(ZEROS) }, null, 2) + '\n',
+  );
+  text(path.join(download, 'updater-metadata-linux-2', FEEDS.linux), metadata(FILES.linux));
+  text(
+    path.join(download, 'updater-metadata-linux-2', 'asset-digests-linux.json'),
+    JSON.stringify({
+      [safeName('linux-x86_64.AppImage')]: sha256(APPIMAGE.buffer),
+      [safeName('linux-amd64.deb')]: sha256(ZEROS),
+    }, null, 2) + '\n',
+  );
+  text(
+    path.join(download, 'updater-digests-mac-2', 'asset-digests-mac.json'),
+    JSON.stringify({
+      [safeName('mac-arm64.dmg')]: sha256(ZEROS),
+      [safeName('mac-x64.dmg')]: sha256(ZEROS),
+    }, null, 2) + '\n',
+  );
+
+  const tagRuns = path.join(tmp, 'remote/tag-runs');
+  text(path.join(tagRuns, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 2 }, { id: 1 }] }));
+  text(path.join(tagRuns, 'run-2.json'), JSON.stringify({ artifacts: [] }));
+  text(
+    path.join(tagRuns, 'run-1.json'),
+    JSON.stringify({
+      artifacts: [
+        { name: 'updater-metadata-win-2', expired: false },
+        { name: 'updater-metadata-linux-2', expired: false },
+        { name: 'updater-digests-mac-2', expired: false },
+      ],
+    }),
+  );
+
+  /* A tag whose runs kept nothing: a release built somewhere else, or a record past
+     its retention. Nothing can vouch for the DMGs then, which is what the live
+     check has to say rather than note. */
+  const noRecord = path.join(tmp, 'remote/no-record');
+  text(path.join(noRecord, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 1 }] }));
+  text(path.join(noRecord, 'run-1.json'), JSON.stringify({ artifacts: [] }));
+
   text(
     path.join(tmp, 'bin/gh'),
     [
@@ -522,6 +572,22 @@ const buildFakeGh = (tmp) => {
       /* The endpoint the live check reads, and the one every installed copy
          polls: a 404 here is a release nobody has published yet, which the
          check has to say rather than treat as an unreadable tag. */
+      /* The live check's record lookup: the runs of release.yml for the tag, then
+         that run's artifacts, then the download into a directory the collector
+         reads. The download writes into the directory it is given, because that is
+         all the check asks of it. */
+      '  *actions/workflows/release.yml/runs*)',
+      '    cat "$BSP_TAG_RUNS_JSON"',
+      '    ;;',
+      '  *actions/runs/*/artifacts*)',
+      '    id=$(printf "%s" "$args" | sed -n "s#.*/actions/runs/\\([0-9][0-9]*\\)/artifacts.*#\\1#p")',
+      '    cat "$BSP_TAG_RUN_ARTIFACTS/run-$id.json"',
+      '    ;;',
+      '  *download*)',
+      '    dir=$(printf "%s" "$args" | sed -n "s#.*--dir \\([^ ]*\\).*#\\1#p")',
+      '    mkdir -p "$dir"',
+      '    cp -R "$BSP_TAG_DOWNLOAD/." "$dir/"',
+      '    ;;',
       '  *releases/latest*)',
       '    if [ -n "${BSP_RELEASE_LATEST_MISSING:-}" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
       '    cat "$BSP_RELEASE_LATEST_JSON"',
@@ -578,6 +644,9 @@ const buildFakeGh = (tmp) => {
     macReplaced: path.join(tmp, 'remote/mac-replaced.json'),
     macNoDigest: path.join(tmp, 'remote/mac-no-digest.json'),
     macNoDigestSwapped: path.join(tmp, 'remote/mac-no-digest-swapped.json'),
+    download: slashes(download),
+    tagRuns: slashes(tagRuns),
+    noRecord: slashes(noRecord),
     listDraft: path.join(tmp, 'remote/list-draft.json'),
     listWithMacFeed: path.join(tmp, 'remote/list-with-mac-feed.json'),
     listEmpty: path.join(tmp, 'remote/list-empty.json'),
@@ -930,22 +999,31 @@ function runLiveCases(tmp, remote) {
     return slashes(file);
   };
 
-  const run = ({ tag, named, missing, release } = {}) => {
+  const run = ({ tag, named, missing, release, built, runs, download } = {}) => {
+    const archive = runs || remote.tagRuns;
     const env = {
       ...process.env,
       BSP_GH_SHIM: remote.shim,
       BSP_SHIM_HELPERS: remote.helpers,
       BSP_RELEASE_JSON: slashes(release || remote.good),
+      BSP_TAG_RUNS_JSON: slashes(path.join(archive, 'runs.json')),
+      BSP_TAG_RUN_ARTIFACTS: slashes(archive),
+      BSP_TAG_DOWNLOAD: download || remote.download,
     };
     if (named) env.BSP_RELEASE_LATEST_JSON = named;
     if (missing) env.BSP_RELEASE_LATEST_MISSING = '1';
-    const argv = tag ? [live, '--tag', tag] : [live];
+    const argv = [live];
+    if (tag) argv.push('--tag', tag);
+    if (built) argv.push('--built', built);
     const result = spawnSync(process.execPath, argv, { encoding: 'utf8', env });
     return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
   };
 
   /* The release event names no tag here, so this is also the case that pins the
-     default: with nothing given, the version package.json names is checked. */
+     default: with nothing given, the version package.json names is checked. The
+     record comes from the newer run that kept nothing, so it also pins the choice
+     of run by what it holds rather than by recency — the shape a cancelled re-run
+     after the run that built the assets really has. */
   const visibleTag = latest('latest-visible', { tag_name: TAG, draft: false, prerelease: false });
   const visible = run({ named: visibleTag });
   const passing = [];
@@ -957,7 +1035,43 @@ function runLiveCases(tmp, remote) {
   if (!/Updater metadata guard: ok/.test(visible.output)) {
     passing.push(`the guard was not run against the release the endpoint names: ${visible.output}`);
   }
-  add('the live check passes a release /releases/latest names, read through the guard', passing);
+  if (!visible.output.includes("the record is run 1's 3 updater-* artifact(s)")) {
+    passing.push(`the record was not taken from the run that kept one: ${visible.output}`);
+  }
+  /* What this check exists for on the Mac side: a DMG has no feed once the macOS
+     one is deleted, so the record is the only thing that can hold the bytes an
+     install downloads to the bytes the build wrote. */
+  for (const arch of ['mac-arm64', 'mac-x64']) {
+    if (!visible.output.includes(`${arch}.dmg on ${TAG} matches the digest this build recorded`)) {
+      passing.push(`the ${arch} DMG was not held to the build's record: ${visible.output}`);
+    }
+  }
+  if (/has no recorded digest to compare/.test(visible.output)) {
+    passing.push(`a DMG was left unverified: ${visible.output}`);
+  }
+  add('the live check passes a release /releases/latest names and verifies both DMGs', passing);
+
+  const byHand = run({ named: visibleTag, built: slashes(path.join(tmp, 'built')) });
+  const hand = [];
+  if (byHand.status !== 0) hand.push(`exited ${byHand.status}: ${byHand.output}`);
+  if (/the record is run/.test(byHand.output)) {
+    hand.push(`it looked a record up although --built named one: ${byHand.output}`);
+  }
+  if (!byHand.output.includes(`mac-arm64.dmg on ${TAG} matches the digest this build recorded`)) {
+    hand.push(`the DMGs were not held to the record it was given: ${byHand.output}`);
+  }
+  add('the live check takes a record by hand when --built names one', hand);
+
+  const recordless = run({ tag: TAG, named: visibleTag, runs: remote.noRecord });
+  const noRecord = [];
+  if (recordless.status === 0) noRecord.push('a release no build record can vouch for passed');
+  if (!/kept a feed and digest record/.test(recordless.output)) {
+    noRecord.push(`the missing record was not reported: ${recordless.output}`);
+  }
+  if (/Updater metadata guard/.test(recordless.output)) {
+    noRecord.push(`the guard ran without a record, so both DMGs went unchecked: ${recordless.output}`);
+  }
+  add('the live check fails a release whose build kept no record', noRecord);
 
   const invisible = run({
     tag: TAG,
@@ -1003,7 +1117,11 @@ function runLiveCases(tmp, remote) {
   /* A release that is visible and still one release.yml would have refused: the
      guard's own complaint has to be what comes out, or the live check is a
      second opinion instead of the same rule applied after the flip. */
-  const refused = run({ named: visibleTag, release: remote.withMacFeed });
+  const refused = run({
+    named: visibleTag,
+    release: remote.withMacFeed,
+    built: slashes(path.join(tmp, 'built')),
+  });
   const propagated = [];
   if (refused.status === 0) propagated.push('a release the guard refuses was called publishable');
   if (!refused.output.includes('still carries a latest-mac.yml')) {
@@ -1017,6 +1135,7 @@ function runLiveCases(tmp, remote) {
   const drifted = run({
     tag: 'v0.0.1',
     named: latest('latest-drift', { tag_name: 'v0.0.1', draft: false, prerelease: false }),
+    built: slashes(path.join(tmp, 'built')),
   });
   const drift = [];
   if (drifted.status === 0) drift.push('a tag that disagrees with package.json passed');
@@ -1142,8 +1261,10 @@ function main() {
         'attempt that built the assets on the draft, while refusing two artifacts that would ' +
         'overwrite one another on a filename; and the live check refuses a release /releases/latest ' +
         'does not name (a publish that left --latest off), one marked prerelease or draft, and one ' +
-        'the endpoint cannot answer for, while handing a visible release to the guard and passing ' +
-        'its refusal on, and leaving tag-versus-package.json to the guard.',
+        'the endpoint cannot answer for, while handing a visible release to the guard with the record ' +
+        'its build run kept — both DMGs verified against it, from the newer run that kept nothing or ' +
+        'from --built, and a release whose build kept no record failing rather than noting the DMGs ' +
+        'unverified — and passing the guard\'s refusal on while leaving tag-versus-package.json to it.',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

@@ -261,6 +261,67 @@ function getUserBibleDir() {
   return dir;
 }
 
+/* ── display labels ───────────────────────────────────────
+ * An operator can call a translation what the church calls it ("NLT — Pew
+ * Bible"). Only the label is stored: the id every saved scene and projected
+ * reference resolves through is what the text is filed under, so renaming can
+ * never orphan a verse. The file sits beside the bibles folder, never inside
+ * it — every .json in there is loaded as a translation. */
+
+function getVersionLabelPath() {
+  return path.join(path.dirname(getUserBibleDir()), 'bible-version-labels.json');
+}
+
+function getVersionLabels() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getVersionLabelPath(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const labels = {};
+    Object.entries(parsed).forEach(([id, value]) => {
+      if (!value || typeof value !== 'object') return;
+      const name = typeof value.name === 'string' ? value.name.trim() : '';
+      const abbreviation = typeof value.abbreviation === 'string' ? value.abbreviation.trim() : '';
+      if (name || abbreviation) labels[id] = { name, abbreviation };
+    });
+    return labels;
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveVersionLabels(labels) {
+  const filePath = getVersionLabelPath();
+  const tmp = `${filePath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(labels, null, 2), 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+/* Empty fields mean "go back to what the file calls it", so clearing them is
+   the reset — there is no second verb to learn. */
+function updateVersionLabels({ versionId, name, abbreviation } = {}) {
+  const wanted = String(versionId || '').trim();
+  const meta = getAllVersionMeta().find((entry) => (
+    entry.id === wanted || entry.id.toLowerCase() === wanted.toLowerCase()
+  ));
+  if (!meta) return { ok: false, error: 'Translation not found' };
+
+  const cleanName = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const cleanAbbreviation = String(abbreviation ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  const labels = getVersionLabels();
+  if (cleanName || cleanAbbreviation) {
+    labels[meta.id] = { name: cleanName, abbreviation: cleanAbbreviation };
+  } else {
+    delete labels[meta.id];
+  }
+
+  try {
+    saveVersionLabels(labels);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+  return { ok: true, versions: getVersions() };
+}
+
 function getAllVersionMeta() {
   runBookNumberRepairOnce();
   /* Copies, not the VERSION_META objects themselves: a user file that collides
@@ -311,6 +372,19 @@ function getAllVersionMeta() {
       });
     } catch (_) {}
   }
+
+  /* The operator's wording is a label and only a label: the id the text is
+     filed under never changes, and clearing the fields is the way back to the
+     file's own name. Applied last so every reader of this list — the desk, the
+     phone remote, the stage — shows the same wording. */
+  const labels = getVersionLabels();
+  metaList.forEach((meta) => {
+    const label = labels[meta.id];
+    if (!label) return;
+    if (label.name) meta.name = label.name;
+    if (label.abbreviation) meta.abbreviation = label.abbreviation;
+    meta.isRenamed = Boolean(label.name || label.abbreviation);
+  });
   return metaList;
 }
 
@@ -974,6 +1048,9 @@ function parseReference(query, versionId = 'KJV') {
     book: normalizeBookName(bookPart, versionId),
     chapter,
     chapterEnd,
+    /* A caller that opens the panel on a reference needs to tell 'John 3' from
+       'John 3:1-999': both read as verse 1 to 999, only one names a verse. */
+    verseGiven,
     verseStart: verseGiven ? Number(versePart) : 1,
     verseEnd,
   };
@@ -997,6 +1074,8 @@ function getVersions() {
       books,
       isUser: Boolean(meta.isUser),
       hasUserCopy: Boolean(meta.hasUserCopy),
+      /* Whether the name above is the operator's rather than the file's. */
+      isRenamed: Boolean(meta.isRenamed),
     };
   });
 }
@@ -1152,6 +1231,7 @@ module.exports = {
   normalizeReferenceQuery,
   normalizeSearchText,
   importBibleFile,
+  updateVersionLabels,
   bibleShowData,
   deleteVersion,
   clearUserBibles,
