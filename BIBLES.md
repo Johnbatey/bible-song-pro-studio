@@ -59,6 +59,11 @@ and be understood.
 | `scripts/usfx-to-bible.cjs` | at conversion | canon by USFX book code — language-independent |
 | `scripts/test-bible-canon.cjs` | `npm run verify:bibles` | every bundled JSON has exactly the 66 canonical books |
 | `scripts/check-bible-licensing.cjs` | pre-commit hook, CI | refuses to commit an unvetted translation |
+| `scripts/verify-bibleshow-libraries.cjs` | `npm run verify:bibleshow-libraries` | every imported BibleShow library resolves canonical references to the book it stores |
+
+The last one reads real `.bib` libraries, which are copyrighted and so cannot be
+committed: pass the folder (`node scripts/verify-bibleshow-libraries.cjs ~/Downloads/Bibleshow\ bibles`)
+or set `BIBLESHOW_BIB_DIR`. Without one it skips.
 
 Install the hook after cloning:
 
