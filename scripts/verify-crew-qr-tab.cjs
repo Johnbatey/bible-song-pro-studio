@@ -130,7 +130,7 @@ async function main() {
   const expected = status.secureRemoteUrl || status.remoteUrl || '';
   const shown = expected
     ? await until(win, `(() => {
-      const el = document.querySelector('.crewcard-qr-link input');
+      const el = document.querySelector('.crewpair-link input');
       return el && el.value ? el.value : '';
     })()`)
     : '';
@@ -145,7 +145,7 @@ async function main() {
     /* Offline is a real state: the card has to say so rather than show a code
        pointing nowhere. */
     const empty = await until(win, `(() => {
-      const el = document.querySelector('.crewcard-qr .crewcard-empty');
+      const el = document.querySelector('.crewpair .crewpair-empty');
       return el ? (el.textContent || '').trim() : '';
     })()`);
     check('with no phone link the card says so instead of drawing a code', Boolean(empty), String(empty));
@@ -173,11 +173,11 @@ async function main() {
     })()`);
     others = extra.slice(0, 2);
     staged = true;
-    await until(win, `document.querySelectorAll('.crewcard-qr-altrow').length === 2`, 5000);
+    await until(win, `document.querySelectorAll('.crewpair-altrow').length === 2`, 5000);
     console.log('      staged a second network: this machine has only one address');
   }
 
-  const rows = await run(win, `[...document.querySelectorAll('.crewcard-qr-altrow span')]
+  const rows = await run(win, `[...document.querySelectorAll('.crewpair-altrow span')]
     .map((el) => (el.textContent || '').trim())`);
   check('the fallback links are exactly the other ranked addresses',
     JSON.stringify(rows) === JSON.stringify(others), `${JSON.stringify(rows)} vs ${JSON.stringify(others)}`);
@@ -186,13 +186,13 @@ async function main() {
   }
   if (others.length) {
     check('every fallback has a copy control',
-      (await run(win, `document.querySelectorAll('.crewcard-qr-altrow button').length`)) === others.length);
+      (await run(win, `document.querySelectorAll('.crewpair-altrow button').length`)) === others.length);
     /* The last row, not the first: a copy confirmation keyed to one row would
        otherwise pass while every other row's button does nothing. */
     const last = others.length - 1;
-    await run(win, `document.querySelectorAll('.crewcard-qr-altrow button')[${last}].click()`);
+    await run(win, `document.querySelectorAll('.crewpair-altrow button')[${last}].click()`);
     const label = await until(win, `(() => {
-      const el = document.querySelectorAll('.crewcard-qr-altrow button')[${last}];
+      const el = document.querySelectorAll('.crewpair-altrow button')[${last}];
       return el && el.textContent.trim() === 'Copied' ? 'Copied' : '';
     })()`, 3000);
     check('the last fallback copies and says so', Boolean(label), String(label));
@@ -202,11 +202,11 @@ async function main() {
 
   /* ── Copy ─────────────────────────────────────────────────────────────── */
 
-  const copyLabel = await run(win, `document.querySelector('.crewcard-qr-link button').textContent.trim()`);
+  const copyLabel = await run(win, `document.querySelector('.crewpair-link button').textContent.trim()`);
   check('the copy control starts unsaid', copyLabel === 'Copy', copyLabel);
-  await run(win, `document.querySelector('.crewcard-qr-link button').click()`);
+  await run(win, `document.querySelector('.crewpair-link button').click()`);
   const copied = await until(win, `(() => {
-    const el = document.querySelector('.crewcard-qr-link button');
+    const el = document.querySelector('.crewpair-link button');
     return el && el.textContent.trim() === 'Copied' ? 'Copied' : '';
   })()`, 3000);
   check('the copy control wrote the link and says so', Boolean(copied), String(copied));
@@ -223,6 +223,56 @@ async function main() {
   const png = path.join(outDir, 'qr-tab.png');
   fs.writeFileSync(png, (await win.webContents.capturePage()).toPNG());
   console.log(`      screenshot ${png}`);
+
+  /* ── The dock, with the card closed ───────────────────────────────────── */
+
+  /* The card's launcher is hidden while the Crew dock is open, so the dock has
+     to carry the same panel or the code is unreachable at exactly the moment
+     it is asked for. */
+  await run(win, `document.querySelector('.crewcard-x').click()`);
+  const cardGone = await until(win, `!document.querySelector('[data-testid="remote-qr"]')`, 5000);
+  check('closing the card takes the code with it', Boolean(cardGone));
+
+  check('the Crew dock opens from the workspace launcher', await clickText(win, 'button, [role="button"]', 'Crew'));
+  const pairButton = await until(win, `(() => {
+    const el = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === 'Pair');
+    return el ? true : false;
+  })()`, 15000);
+  check('the dock offers the pairing panel', Boolean(pairButton));
+  await clickText(win, 'button', 'Pair');
+  const dockDrawn = await until(win, `Boolean(document.querySelector('.crewpair [data-testid="remote-qr"]'))`, 10000);
+  check('the dock draws the same code', Boolean(dockDrawn));
+
+  const dockLink = expected
+    ? await until(win, `(() => {
+      const el = document.querySelector('.crewpair-link input');
+      return el && el.value ? el.value : '';
+    })()`, 5000)
+    : '';
+  if (expected) {
+    check('the dock hands out the same link', dockLink === expected, `${dockLink} vs ${expected}`);
+
+    /* The dock's rows get the same staged list, since the panel re-reads the
+       status when it mounts and this machine has one address. */
+    const extra = await run(win, `(() => {
+      const base = ${JSON.stringify(expected)};
+      const extra = ['10.8.0.9', '172.16.4.2'].map((host) => {
+        const url = new URL(base);
+        url.hostname = host;
+        return url.toString();
+      });
+      window.__BSP_TEST__.store.getState().setOutputStatus({ remoteUrls: [base].concat(extra) });
+      return extra;
+    })()`);
+    const dockRows = await until(win, `document.querySelectorAll('.crewpair-altrow').length === 2
+      ? [...document.querySelectorAll('.crewpair-altrow span')].map((el) => (el.textContent || '').trim())
+      : false`, 5000);
+    check('the dock lists the same fallback addresses',
+      JSON.stringify(dockRows) === JSON.stringify(extra), `${JSON.stringify(dockRows)} vs ${JSON.stringify(extra)}`);
+    const dockPng = path.join(outDir, 'dock-pairing.png');
+    fs.writeFileSync(dockPng, (await win.webContents.capturePage()).toPNG());
+    console.log(`      screenshot ${dockPng}`);
+  }
 
   /* ── The version ──────────────────────────────────────────────────────── */
 

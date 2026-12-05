@@ -228,23 +228,42 @@ checkThat('the code, the input and the QR all use the one link',
   /<RemoteQrCode url=\{phoneRemoteUrl\}/.test(modal) && /value=\{phoneRemoteUrl\}/.test(modal),
   'RemoteQrCode and the copyable input must take phoneRemoteUrl');
 
-/* The team scans this while the console is in use, so the chat card offers the
-   same code and the same copyable link Settings does, from the same source. */
+/* The team scans this while the console is in use, so the one panel is drawn
+   wherever the desk already is, from the one link Settings hands out. */
 const chat = read('src/renderer/components/CrewChatCard.tsx');
-checkThat('the chat card has a QR tab with the same code and link',
-  /'qr' \| 'media' \| 'messages'/.test(chat) &&
-    /secureRemoteUrl \|\| outputStatus\.remoteUrl/.test(chat) &&
-    /<RemoteQrCode url=\{phoneRemoteUrl\}/.test(chat) &&
-    /value=\{phoneRemoteUrl\}/.test(chat),
-  'CrewChatCard must derive phoneRemoteUrl and show it as a code and a link');
+const crewDock = read('src/renderer/components/CrewPanel.tsx');
+const pairing = read('src/renderer/components/CrewPairingCode.tsx');
+
+checkThat('the chat card has a QR tab', /'qr' \| 'media' \| 'messages'/.test(chat),
+  'CrewChatCard must have the QR tab');
+
+checkThat('the pairing panel draws the one link Settings draws',
+  /secureRemoteUrl \|\| outputStatus\.remoteUrl/.test(pairing) &&
+    /<RemoteQrCode url=\{phoneRemoteUrl\}/.test(pairing) &&
+    /value=\{phoneRemoteUrl\}/.test(pairing),
+  'CrewPairingCode must derive phoneRemoteUrl and show it as a code and a link');
 
 /* A phone on the laptop's second network cannot open a code pointing at the
-   first one, so the card has to list the same fallbacks Settings does. */
-checkThat('the chat card lists the other networks under the code',
-  /const otherRemoteUrls = \(outputStatus\.remoteUrls \|\| \[\]\)[\s\S]{0,120}filter\(\(url\) => url !== phoneRemoteUrl\)/.test(chat) &&
-    /\{otherRemoteUrls\.map\(\(url\) =>/.test(chat) &&
-    /copyUrl\(url\)/.test(chat),
-  'CrewChatCard must show and copy the other ranked remote links');
+   first one, so the panel lists the same fallbacks Settings does — and both
+   surfaces draw it from this one component rather than their own copy. */
+checkThat('the pairing panel lists the other networks under the code',
+  /const otherRemoteUrls = \(outputStatus\.remoteUrls \|\| \[\]\)[\s\S]{0,120}filter\(\(url\) => url !== phoneRemoteUrl\)/.test(pairing) &&
+    /\{otherRemoteUrls\.map\(\(url\) =>/.test(pairing) &&
+    /copyUrl\(url\)/.test(pairing),
+  'CrewPairingCode must show and copy the other ranked remote links');
+
+/* The card's launcher is hidden while the Crew dock is open, so the dock has to
+   render the panel too or the code is unreachable at exactly that moment. */
+checkThat('the card and the Crew dock render the one pairing panel',
+  /<CrewPairingCode/.test(chat) && /<CrewPairingCode/.test(crewDock),
+  'CrewChatCard and CrewPanel must both render CrewPairingCode');
+
+/* A second copy of the link would drift from Settings the first time either
+   one changes, so neither surface builds its own. */
+checkThat('neither surface builds its own code or link',
+  !/<RemoteQrCode/.test(chat) && !/<RemoteQrCode/.test(crewDock) &&
+    !/phoneRemoteUrl/.test(chat) && !/phoneRemoteUrl/.test(crewDock),
+  'the code and link must live in CrewPairingCode alone');
 
 /* ── Result ──────────────────────────────────────────────────────────────── */
 

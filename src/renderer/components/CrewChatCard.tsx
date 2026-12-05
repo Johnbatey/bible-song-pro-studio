@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { openDock } from './dock/dockController';
-import { RemoteQrCode } from './RemoteQrCode';
+import { CrewPairingCode } from './CrewPairingCode';
 import { refreshMediaLibrary } from '../hooks/useMediaLibrary';
 import { attachAudioOutputSink, getAudioOutputDevices, pickChatAudioDevice } from '../utils/audio-output';
 import { useAppStore } from '../stores/appStore';
@@ -72,30 +72,6 @@ function clockOf(seconds: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-/** The async clipboard needs a focused document, and a Copy button that does
-    nothing when focus went to another window is worse than the legacy path. */
-async function copyToClipboard(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch { /* fall through to the selection path */ }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.top = '-1000px';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const copied = document.execCommand('copy');
-    area.remove();
-    return copied;
-  } catch {
-    return false;
-  }
-}
-
 export function CrewChatCard() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'qr' | 'media' | 'messages'>('messages');
@@ -105,7 +81,6 @@ export function CrewChatCard() {
   const [replying, setReplying] = useState<CrewMessage | null>(null);
   const [editing, setEditing] = useState<CrewMessage | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState('');
   const [origin, setOrigin] = useState('');
   const [devices, setDevices] = useState<CrewDevice[]>([]);
   /* Empty means everyone connected. One key is that phone; several are
@@ -116,18 +91,6 @@ export function CrewChatCard() {
   const [pendingFile, setPendingFile] = useState<{ path: string; name: string; size: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pushNotice = useAppStore((s) => s.notify);
-  /* The pairing code is the one Settings hands out: the https address when the
-     machine has one, because a phone only grants its microphone on a secure
-     page, and the http link otherwise. */
-  const outputStatus = useAppStore((s) => s.display.outputStatus);
-  const setOutputStatus = useAppStore((s) => s.setOutputStatus);
-  const phoneRemoteUrl = outputStatus.secureRemoteUrl || outputStatus.remoteUrl || '';
-  /* The other networks this laptop is on, so a phone that cannot reach the
-     address in the code is not left with a code that does nothing — the same
-     fallbacks Settings lists. */
-  const otherRemoteUrls = (outputStatus.remoteUrls || [])
-    .filter((url) => url !== phoneRemoteUrl)
-    .slice(0, 2);
   /* The Crew dock shows the same thread, and the button would land on its
      reply composer. While that dock is open, the dock is the way in. */
   const crewDockOpen = useAppStore((s) => s.openDockIds.includes('crew'));
@@ -179,18 +142,6 @@ export function CrewChatCard() {
     const el = threadRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, open, tab]);
-
-  /* The link carries this session's key and the port the server bound to, so it
-     is read when the code is shown rather than trusted from launch — the same
-     refresh Settings does when it opens. */
-  useEffect(() => {
-    if (!open || tab !== 'qr') return;
-    let alive = true;
-    window.BSP?.display?.getStatus?.()
-      .then((status) => { if (alive && status) setOutputStatus(status); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [open, tab, setOutputStatus]);
 
   /** Plays (or pauses) one note, on the operator's output rather than the hall. */
   const toggleVoice = async (message: CrewMessage) => {
@@ -339,15 +290,6 @@ export function CrewChatCard() {
       setCopiedId(message.id);
       window.setTimeout(() => setCopiedId(null), 1400);
     } catch { /* clipboard refused; nothing else to try here */ }
-  };
-
-  const copyUrl = async (url: string) => {
-    if (!url) return;
-    if (!(await copyToClipboard(url))) return;
-    setCopiedUrl(url);
-    /* Cleared only if nothing newer was copied in the meantime, so a second
-       press on another row keeps its own confirmation. */
-    window.setTimeout(() => setCopiedUrl((current) => (current === url ? '' : current)), 1600);
   };
 
   const beginEdit = (message: CrewMessage) => {
@@ -739,61 +681,7 @@ export function CrewChatCard() {
                 ))}
               </div>
             ) : (
-              <div className="crewcard-qr">
-                {phoneRemoteUrl ? (
-                  <>
-                    <RemoteQrCode url={phoneRemoteUrl} size={168} />
-                    <p className="crewcard-qr-hint">
-                      Scan this with a phone on the same network, or copy the link and send it to the team.
-                    </p>
-                    <div className="crewcard-qr-link">
-                      <input
-                        type="text"
-                        readOnly
-                        value={phoneRemoteUrl}
-                        aria-label="Phone remote link"
-                        onFocus={(event) => event.currentTarget.select()}
-                      />
-                      <button
-                        type="button"
-                        className={copiedUrl === phoneRemoteUrl ? 'on' : ''}
-                        onClick={() => void copyUrl(phoneRemoteUrl)}
-                        aria-label={copiedUrl === phoneRemoteUrl ? 'Link copied' : 'Copy the phone remote link'}
-                      >
-                        {copiedUrl === phoneRemoteUrl ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                    {!outputStatus.secureRemoteUrl && (
-                      <p className="crewcard-qr-warn">
-                        The secure link a phone needs for voice notes could not be made on this machine
-                        {outputStatus.secureError ? `: ${outputStatus.secureError}` : ''}. Everything else works over this one.
-                      </p>
-                    )}
-                    {otherRemoteUrls.length > 0 && (
-                      <div className="crewcard-qr-alt">
-                        <p className="crewcard-qr-hint">Or use the address for the phone&rsquo;s network:</p>
-                        {otherRemoteUrls.map((url) => (
-                          <div key={url} className="crewcard-qr-altrow">
-                            <span title={url}>{url}</span>
-                            <button
-                              type="button"
-                              className={copiedUrl === url ? 'on' : ''}
-                              onClick={() => void copyUrl(url)}
-                              aria-label={copiedUrl === url ? 'Link copied' : `Copy ${url}`}
-                            >
-                              {copiedUrl === url ? 'Copied' : 'Copy'}
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <p className="crewcard-empty">
-                    The output server is not running, so there is no code to show. Check the port in Settings, then reopen this tab.
-                  </p>
-                )}
-              </div>
+              <CrewPairingCode />
             )}
           </div>
 
@@ -1045,43 +933,6 @@ const CHAT_CSS = `
   color:var(--text-secondary,#cfc8c8);font-size:9.5px;font-weight:700;line-height:15px;
 }
 .crewcard-tabs button.on b{background:var(--accent,#FF5500);color:#1a0f0a}
-
-/* The pairing code, in a card narrow enough that the matrix has to stay at a
-   size a phone camera can still read: one column, code first, then the link. */
-.crewcard-qr{
-  flex:1;min-height:0;overflow-y:auto;padding:14px 14px 12px;
-  display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;
-}
-.crewcard-qr-hint{margin:0;max-width:280px;font-size:11.5px;line-height:1.55;color:var(--text-dim,#8e8686)}
-.crewcard-qr-link{display:flex;align-items:center;gap:6px;width:100%}
-.crewcard-qr-link input{
-  flex:1;min-width:0;padding:7px 9px;
-  background:var(--chat-bubble,#211e1e);border:1px solid var(--border-primary,#2a2626);border-radius:8px;
-  color:var(--text-secondary,#cfc8c8);font-family:var(--mono,ui-monospace,monospace);font-size:10.5px;
-  outline:none;
-}
-.crewcard-qr-link input:focus{border-color:var(--accent,#FF5500)}
-.crewcard-qr-link button{
-  height:30px;padding:0 13px;flex:0 0 auto;border:none;border-radius:8px;
-  background:var(--chat-control);color:var(--text-primary,#eee);
-  font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
-}
-.crewcard-qr-link button.on{background:var(--accent,#FF5500);color:#1a0f0a}
-.crewcard-qr-warn{margin:0;max-width:290px;font-size:10.5px;line-height:1.5;color:var(--chat-err,#FFB4B4)}
-.crewcard-qr-alt{display:flex;flex-direction:column;gap:5px;width:100%;padding-top:2px}
-.crewcard-qr-altrow{display:flex;align-items:center;gap:6px}
-.crewcard-qr-altrow span{
-  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  color:var(--text-secondary,#cfc8c8);font-family:var(--mono,ui-monospace,monospace);
-  font-size:10.5px;text-align:left;
-}
-.crewcard-qr-altrow button{
-  height:24px;padding:0 9px;flex:0 0 auto;border:none;border-radius:7px;
-  background:var(--chat-control);color:var(--text-dim,#8e8686);
-  font-family:inherit;font-size:10.5px;font-weight:600;cursor:pointer;
-}
-.crewcard-qr-altrow button:hover{color:var(--text-primary,#eee)}
-.crewcard-qr-altrow button.on{background:var(--accent,#FF5500);color:#1a0f0a}
 
 .crewcard-media{
   flex:1;min-height:0;overflow-y:auto;padding:12px;
