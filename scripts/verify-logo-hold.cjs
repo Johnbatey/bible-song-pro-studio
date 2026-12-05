@@ -7,11 +7,16 @@
  * pressed again. CLEAR then removes the hold along with the scene, the alert
  * and blackout.
  *
- * That claim spans three processes and two pages, so this boots the real app
+ * That claim spans three processes and three pages, so this boots the real app
  * in a throwaway profile, sets a real standby logo and a theme motion clip in
  * its media library, and drives the operator's own buttons. A mocked surface
  * could agree with the rule in advance; only the running app shows that the
  * rule is what reaches the screens.
+ *
+ * The browser output is checked too: /display.html is what an OBS Browser
+ * Source or a second machine loads, and it gets the same state over WebSocket
+ * and poll rather than over IPC. It is opened during the hold, like a browser
+ * source added mid-service.
  *
  * It also pins the feed edge cases found the first time this was run by hand:
  *   - a feed opened *during* a hold starts empty (or logo-only with branding
@@ -375,7 +380,57 @@ let sawOperatorWindow = false;
       JSON.stringify(stageHold && { logo: stageHold.logo, text: stageHold.text.slice(0, 80) }),
     );
 
-    /* 5. A feed opened now — mid-hold — must start from the transformed state,
+    /* 5. The served browser output, opened during the hold. It shares the
+          rule through ProgramSurface but not the transport, so it has to
+          prove the hold on its own. */
+    const browserUrl = await run(operator, `window.BSP.display.getStatus().then((status) => status.browserUrl)`);
+    const browserWin = new BrowserWindow({
+      width: 960,
+      height: 540,
+      show: false,
+      backgroundColor: '#000000',
+      webPreferences: { backgroundThrottling: false },
+    });
+    await browserWin.loadURL(browserUrl);
+    await until(
+      () => run(browserWin, `Boolean(document.querySelector('.program-surface'))`).catch(() => false),
+      30000,
+      'the served browser display page',
+    );
+    const browserHold = await until(
+      () => surfaceReading(browserWin, '.program-surface').then((reading) => (
+        reading && reading.logo && reading.video && reading.video.ready >= 2 ? reading : null
+      )),
+      15000,
+      'the logo and theme clip on the browser output',
+    );
+    await wait(300);
+    const browserShot = await capture(browserWin, 'browser-display-hold.png');
+    const browserShare = magentaShare(browserShot.toBitmap());
+    const browserBefore = await surfaceReading(browserWin, '.program-surface');
+    await wait(350);
+    const browserAfter = await surfaceReading(browserWin, '.program-surface');
+    const browserMotion = browserBefore.video && browserAfter.video
+      && !browserAfter.video.paused
+      && Math.abs(browserAfter.video.time - browserBefore.video.time) > 0.02;
+    check(
+      'the browser output is the served /display.html page',
+      /\/display\.html/.test(urlOf(browserWin)) && urlOf(browserWin).startsWith('http://127.0.0.1'),
+      urlOf(browserWin),
+    );
+    check(
+      'the browser output holds the logo over the verse and alert',
+      !browserHold.text.includes('shepherd') && !browserHold.text.includes(ALERT_TEXT)
+        && browserShare > 0.3,
+      `text "${browserHold.text.slice(0, 80)}", magenta ${(browserShare * 100).toFixed(1)}%`,
+    );
+    check(
+      "the theme's motion clip plays behind the logo in the browser output",
+      Boolean(browserMotion && browserAfter.video.loop && browserAfter.video.src.includes(VIDEO_ID)),
+      JSON.stringify(browserAfter.video),
+    );
+
+    /* 6. A feed opened now — mid-hold — must start from the transformed state,
           and with the clean-feed switch on (its default) carry nothing. */
     const beforeFeed = new Set(liveWindows().map((win) => win.id));
     const feedResult = await run(operator, `window.BSP.ndi.startFeed({
@@ -404,7 +459,7 @@ let sawOperatorWindow = false;
       JSON.stringify(suppressed),
     );
 
-    /* 6. With branding allowed the logo may go out, but never what it hides. */
+    /* 7. With branding allowed the logo may go out, but never what it hides. */
     await run(operator, `window.BSP.ndi.setSuppressBranding(false)`);
     const branded = await until(
       () => readFeed(feed).then((reading) => (reading.logo ? reading : null)),
@@ -421,7 +476,7 @@ let sawOperatorWindow = false;
       JSON.stringify(branded),
     );
 
-    /* 7. LOGO off reveals the waiting verse and alert everywhere. */
+    /* 8. LOGO off reveals the waiting verse and alert everywhere. */
     await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
     const lifted = await did(
       () => run(display, `document.querySelector('.program-surface').innerText.includes(${JSON.stringify(VERSE_TEXT)})`),
@@ -446,8 +501,20 @@ let sawOperatorWindow = false;
       feedLive.text.includes(VERSE_TEXT) && feedLive.text.includes(ALERT_TEXT),
       feedLive.text.slice(0, 120),
     );
+    const browserLive = await until(
+      () => surfaceReading(browserWin, '.program-surface').then((reading) => (
+        reading && reading.text.includes(VERSE_TEXT) ? reading : null
+      )),
+      10000,
+      'the verse on the browser output',
+    );
+    check(
+      'the browser output reveals them too',
+      browserLive.text.includes(ALERT_TEXT),
+      browserLive.text.slice(0, 120),
+    );
 
-    /* 8. Blackout covers an alert from the room, so it must not hand one to the
+    /* 9. Blackout covers an alert from the room, so it must not hand one to the
           feed. The alert still reaches an idle feed, where it is on air. */
     await run(operator, `window.BSP.ndi.setSuppressBranding(true)`);
     await setContent(operator, { verse: true, alert: true, blackout: true });
@@ -500,7 +567,7 @@ let sawOperatorWindow = false;
       JSON.stringify(idleAlert.state && idleAlert.state.alert),
     );
 
-    /* 9. CLEAR removes the hold with everything else and returns to standby. */
+    /* 10. CLEAR removes the hold with everything else and returns to standby. */
     const cleared = await clearEverything(operator);
     const displayCleared = await until(
       () => surfaceReading(display, '.program-surface').then((reading) => (
@@ -518,6 +585,19 @@ let sawOperatorWindow = false;
         && Boolean(feedCleared.state && feedCleared.state.scene === null && feedCleared.state.alert === null),
       JSON.stringify(feedCleared.state),
     );
+    const browserCleared = await until(
+      () => surfaceReading(browserWin, '.program-surface').then((reading) => (
+        reading && reading.logo && !reading.text.includes('shepherd') ? reading : null
+      )),
+      8000,
+      'the standby screen on the browser output',
+    );
+    check(
+      'CLEAR clears the browser output too',
+      Boolean(browserCleared) && !browserCleared.text.includes(ALERT_TEXT),
+      browserCleared && browserCleared.text.slice(0, 120),
+    );
+    browserWin.destroy();
 
     await capture(operator, 'operator-window.png');
 
