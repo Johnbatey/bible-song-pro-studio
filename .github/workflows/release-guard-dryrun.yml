@@ -643,31 +643,22 @@ jobs:
           name: rehearsal-assets-${{ github.run_attempt }}
           path: rehearsal-assets
 
+      # A partial re-run leaves the earlier attempt's artifacts beside the new one,
+      # and a glob over both hands cp two sources with one file name. So the choice
+      # between attempts is made by the script the publish job runs below rather than
+      # by a second copy of the rule here: a draft gathered from one attempt and
+      # checked against another would fail the guard on bytes that are fine, which is
+      # the confusion this step must not create. gathered/ belongs to this step; the
+      # collection below still writes built-metadata from the same download, as
+      # release.yml's step does.
       - name: Gather what the draft should carry
         run: |
           set -euo pipefail
-          # A partial re-run leaves the earlier attempt's artifacts beside the new
-          # one, and a glob over both hands cp two sources with one file name, which
-          # GNU cp refuses rather than overwriting. So the newest attempt of each kind
-          # is chosen here, by the rule the collection step below applies: a draft
-          # gathered from one attempt and checked against another would fail the guard
-          # on bytes that are fine, which is the confusion this step must not create.
-          newest() {
-            local found
-            found=$(ls -d "built-artifacts/$1-"* 2>/dev/null | sort -V | tail -n 1) || true
-            if [ -z "$found" ]; then
-              echo "::error::no $1 artifact was downloaded, so the draft has no feed from it" >&2
-              exit 1
-            fi
-            echo "$found"
-          }
-          win=$(newest rehearsal-metadata-win)
-          linux=$(newest rehearsal-metadata-linux)
-          echo "Gathering the feeds from $win and $linux."
+          node scripts/collect-release-artifacts.cjs built-artifacts gathered
           mkdir -p upload
           cp rehearsal-assets/* upload/
-          cp "$win/latest.yml" upload/
-          cp "$linux/latest-linux.yml" upload/
+          cp gathered/latest.yml upload/
+          cp gathered/latest-linux.yml upload/
           cp rehearsal-extras/latest-mac.yml upload/
           ls -l upload
 
