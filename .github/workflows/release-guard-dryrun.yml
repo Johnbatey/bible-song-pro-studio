@@ -851,9 +851,11 @@ jobs:
       # The red the live check exists for, against GitHub's own answers rather than
       # the harness's fake gh: the throwaway is published, complete, and
       # /releases/latest does not name it — precisely the state a real publish that
-      # left --latest off leaves a release in. It is a prerelease as well, so both
-      # reasons it cannot be offered appear in one run. The build record is never
-      # looked up: which bytes a release nothing is offered serves is not the
+      # left --latest off leaves a release in. The throwaway's own prerelease flag
+      # is not something this can see: the endpoint answers with the release it
+      # names, so a prerelease nobody is offered only reads as "another tag" from
+      # here. That branch is pinned in the harness instead. The build record is
+      # never looked up: which bytes a release nothing is offered serves is not the
       # question yet, so this costs no download.
       - name: The live check goes red on a release no install is offered
         env:
@@ -873,9 +875,9 @@ jobs:
               ;;
           esac
           case "$output" in
-            *"marked prerelease"*) ;;
+            *"gh release edit $REHEARSAL_TAG --latest"*) ;;
             *)
-              echo "::error::the live check did not report the throwaway as a prerelease:"
+              echo "::error::the live check did not name the command that would have put the throwaway on that endpoint:"
               printf '%s\n' "$output"
               exit 1
               ;;
@@ -888,7 +890,7 @@ jobs:
               exit 1
               ;;
           esac
-          echo "The live check refused it as it should: /releases/latest names another release, and the throwaway is a prerelease."
+          echo "The live check refused it as it should: /releases/latest names another release, and it named the command that would have put the throwaway there."
 
       # The endpoint the guard reads first, and the one that 404s while the release is
       # a draft. If this answers, the guard below reads what a tag build's release
