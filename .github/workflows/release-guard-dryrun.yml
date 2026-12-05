@@ -52,6 +52,7 @@
 # macOS feed the way release does, runs the same guard against the release itself,
 # publishes that release and runs the guard again through /releases/tags — the
 # endpoint only a published release answers, which is what the flip turns on —
+# checks /releases/latest still names the release it named before that flip,
 # shows that guard going red with one download taken away, and deletes the release
 # whatever happened.
 #
@@ -74,7 +75,10 @@
 # fixture installers to any installed copy that polls in that window; as a prerelease
 # GitHub keeps it out of that endpoint. The guard warns for exactly that reason on a
 # prerelease, so the warning in this job's log is the rehearsal staying out of
-# /releases/latest rather than a problem.
+# /releases/latest rather than a problem. The step after the flip reads that
+# endpoint itself, before and after, so the claim is checked rather than assumed:
+# the rehearsal fails if /releases/latest moves across the flip, or if it names the
+# throwaway, which would be a published release offering fixture installers.
 #
 # The third job is the same evidence for Linux, where the shape is different: an
 # AppImage embeds its blockmap at the end of the file and latest-linux.yml records
@@ -784,6 +788,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # What /releases/latest names now, so the step after the flip can show the
+          # flip left it there. Taken here rather than there because "still" needs a
+          # before, and this is the last moment before the throwaway is published.
+          latest=$(gh api "repos/{owner}/{repo}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -z "$latest" ]; then
+            echo "::error::/releases/latest named no release before the flip, so there is nothing to show the flip left alone"
+            exit 1
+          fi
+          if [ "$latest" = "$REHEARSAL_TAG" ]; then
+            echo "::error::/releases/latest already names $latest, so this run could not tell whether the flip moved it"
+            exit 1
+          fi
+          echo "LATEST_BEFORE_FLIP=$latest" >> "$GITHUB_ENV"
           gh release edit "$REHEARSAL_TAG" --draft=false --prerelease
           draft=$(gh release view "$REHEARSAL_TAG" --json isDraft --jq .isDraft)
           if [ "$draft" != "false" ]; then
@@ -800,6 +817,34 @@ jobs:
               exit 1
               ;;
           esac
+
+      # Why the flip above passes --prerelease. /releases/latest is the endpoint every
+      # installed copy polls for its update, and GitHub answers it with the newest
+      # published release that is not a prerelease. The throwaway carries fixture
+      # installers under the release names, so a throwaway as latest would offer them
+      # to whatever polls during the seconds it lives; as a prerelease it never enters
+      # that endpoint. Reading the endpoint either side of the flip is what turns that
+      # from a claim about GitHub's behaviour into evidence: whatever it named before
+      # the flip — v3.5.0 at the time of writing — it has to name after it.
+      - name: /releases/latest still names the release it named before the flip
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          latest=$(gh api "repos/{owner}/{repo}/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -z "$latest" ]; then
+            echo "::error::/releases/latest named no release after the flip; it named $LATEST_BEFORE_FLIP before"
+            exit 1
+          fi
+          if [ "$latest" = "$REHEARSAL_TAG" ]; then
+            echo "::error::/releases/latest names $latest, the throwaway, so an installed copy polling it would be offered fixture installers"
+            exit 1
+          fi
+          if [ "$latest" != "$LATEST_BEFORE_FLIP" ]; then
+            echo "::error::/releases/latest moved from $LATEST_BEFORE_FLIP to $latest across the flip"
+            exit 1
+          fi
+          echo "/releases/latest still names $latest — the same release as before the flip, so publishing the throwaway did not move what an installed copy reads."
 
       # The endpoint the guard reads first, and the one that 404s while the release is
       # a draft. If this answers, the guard below reads what a tag build's release
