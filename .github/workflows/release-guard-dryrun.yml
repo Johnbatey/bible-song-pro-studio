@@ -50,7 +50,9 @@
 # digests and installers under the artifact names and attempt suffix the publish
 # path downloads, and the next creates a throwaway draft carrying them, deletes the
 # macOS feed the way release does, runs the same guard against the release itself,
-# shows that guard going red with one download taken away, and deletes the draft
+# publishes that release and runs the guard again through /releases/tags — the
+# endpoint only a published release answers, which is what the flip turns on —
+# shows that guard going red with one download taken away, and deletes the release
 # whatever happened.
 #
 # Their artifact names carry `rehearsal-` rather than `updater-`: both jobs run in
@@ -65,6 +67,14 @@
 # trigger cannot fire on it. The guard's tag rule still runs — it compares that tag
 # with that version — and the installers are fixtures only because the builds keep
 # no 250-284 MB files for a release to be checked against.
+#
+# The rehearsal publishes that release as a prerelease rather than as latest, and that
+# is its one departure from the command release.yml prints. A throwaway published as
+# latest would be what /releases/latest resolves to for the seconds it lives, offering
+# fixture installers to any installed copy that polls in that window; as a prerelease
+# GitHub keeps it out of that endpoint. The guard warns for exactly that reason on a
+# prerelease, so the warning in this job's log is the rehearsal staying out of
+# /releases/latest rather than a problem.
 #
 # The third job is the same evidence for Linux, where the shape is different: an
 # AppImage embeds its blockmap at the end of the file and latest-linux.yml records
@@ -755,7 +765,65 @@ jobs:
           set -euo pipefail
           url=$(gh release view "$REHEARSAL_TAG" --json url --jq .url)
           echo "::notice::$REHEARSAL_TAG is still a draft on $url — publish it with: gh release edit \"$REHEARSAL_TAG\" --draft=false --latest"
-          echo "(A rehearsal names the same command the publish job prints; this draft is deleted below.)"
+          echo "(A rehearsal names the same command the publish job prints; the step below runs it, and the release is deleted at the end.)"
+
+      # release.yml stops at the notice above: a tag build leaves going live to a
+      # person, because /releases/latest is what every installed copy reads and a
+      # publish cannot be undone. That flip is the last publish step nothing has run,
+      # and it is the one that changes which endpoint answers — a draft exists only in
+      # the release list, while /releases/tags is what the guard reads first.
+      #
+      # --prerelease is this rehearsal's only departure from the command release.yml
+      # prints, `gh release edit "$TAG" --draft=false --latest`. A throwaway published
+      # as latest would be the release /releases/latest resolves to for the seconds it
+      # lives, offering fixture installers to every installed copy that polls in that
+      # window; as a prerelease GitHub keeps it out of that endpoint, and the guard
+      # says so in the warning it prints on the release read below.
+      - name: Flip the throwaway release to published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release edit "$REHEARSAL_TAG" --draft=false --prerelease
+          draft=$(gh release view "$REHEARSAL_TAG" --json isDraft --jq .isDraft)
+          if [ "$draft" != "false" ]; then
+            echo "::error::$REHEARSAL_TAG still reports isDraft $draft after the flip"
+            exit 1
+          fi
+          url=$(gh release view "$REHEARSAL_TAG" --json url --jq .url)
+          case "$url" in
+            "https://github.com/"*"/releases/tag/$REHEARSAL_TAG")
+              echo "Published at $url — the tag names the release now, not an untagged- draft."
+              ;;
+            *)
+              echo "::error::the flipped release is at $url, not /releases/tag/$REHEARSAL_TAG"
+              exit 1
+              ;;
+          esac
+
+      # The endpoint the guard reads first, and the one that 404s while the release is
+      # a draft. If this answers, the guard below reads what a tag build's release
+      # becomes when a person publishes it, rather than the list fallback.
+      - name: The tag endpoint serves the published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo=$(gh api repos/{owner}/{repo} --jq .full_name)
+          draft=$(gh api "repos/$repo/releases/tags/$REHEARSAL_TAG" --jq .draft)
+          if [ "$draft" != "false" ]; then
+            echo "::error::/releases/tags/$REHEARSAL_TAG reports draft=$draft, so the guard would fall back to the list"
+            exit 1
+          fi
+          echo "/releases/tags/$REHEARSAL_TAG serves the release with draft=$draft."
+
+      # release.yml's guard step once more, on the release as a person leaves it: the
+      # same command and the same built-metadata, read this time through the tag
+      # endpoint instead of the fallback a draft forces.
+      - name: Updater metadata is publishable once published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/verify-release-updater-metadata.cjs --tag "$REHEARSAL_TAG" --remote --built built-metadata --require-blockmaps
 
       # A guard that passes here only means something if it can fail on the same
       # release. The harness pins the verdicts against a fake gh; this takes a
@@ -786,22 +854,23 @@ jobs:
           fi
           echo "Guard failed as it should once the .deb was gone."
 
-      # always(): the draft this job made is this job's to remove, whether the
-      # guard passed, failed or the run was interrupted before the guard.
-      - name: Remove the throwaway draft
+      # always(): the release this job made — a draft for most of its steps, published
+      # for the last few — is this job's to remove, whether the guard passed, failed or
+      # the run was interrupted before the guard.
+      - name: Remove the throwaway release
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           repo=$(gh api repos/{owner}/{repo} --jq .full_name)
-          # Deleting the release takes the tag with it, so a --cleanup-tag ref delete
-          # would fail with "Reference does not exist" and fail this step after the
-          # draft was already gone. The ref is checked instead, and deleted if a
-          # release that never claimed the tag left one behind.
+          # Deleting the release takes the tag with it, and a release that was published
+          # leaves its ref behind, so a --cleanup-tag ref delete would fail with
+          # "Reference does not exist" and fail this step after the release was already
+          # gone. The ref is checked instead, and deleted when one is left.
           if gh release view "$REHEARSAL_TAG" >/dev/null 2>&1; then
             gh release delete "$REHEARSAL_TAG" --yes
-            echo "Removed the throwaway draft $REHEARSAL_TAG and its tag."
+            echo "Removed the throwaway release $REHEARSAL_TAG and its tag."
           fi
           if gh api "repos/$repo/git/refs/tags/$REHEARSAL_TAG" >/dev/null 2>&1; then
             gh api -X DELETE "repos/$repo/git/refs/tags/$REHEARSAL_TAG" --silent
