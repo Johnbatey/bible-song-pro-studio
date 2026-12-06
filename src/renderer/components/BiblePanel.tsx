@@ -1008,10 +1008,20 @@ export function BiblePanel() {
       const bookName = matched ? matched.name : rawBook;
       const targetVersion = detail.version || selectedVersion;
 
+      /* A detection follows the live verse, and it used to take the search box
+         with it: every hit reset the panel to the detected chapter, so a
+         reference being typed was wiped mid-word while Live Scripture ran — the
+         panel moved the ground under the operator's hands. The chapter still
+         moves underneath, because following live is the point, but while the
+         operator is in the box what they typed and the results it produced stay
+         until they take a verse or clear it themselves. */
+      const typing = document.activeElement === searchInputRef.current;
       setSelectedBook(bookName);
       setChapter(detail.chapter);
-      setQuery('');
-      setResults([]);
+      if (!typing) {
+        setQuery('');
+        setResults([]);
+      }
       setShowGridPicker(false);
 
       if (window.BSP?.bible) {
@@ -1948,6 +1958,7 @@ export function BiblePanel() {
         <div style={styles.searchField}>
           <input
             ref={searchInputRef}
+            data-bible-search
             style={styles.searchInput}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
