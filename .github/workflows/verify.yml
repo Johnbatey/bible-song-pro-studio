@@ -170,3 +170,5 @@ jobs:
           run_window_check scripts/verify-settings-renew.cjs
           run_window_check scripts/verify-media-latency.cjs
           run_window_check scripts/verify-text-latency.cjs
+          run_window_check scripts/verify-slide-stage-latency.cjs
+          run_window_check scripts/verify-bible-search.cjs

@@ -19,7 +19,7 @@
    clip or picture, or a phrase of the text for a verse.
    ========================================================================= */
 
-const probe = (marker) => `(() => {
+const probe = (marker, surfaceSelector = '.program-surface') => `(() => {
   const marker = ${JSON.stringify(marker)};
   const reading = { marker, stateAt: 0, appliedAt: 0, visibleAt: 0, via: '' };
   window.__bspLatency = reading;
@@ -34,7 +34,9 @@ const probe = (marker) => `(() => {
       }
     });
   } catch { /* a page without the bridge is not this probe's host */ }
-  const surface = () => document.querySelector('.program-surface');
+  /* The program surface on the audience display; the confidence area on the
+     stage, which draws no .program-surface of its own. */
+  const surface = () => document.querySelector(${JSON.stringify(surfaceSelector)});
   const bySrc = (selector, read) => {
     const root = surface();
     if (!root) return null;
