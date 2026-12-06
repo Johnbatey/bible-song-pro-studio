@@ -936,8 +936,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       fxSettings: typeof settings === 'function' ? { ...s.fxSettings, ...settings(s.fxSettings) } : { ...s.fxSettings, ...settings },
     })),
 
+  /* A slide advance cuts too, and for the same measured reason: at the old
+     0.5 s dissolve the next slide was fully visible 544 ms after the
+     projection and 43 ms as a cut. A dissolve is still a look to choose; it is
+     no longer the one every deck starts on. The duration is kept for when it
+     is chosen. */
   slideFxSettings: {
-    transitionType: 'fade',
+    transitionType: 'cut',
     duration: 0.5,
     animateBackground: false,
     stageDisplayFxEnabled: true,
@@ -1300,29 +1305,43 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 }), {
   name: 'bsp-app-state',
-  version: 2,
+  version: 3,
   storage: createJSONStorage(() => bspStorage),
 
-  /* v2 moved the shipped verse take from a 0.8 s fade to a cut.
+  /* v2 and v3 moved the shipped takes from a fade to a cut: v2 the verse
+     (0.8 s, `fxSettings`), v3 the slide advance (0.5 s, `slideFxSettings`).
 
-     The old default did not stay in the code: the store persists `fxSettings`
-     whole, so the first write of any session wrote `fade 0.8` into the profile
-     whether or not anyone had opened the Animation FX panel. New defaults reach
-     fresh installs only, which would have left every existing church with
-     exactly the delay the change was made to remove.
+     Neither old default stayed in the code: the store persists both settings
+     objects whole, so the first write of any session stamped `fade 0.8` and
+     `fade 0.5` into the profile whether or not anyone had opened the Animation
+     FX panel. New defaults reach fresh installs only, which would have left
+     every existing church waiting out exactly the delays these changes were
+     made to remove — 853 ms for a verse, 544 ms for a slide advance.
 
-     So the value that equals the old default is treated as the default it was.
+     So a value that equals an old default is treated as the default it was.
      Anything else — another transition, another duration, a fade with
-     `animateBackground` on — was a choice, and is left exactly as saved. */
+     `animateBackground` on — was a choice, and is left exactly as saved.
+
+     The two are versioned apart so a profile that ran an unreleased v2 keeps
+     its verse cut and still gets the slide moved here. verify:fx-migration
+     drives this on real app-state files. */
   migrate: (persisted, version) => {
     const saved = persisted as Partial<PersistedState> | null;
+    const isOldDefault = (fx: FxAnimationSettings | undefined | null, duration: number) =>
+      Boolean(fx) &&
+      fx!.transitionType === 'fade' &&
+      Number(fx!.duration) === duration &&
+      fx!.animateBackground !== true;
+
     if (version < 2 && saved?.fxSettings && typeof saved.fxSettings === 'object') {
-      const fx = saved.fxSettings;
-      const isOldDefault =
-        fx.transitionType === 'fade' &&
-        Number(fx.duration) === 0.8 &&
-        fx.animateBackground !== true;
-      if (isOldDefault) saved.fxSettings = { ...fx, transitionType: 'cut' };
+      if (isOldDefault(saved.fxSettings, 0.8)) {
+        saved.fxSettings = { ...saved.fxSettings, transitionType: 'cut' };
+      }
+    }
+    if (version < 3 && saved?.slideFxSettings && typeof saved.slideFxSettings === 'object') {
+      if (isOldDefault(saved.slideFxSettings, 0.5)) {
+        saved.slideFxSettings = { ...saved.slideFxSettings, transitionType: 'cut' };
+      }
     }
     return persisted;
   },

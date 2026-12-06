@@ -21,8 +21,10 @@
 
    Paths:
 
-     shipped — the slide settings as they ship (this checks what they are);
-     cut     — the same slide with the animation removed, the floor.
+     shipped — the slide settings as they ship, which is a cut: this is what a
+               church sees on first launch;
+     fade    — the same advance behind the 0.5 s dissolve, as a control: the
+               reading has to see it, or none of these numbers mean anything.
 
    Run: npm run verify:slide-stage-latency   (needs a build in dist/)
 
@@ -104,6 +106,11 @@ const pageReady = (pattern, selector, timeoutMs = 60000) => until(async () => {
    screen as the new take. */
 const MARKER = 'Latency slide alpha';
 const markerFor = (label, run) => `${MARKER} ${label} ${run}`;
+
+/* The duration the slide settings keep for a dissolve — the look they shipped
+   with until the default moved to a cut, and the control this check fades
+   through. */
+const FADE_SECONDS = 0.5;
 
 /** The scene the presentation panel builds, with whatever fx it is set to. */
 const projectSlide = (fx, marker) => `(() => {
@@ -215,8 +222,8 @@ async function main() {
     shipped ? `slide ${shipped.slide.transitionType} ${shipped.slide.duration}s, verse ${shipped.text.transitionType} ${shipped.text.duration}s` : 'no reading',
   );
   check(
-    'a slide ships with a dissolve, and it is not the verse fade',
-    shipped?.slide?.transitionType === 'fade',
+    'a slide ships with a cut',
+    shipped?.slide?.transitionType === 'cut',
     shipped ? `${shipped.slide.transitionType} ${shipped.slide.duration}s` : 'no reading',
   );
 
@@ -238,10 +245,10 @@ async function main() {
 
   await wait(1200);
 
-  const runs = { shipped: [], cut: [] };
+  const runs = { shipped: [], fade: [] };
   const paths = [
     { key: 'shipped', label: 'shipped slide default', fx: null, times: 3 },
-    { key: 'cut', label: 'cut', fx: { transitionType: 'cut', duration: 0 }, times: 3 },
+    { key: 'fade', label: `fade ${FADE_SECONDS}s`, fx: { transitionType: 'fade', duration: FADE_SECONDS }, times: 3 },
   ];
 
   for (const path of paths) {
@@ -277,52 +284,55 @@ async function main() {
   const stageOf = (key) => times(runs[key], (r) => r.stage.visible);
   const shippedDisplay = displayOf('shipped');
   const shippedStage = stageOf('shipped');
-  const cutDisplay = displayOf('cut');
-  const cutStage = stageOf('cut');
-  const shippedFadeMs = (Number(shipped?.slide?.duration) || 0) * 1000;
-  const fadeFloor = shippedFadeMs * 0.9;
+  const fadeDisplay = displayOf('fade');
+  const fadeStage = stageOf('fade');
+  const fadeFloor = FADE_SECONDS * 1000 * 0.9;
 
   check(
-    'a cut slide is fully visible inside 250 ms of the projection',
-    cutDisplay.length > 0 && median(cutDisplay) <= 250,
-    cutDisplay.length ? `median ${median(cutDisplay)} ms, worst ${Math.max(...cutDisplay)} ms` : 'no reading',
+    'a slide advance is fully visible inside 250 ms of the projection',
+    shippedDisplay.length > 0 && median(shippedDisplay) <= 250,
+    shippedDisplay.length ? `median ${median(shippedDisplay)} ms, worst ${Math.max(...shippedDisplay)} ms` : 'no reading',
   );
   check(
-    'the shipped slide dissolve is what the screen waits for',
-    shippedDisplay.length > 0 && median(shippedDisplay) >= fadeFloor,
-    shippedDisplay.length
-      ? `median ${median(shippedDisplay)} ms against ${fadeFloor} ms of dissolve`
+    'the stage has the advance at that same moment',
+    shippedStage.length > 0 && median(shippedStage) <= 250,
+    shippedStage.length ? `median ${median(shippedStage)} ms, worst ${Math.max(...shippedStage)} ms` : 'no reading',
+  );
+  /* The control: a dissolve has to read as late, or a probe that stopped at the
+     DOM commit would call every advance instant and the numbers above would
+     mean nothing. */
+  check(
+    `the measurement sees a ${FADE_SECONDS}s dissolve as late, not instant`,
+    fadeDisplay.length > 0 && median(fadeDisplay) >= fadeFloor,
+    fadeDisplay.length
+      ? `median ${median(fadeDisplay)} ms against ${fadeFloor} ms of dissolve`
       : 'no reading',
   );
   check(
-    'the shipped slide dissolve is slower than the budget a cut is held to',
-    shippedDisplay.length > 0 && median(shippedDisplay) > 250,
-    shippedDisplay.length ? `${median(shippedDisplay)} ms against a 250 ms budget` : 'no reading',
-  );
-  check(
-    'the stage shows a cut slide as fast as the audience display',
-    cutStage.length > 0 && median(cutStage) <= 250,
-    cutStage.length ? `median ${median(cutStage)} ms, worst ${Math.max(...cutStage)} ms` : 'no reading',
+    'that dissolve is longer than the budget the shipped path is held to',
+    fadeDisplay.length > 0 && median(fadeDisplay) > 250,
+    fadeDisplay.length ? `${median(fadeDisplay)} ms against a 250 ms budget` : 'no reading',
   );
   /* The stage's slide zone re-keys the incoming slide instead of cross-fading
      the cell, so an advance there paints at once however the slides are set —
      measured, not assumed: this is the difference between the two screens. */
   check(
     'the stage paints a slide advance without waiting out the dissolve',
-    shippedStage.length > 0 && median(shippedStage) <= 250,
-    shippedStage.length
-      ? `median ${median(shippedStage)} ms, against ${median(shippedDisplay)} ms on the audience display`
+    fadeStage.length > 0 && median(fadeStage) <= 250,
+    fadeStage.length
+      ? `median ${median(fadeStage)} ms, against ${median(fadeDisplay)} ms on the audience display`
       : 'no reading',
   );
 
   fs.writeFileSync(path.join(OUT, 'timings.json'), JSON.stringify({
     marker: MARKER,
     shippedSettings: shipped,
+    fadeSeconds: FADE_SECONDS,
     medians: {
       displayShipped: shippedDisplay.length ? median(shippedDisplay) : null,
-      displayCut: cutDisplay.length ? median(cutDisplay) : null,
+      displayFade: fadeDisplay.length ? median(fadeDisplay) : null,
       stageShipped: shippedStage.length ? median(shippedStage) : null,
-      stageCut: cutStage.length ? median(cutStage) : null,
+      stageFade: fadeStage.length ? median(fadeStage) : null,
     },
     runs,
   }, null, 2));
