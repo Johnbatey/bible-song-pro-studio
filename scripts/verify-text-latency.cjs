@@ -11,21 +11,19 @@
    The reading is the same probe, with the same meaning of "visible": every
    layer from the verse up to the program surface at full opacity, none of them
    running an opacity animation. That matters more here than anywhere else,
-   because a verse take is *supposed* to animate: the fx settings' default is a
-   fade of 0.8 s, and a reading taken at the DOM commit would report the take as
-   arriving in 20 ms while the operator sat looking at an empty screen for the
-   best part of a second.
+   because a verse take is the one that carries an animation: under a fade the
+   verse is in the DOM in single-digit milliseconds and unreadable for the whole
+   of the dissolve, which a reading taken at the commit reports as instant.
 
    So it measures both paths:
 
-     default — the shipped fx settings, a 0.8 s fade, which is what a church
-               sees on first launch;
-     cut     — the same take with the animation removed, which is the pipeline
-               alone.
+     shipped — whatever the fx settings default to, which is now a cut: this is
+               what a church sees on first launch;
+     fade    — the same take behind a 0.8 s fade, as a control: the reading has
+               to see that dissolve, or none of these numbers can be trusted.
 
-   The difference between them is the answer to "is the wait the animation or
-   the app?", and the walls below are set on the cut path, where the app's own
-   work is all there is to measure.
+   The walls below are set on the shipped path, where the app's own work is all
+   there is to measure.
 
    Run: npm run verify:text-latency   (needs a build in dist/)
 
@@ -57,8 +55,10 @@ for (const page of ['index.html', 'audience-display.html']) {
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-text-latency-'));
 app.setPath('userData', profile);
 
-/* The shipped default, and the number the settings panel calls a fade. */
-const DEFAULT_FADE_SECONDS = 0.8;
+/* The duration the fx settings keep for a fade — the look the shipped default
+   used to apply to every verse take, and the control this check dissolves
+   through. */
+const FADE_SECONDS = 0.8;
 
 require(path.resolve(__dirname, '../src/electron/main.cjs'));
 
@@ -230,10 +230,10 @@ async function main() {
     throw new Error('the Bible panel never listed a verse');
   }
 
-  const runs = { default: [], cut: [] };
+  const runs = { shipped: [], fade: [] };
   const paths = [
-    { key: 'default', label: `default fade ${DEFAULT_FADE_SECONDS}s`, settings: null, times: 3 },
-    { key: 'cut', label: 'cut', settings: '{ transitionType: \'cut\', duration: 0 }', times: 3 },
+    { key: 'shipped', label: 'shipped default', settings: null, times: 3 },
+    { key: 'fade', label: `fade ${FADE_SECONDS}s`, settings: `{ transitionType: 'fade', duration: ${FADE_SECONDS} }`, times: 3 },
   ];
 
   for (const path of paths) {
@@ -262,43 +262,49 @@ async function main() {
   const appliedOf = (key) => runs[key].map((r) => r.applied);
   const transportOf = (key) => runs[key].map((r) => r.transport).filter((ms) => typeof ms === 'number');
 
-  const cut = visibleOf('cut');
-  const fade = visibleOf('default');
-  const fadeFloor = DEFAULT_FADE_SECONDS * 1000 * 0.9;
+  const shipped = visibleOf('shipped');
+  const fade = visibleOf('fade');
+  const fadeFloor = FADE_SECONDS * 1000 * 0.9;
 
   check(
-    'a cut verse is fully visible inside 250 ms of the click',
-    cut.length > 0 && median(cut) <= 250,
-    cut.length ? `median ${median(cut)} ms, worst ${Math.max(...cut)} ms` : 'no reading',
+    'a verse take is fully visible inside 250 ms of the click',
+    shipped.length > 0 && median(shipped) <= 250,
+    shipped.length ? `median ${median(shipped)} ms, worst ${Math.max(...shipped)} ms` : 'no reading',
   );
   check(
     'the verse is pushed to the display at once',
-    transportOf('cut').length > 0 && median(transportOf('cut')) <= 50,
-    transportOf('cut').length ? `median ${median(transportOf('cut'))} ms` : 'no reading',
+    transportOf('shipped').length > 0 && median(transportOf('shipped')) <= 50,
+    transportOf('shipped').length ? `median ${median(transportOf('shipped'))} ms` : 'no reading',
   );
   check(
     'the verse is in the display DOM well before it is readable',
-    appliedOf('cut').length > 0 && median(appliedOf('cut')) <= 150,
-    appliedOf('cut').length ? `median ${median(appliedOf('cut'))} ms` : 'no reading',
+    appliedOf('shipped').length > 0 && median(appliedOf('shipped')) <= 150,
+    appliedOf('shipped').length ? `median ${median(appliedOf('shipped'))} ms` : 'no reading',
   );
-  /* The point of the whole harness: with the shipped fade, the wait is the
-     animation. If this ever stops being true the numbers above are wrong. */
+  /* The control: a dissolve has to read as late, or a probe that stopped at the
+     DOM commit would call every take instant and the numbers above would mean
+     nothing. */
   check(
-    `the shipped ${DEFAULT_FADE_SECONDS}s fade is what the operator waits for`,
+    `the measurement sees a ${FADE_SECONDS}s fade as late, not instant`,
     fade.length > 0 && median(fade) >= fadeFloor,
     fade.length
       ? `median ${median(fade)} ms against ${fadeFloor} ms of fade` +
-        (runs.default.length ? `, DOM at ${median(appliedOf('default'))} ms` : '')
+        (runs.fade.length ? `, DOM at ${median(appliedOf('fade'))} ms` : '')
       : 'no reading',
+  );
+  check(
+    'that fade is longer than the budget the shipped path is held to',
+    fade.length > 0 && median(fade) > 250,
+    fade.length ? `${median(fade)} ms against a 250 ms budget` : 'no reading',
   );
 
   fs.writeFileSync(path.join(OUT, 'timings.json'), JSON.stringify({
     verse: { marker: verse.marker, text: verse.text },
-    defaultFadeSeconds: DEFAULT_FADE_SECONDS,
+    fadeSeconds: FADE_SECONDS,
     medians: {
-      default: fade.length ? median(fade) : null,
-      cut: cut.length ? median(cut) : null,
-      applied: appliedOf('cut').length ? median(appliedOf('cut')) : null,
+      shipped: shipped.length ? median(shipped) : null,
+      fade: fade.length ? median(fade) : null,
+      applied: appliedOf('shipped').length ? median(appliedOf('shipped')) : null,
     },
     runs,
   }, null, 2));

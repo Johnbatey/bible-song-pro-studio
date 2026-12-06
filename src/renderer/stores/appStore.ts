@@ -919,8 +919,14 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   openThemeStudio: (options) => set({ isThemeStudioOpen: true, themeStudioInitialOptions: options || null }),
   closeThemeStudio: () => set({ isThemeStudioOpen: false, themeStudioInitialOptions: null }),
 
+  /* A verse take cuts by default. Fading it in is a look an operator can ask
+     for, but as a default it meant the screen stayed empty for most of a
+     second after the text was already in the DOM — measured at 853 ms from the
+     click to something readably on the display, against 42 ms as a cut, with
+     the push costing 3 ms either way. The duration is kept for when a fade is
+     chosen. */
   fxSettings: {
-    transitionType: 'fade',
+    transitionType: 'cut',
     duration: 0.8,
     animateBackground: false,
     stageDisplayFxEnabled: true,
