@@ -172,3 +172,4 @@ jobs:
           run_window_check scripts/verify-text-latency.cjs
           run_window_check scripts/verify-slide-stage-latency.cjs
           run_window_check scripts/verify-bible-search.cjs
+          run_window_check scripts/verify-fx-migration.cjs
