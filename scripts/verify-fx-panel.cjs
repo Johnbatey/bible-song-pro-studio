@@ -16,10 +16,9 @@
    panel from each surface's own fx button, and drives the controls the way an
    operator does:
 
-     Scripture — the fx button in the Bible dock; its panel is the one whose
-                 badge reads Bible;
+     Scripture — the fx button in the Bible dock, panel badge Bible;
      Slides    — the fx button on an open project in the Pro Slides dock,
-                 whose panel badge reads Slides.
+                 panel badge Slides.
 
    In each: cut ships, no slider; choose a fade/dissolve and the slider comes
    back at the shipped fade; move it; double-click it; read the store and the
@@ -86,29 +85,29 @@ const operatorReady = () => until(async () => {
 }, 90000, 300);
 
 /* The panel is portalled to document.body at z-index 9999 with one <select> in
-   it. The badge names the surface it is attached to, which is how the two
-   "Animation FX" buttons (Bible and Songs) are told apart. */
-const FX_PANEL = (badge) => `(() => {
-  const badgeText = ${JSON.stringify(badge)};
-  const panels = Array.from(document.body.children).filter((el) =>
-    el instanceof HTMLElement
-    && el.style.position === 'fixed'
-    && el.style.zIndex === '9999'
-    && el.querySelector('select'));
-  const panel = panels.find((el) => Array.from(el.querySelectorAll('span'))
-    .some((s) => (s.textContent || '').trim() === badgeText));
+   it — the only such thing in this flow, since the check closes it between
+   surfaces. Every snippet below finds it the same way. */
+const PANEL = `Array.from(document.body.children).find((el) =>
+  el instanceof HTMLElement
+  && el.style.position === 'fixed'
+  && el.style.zIndex === '9999'
+  && el.querySelector('select'))`;
+
+/** What the panel is drawing: its surface badge, the selected transition, and
+    the duration slider's presence, value and printed number. */
+const READ_PANEL = `(() => {
+  const panel = ${PANEL};
   if (!panel) return null;
   const range = panel.querySelector('input[type="range"]');
   const select = panel.querySelector('select');
-  const header = Array.from(panel.querySelectorAll('span'))
-    .map((s) => (s.textContent || '').trim())
-    .find((text) => text.endsWith('s') && text.length <= 5 && !Number.isNaN(parseFloat(text))) || null;
+  const spans = Array.from(panel.querySelectorAll('span'))
+    .map((el) => (el.textContent || '').trim());
   return {
-    badge: badgeText,
+    badge: spans.find((text) => ['Bible', 'Songs', 'Slides'].includes(text)) || null,
     type: select ? select.value : null,
     hasSlider: Boolean(range),
     sliderValue: range ? Number(range.value) : null,
-    header,
+    header: spans.find((text) => /^[0-9.]+s$/.test(text)) || null,
     text: (panel.textContent || '').replace(/\\s+/g, ' ').trim(),
     note: (panel.textContent || '').includes('content arrives at once'),
     durationLabel: Array.from(panel.querySelectorAll('label'))
@@ -116,7 +115,7 @@ const FX_PANEL = (badge) => `(() => {
   };
 })()`;
 
-const readingOf = (win, badge) => run(win, FX_PANEL(badge));
+const readPanel = (win) => run(win, READ_PANEL);
 
 /* Both surfaces' settings straight from the store the panel renders from. */
 const SETTINGS = `(() => {
@@ -126,182 +125,149 @@ const SETTINGS = `(() => {
 })()`;
 
 /** A fresh profile opens on the welcome canvas; the docks are opened the way a
-    first-launch operator opens them. */
-async function ensureDock(win, tabName, chipName) {
+    first-launch operator opens them. A dock the restored layout already has is
+    brought forward by its tab; one it does not is opened from the DOCKS menu. */
+async function ensureDock(win, tabName) {
   await run(win, `(() => {
     const restore = document.querySelector('[data-testid="dock-empty"] .dock-empty__chip--primary');
-    if (restore) { restore.click(); return 'default layout'; }
-    return 'already open';
+    if (restore) restore.click();
+    return true;
   })()`);
   await wait(900);
-  const tabbed = await run(win, `(() => {
+
+  const byTab = `(() => {
     const tab = Array.from(document.querySelectorAll('.dv-tab'))
       .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
-    if (tab) { tab.click(); return true; }
-    const chip = Array.from(document.querySelectorAll('.dock-empty__chip'))
-      .find((el) => (el.textContent || '').trim() === ${JSON.stringify(chipName)});
-    if (!chip) return false;
-    chip.click();
-    return 'chip';
-  })()`);
-  if (tabbed) {
-    await wait(700);
-    return run(win, `(() => {
-      const tab = Array.from(document.querySelectorAll('.dv-tab'))
-        .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
-      if (!tab) return false;
-      tab.click();
-      return true;
-    })()`);
-  }
-  /* Not in the restored layout: open it from the DOCKS menu, as the operator
-     would, then bring its tab forward. */
+    if (!tab) return false;
+    tab.click();
+    return true;
+  })()`;
+
+  if (await run(win, byTab)) return true;
+
   await run(win, `(() => {
     const menu = document.querySelector('.titlebar-workspace-btn');
     if (menu) menu.click();
     return Boolean(menu);
   })()`);
   await wait(400);
-  const fromMenu = await run(win, `(() => {
+  const opened = await run(win, `(() => {
     const item = Array.from(document.querySelectorAll('.workspace-dock-dropdown button'))
       .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
     if (!item) return false;
     item.click();
     return true;
   })()`);
-  if (!fromMenu) return false;
+  if (!opened) return false;
   await wait(900);
-  return run(win, `(() => {
-    const tab = Array.from(document.querySelectorAll('.dv-tab'))
-      .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
-    if (!tab) return false;
-    tab.click();
+  return run(win, byTab);
+}
+
+/** Open the surface's fx button and wait for the panel it draws. */
+async function openPanel(win, buttonTitle) {
+  const clicked = await run(win, `(() => {
+    const button = document.querySelector('button[title=${JSON.stringify(buttonTitle)}]');
+    if (!button) return false;
+    button.click();
     return true;
   })()`);
+  if (!clicked) return null;
+  return until(() => readPanel(win), 8000, 100);
 }
 
-/** Open every fx button on the surface and read the panel that carries its badge. */
-async function openPanel(win, buttonTitle, badge) {
-  const clicked = await run(win, `(() => {
-    const buttons = Array.from(document.querySelectorAll('button[title=${JSON.stringify(buttonTitle)}]'));
-    buttons.forEach((el) => el.click());
-    return buttons.length;
-  })()`);
-  if (!clicked) return { clicked: 0, panel: null };
-  const panel = await until(() => readingOf(win, badge), 8000, 100);
-  return { clicked, panel };
-}
-
-/** Pick a transition from the panel's select, as choosing one does. */
-const CHOOSE = (badge, type) => `(() => {
-  const panels = Array.from(document.body.children).filter((el) =>
-    el instanceof HTMLElement && el.style.zIndex === '9999' && el.querySelector('select'));
-  const panel = panels.find((el) => Array.from(el.querySelectorAll('span'))
-    .some((s) => (s.textContent || '').trim() === ${JSON.stringify(badge)}));
-  if (!panel) return false;
-  const select = panel.querySelector('select');
+/** Choose a transition in the panel's select, as picking one does. */
+const choose = (win, type) => run(win, `(() => {
+  const panel = ${PANEL};
+  const select = panel && panel.querySelector('select');
+  if (!select) return false;
   const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
   setter.call(select, ${JSON.stringify(type)});
   select.dispatchEvent(new Event('change', { bubbles: true }));
   return true;
-})()`;
+})()`);
 
-/** Move the slider, then double-click it: the two gestures a reset is judged by. */
-const MOVE_SLIDER = (badge, value) => `(() => {
-  const panels = Array.from(document.body.children).filter((el) =>
-    el instanceof HTMLElement && el.style.zIndex === '9999' && el.querySelector('select'));
-  const panel = panels.find((el) => Array.from(el.querySelectorAll('span'))
-    .some((s) => (s.textContent || '').trim() === ${JSON.stringify(badge)}));
+/** Move the slider, or double-click it: the two gestures a reset is judged by. */
+const sliderGesture = (win, gesture) => run(win, `(() => {
+  const panel = ${PANEL};
   const range = panel && panel.querySelector('input[type="range"]');
   if (!range) return false;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  setter.call(range, ${JSON.stringify(String(value))});
-  range.dispatchEvent(new Event('input', { bubbles: true }));
-  return true;
-})()`;
-
-const DOUBLE_CLICK_SLIDER = (badge) => `(() => {
-  const panels = Array.from(document.body.children).filter((el) =>
-    el instanceof HTMLElement && el.style.zIndex === '9999' && el.querySelector('select'));
-  const panel = panels.find((el) => Array.from(el.querySelectorAll('span'))
-    .some((s) => (s.textContent || '').trim() === ${JSON.stringify(badge)}));
-  const range = panel && panel.querySelector('input[type="range"]');
-  if (!range) return false;
-  range.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window }));
-  return true;
-})()`;
-
-const closePanels = (win) => run(win, `(() => {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  ${gesture === 'move'
+    ? `const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(range, '2.5');
+  range.dispatchEvent(new Event('input', { bubbles: true }));`
+    : `range.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, view: window }));`}
   return true;
 })()`);
+
+const closePanel = (win) => run(win, `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
 
 /**
  * One surface's whole story: cut has no slider, a fade brings it back at the
  * shipped duration, the slider moves, and a double-click puts it back.
  */
-async function checkSurface(win, label, badge, buttonTitle, fadeType, shippedSeconds) {
-  const opened = await openPanel(win, buttonTitle, badge);
-  check(`the ${label} FX panel opens from its own button`, Boolean(opened.panel), `${opened.clicked} button(s)`);
-  if (!opened.panel) return;
-  const cutPanel = opened.panel;
-  check(
-    `the ${label} panel opens on Cut as a fresh profile ships`,
-    cutPanel.type === 'cut',
-    cutPanel.type || 'no transition read',
-  );
-  check(
-    `with Cut selected the ${label} panel draws no duration slider`,
-    !cutPanel.hasSlider && !cutPanel.durationLabel,
-    `range ${cutPanel.hasSlider ? 'present' : 'absent'}, Duration label ${cutPanel.durationLabel ? 'present' : 'absent'}`,
-  );
-  check(
-    `the ${label} panel says a cut arrives at once instead`,
-    cutPanel.note,
-    cutPanel.text.slice(0, 90),
-  );
+async function checkSurface(win, label, badge, buttonTitle, storeKey, shippedSeconds) {
+  try {
+    const cutPanel = await openPanel(win, buttonTitle);
+    check(`the ${label} FX panel opens from its own button`, Boolean(cutPanel), `badge ${cutPanel ? cutPanel.badge : 'none'}`);
+    if (!cutPanel) return;
+    check(`the button opens the ${label} panel`, cutPanel.badge === badge, `badge ${cutPanel.badge}`);
+    check(
+      `the ${label} panel opens on Cut as a fresh profile ships`,
+      cutPanel.type === 'cut',
+      cutPanel.type || 'no transition read',
+    );
+    check(
+      `with Cut selected the ${label} panel draws no duration slider`,
+      !cutPanel.hasSlider && !cutPanel.durationLabel,
+      `range ${cutPanel.hasSlider ? 'present' : 'absent'}, Duration label ${cutPanel.durationLabel ? 'present' : 'absent'}`,
+    );
+    check(
+      `the ${label} panel says a cut arrives at once instead`,
+      cutPanel.note,
+      cutPanel.text.slice(0, 90),
+    );
 
-  await run(win, CHOOSE(badge, fadeType));
-  const faded = await until(async () => {
-    const panel = await readingOf(win, badge);
-    return panel && panel.hasSlider ? panel : null;
-  }, 5000, 100);
-  check(`choosing a fade brings the ${label} duration slider back`, Boolean(faded));
-  if (!faded) return;
-  check(
-    `that slider starts at the shipped ${label} fade, ${shippedSeconds} s`,
-    faded.sliderValue === shippedSeconds && faded.header === `${shippedSeconds.toFixed(1)}s`,
-    `slider ${faded.sliderValue}, panel shows ${faded.header}`,
-  );
+    /* On Slides the option is named Dissolve; its value is the same 'fade'. */
+    await choose(win, 'fade');
+    const faded = await until(async () => {
+      const panel = await readPanel(win);
+      return panel && panel.hasSlider ? panel : null;
+    }, 5000, 100);
+    check(`choosing a fade brings the ${label} duration slider back`, Boolean(faded));
+    if (!faded) return;
+    check(
+      `that slider starts at the shipped ${label} fade, ${shippedSeconds} s`,
+      faded.sliderValue === shippedSeconds && faded.header === `${shippedSeconds.toFixed(1)}s`,
+      `slider ${faded.sliderValue}, panel shows ${faded.header}`,
+    );
 
-  await run(win, MOVE_SLIDER(badge, 2.5));
-  const moved = await until(async () => {
-    const value = await readingOf(win, badge);
-    return value && value.sliderValue === 2.5 ? value : null;
-  }, 5000, 100);
-  const settingsAfterMove = await run(win, SETTINGS);
-  const movedStore = badge === 'Slides' ? settingsAfterMove.slide : settingsAfterMove.verse;
-  check(
-    `moving the ${label} slider sets its duration`,
-    Boolean(moved) && movedStore.duration === 2.5,
-    moved ? `slider ${moved.sliderValue}, store ${movedStore.duration}s` : 'the slider never moved',
-  );
+    await sliderGesture(win, 'move');
+    const moved = await until(async () => {
+      const panel = await readPanel(win);
+      return panel && panel.sliderValue === 2.5 ? panel : null;
+    }, 5000, 100);
+    const movedStore = (await run(win, SETTINGS))[storeKey];
+    check(
+      `moving the ${label} slider sets its duration`,
+      Boolean(moved) && movedStore.duration === 2.5,
+      moved ? `slider ${moved.sliderValue}, store ${movedStore.duration}s` : 'the slider never moved',
+    );
 
-  await run(win, DOUBLE_CLICK_SLIDER(badge));
-  const reset = await until(async () => {
-    const value = await readingOf(win, badge);
-    return value && value.sliderValue === shippedSeconds ? value : null;
-  }, 5000, 100);
-  const settingsAfterReset = await run(win, SETTINGS);
-  const resetStore = badge === 'Slides' ? settingsAfterReset.slide : settingsAfterReset.verse;
-  check(
-    `a double-click resets the ${label} slider to the shipped ${shippedSeconds} s`,
-    Boolean(reset) && resetStore.duration === shippedSeconds && reset.header === `${shippedSeconds.toFixed(1)}s`,
-    reset ? `slider ${reset.sliderValue}, panel shows ${reset.header}, store ${resetStore.duration}s` : 'the slider never reset',
-  );
-
-  await closePanels(win);
-  await wait(300);
+    await sliderGesture(win, 'dblclick');
+    const reset = await until(async () => {
+      const panel = await readPanel(win);
+      return panel && panel.sliderValue === shippedSeconds ? panel : null;
+    }, 5000, 100);
+    const resetStore = (await run(win, SETTINGS))[storeKey];
+    check(
+      `a double-click resets the ${label} slider to the shipped ${shippedSeconds} s`,
+      Boolean(reset) && resetStore.duration === shippedSeconds && reset.header === `${shippedSeconds.toFixed(1)}s`,
+      reset ? `slider ${reset.sliderValue}, panel shows ${reset.header}, store ${resetStore.duration}s` : 'the slider never reset',
+    );
+  } finally {
+    await closePanel(win);
+    await wait(300);
+  }
 }
 
 const DECK_TITLE = 'FX panel deck';
@@ -309,7 +275,7 @@ const DECK_TITLE = 'FX panel deck';
 /** A deck of the shape the Pro Slides page 1 lists, so its card can be opened. */
 const ADD_DECK = `(() => {
   const state = window.__BSP_TEST__.store.getState();
-  const deck = {
+  state.addPresentationDeck({
     id: 'fx-panel-deck',
     title: ${JSON.stringify(DECK_TITLE)},
     slides: [{
@@ -328,8 +294,7 @@ const ADD_DECK = `(() => {
     }],
     createdAt: Date.now(),
     updatedAt: Date.now(),
-  };
-  state.addPresentationDeck(deck);
+  });
   return true;
 })()`;
 
@@ -345,12 +310,12 @@ async function main() {
     shipped ? `verse ${shipped.verse.type} ${shipped.verse.duration}s, slide ${shipped.slide.type} ${shipped.slide.duration}s` : 'no reading',
   );
 
-  check('the Bible dock opens', Boolean(await ensureDock(win, 'Bible', 'Bible')));
+  check('the Bible dock opens', Boolean(await ensureDock(win, 'Bible')));
   await wait(700);
-  await checkSurface(win, 'Scripture', 'Bible', 'Animation FX', 'fade', 0.8);
+  await checkSurface(win, 'Scripture', 'Bible', 'Animation FX', 'verse', 0.8);
 
   await run(win, ADD_DECK);
-  check('the Pro Slides dock opens', Boolean(await ensureDock(win, 'Pro Slides', 'Pro Slides')));
+  check('the Pro Slides dock opens', Boolean(await ensureDock(win, 'Pro Slides')));
   const card = await until(() => run(win, `(() => {
     const el = Array.from(document.querySelectorAll('div[draggable="true"]'))
       .find((node) => (node.textContent || '').includes(${JSON.stringify(DECK_TITLE)}));
@@ -361,7 +326,7 @@ async function main() {
   check('a project opens onto its slides page', Boolean(card));
   if (card) {
     await wait(700);
-    await checkSurface(win, 'Slides', 'Slides', 'Slide Animation FX', 'fade', 0.5);
+    await checkSurface(win, 'Slides', 'Slides', 'Slide Animation FX', 'slide', 0.5);
   }
 
   if (failures.length > 0) {
