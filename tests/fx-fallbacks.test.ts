@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveFxTransition } from '../src/renderer/utils/fxTransition';
 
@@ -10,33 +10,58 @@ import { resolveFxTransition } from '../src/renderer/utils/fxTransition';
    the fades are a look an operator chooses. The defaults were moved one by one,
    but the fallbacks used when a settings object is missing kept saying fade —
    PresentationPanel 0.5 s, useStageSync 0.4 s, projectScene, the queue, the
-   stage's boot state. Each of those is a path where the old delay comes back
-   without any setting saying so, and none of them show up in a store default.
+   stage's boot state, StageZones' last-resort transition. Each of those is a
+   path where the old delay comes back without any setting saying so, and none
+   of them show up in a store default.
 
    So the rule is enforced where the mistake is made: on the source. Every
    fallback that picks a transition names a cut (resolveFxTransition included,
    which covers a surface holding no transition at all), and the checked-in
-   settings defaults are cuts. A chosen fade is still fine — an explicit
-   `transition: { type: 'fade', duration: 0.15 }` on a scene is a look, not a
-   fallback — which is why these patterns target the fallback spellings only.
+   settings defaults are cuts. A fade is caught in either spelling — the settings
+   spelling (`transitionType: 'fade'`) and the plain default object a scene uses
+   (`{ type: 'fade', duration: 0.4 }`), including where the object is spread over
+   several lines.
+
+   A chosen fade is still fine: the cards that appear with a deliberate 0.15 s
+   fade take the explicit exemption below, which has to say why. A look someone
+   asked for is not a stand-in for a setting, and the exemption is per line so it
+   cannot cover the next fallback written into the same file.
    ========================================================================= */
 
 const ROOT = process.cwd();
 const SCANNED = ['src/renderer', 'src/stage'];
 
-/** A fade chosen as a fallback for a missing value, in any of its spellings. */
+/** A fade where a transition is being chosen, in any of its spellings. */
 const BANNED: { name: string; pattern: RegExp }[] = [
-  { name: "transitionType || 'fade'", pattern: /\btransitionType\s*\|\|\s*['"]fade['"]/ },
-  { name: "transitionType ?? 'fade'", pattern: /\btransitionType\s*\?\?\s*['"]fade['"]/ },
-  { name: "type: ... || 'fade'", pattern: /\btype\s*:[^,\n]*\|\|\s*['"]fade['"]/ },
-  { name: "transitionType: 'fade' (a default object)", pattern: /\btransitionType\s*:\s*['"]fade['"]/ },
+  { name: "transitionType || 'fade'", pattern: /\btransitionType\s*\|\|\s*['"]fade['"]/g },
+  { name: "transitionType ?? 'fade'", pattern: /\btransitionType\s*\?\?\s*['"]fade['"]/g },
+  { name: "type: ... || 'fade'", pattern: /\btype\s*:[^,\n]*\|\|\s*['"]fade['"]/g },
+  { name: "transitionType: 'fade' (a default object)", pattern: /\btransitionType\s*:\s*['"]fade['"]/g },
+  /* The plain object a scene carries, with its time: `{ type: 'fade', duration:
+     0.5 }`. Newlines between the members are covered, so a default written over
+     several lines is caught too. */
+  { name: "type: 'fade' with a duration (a default object)", pattern: /\btype\s*:\s*['"]fade['"]\s*,\s*duration\s*:/g },
 ];
 
-/* Files where a fade is genuinely the answer, with the reason. Keep this empty
-   unless something is a chosen look rather than a stand-in for a setting. */
-const ALLOWED: Record<string, string> = {};
-
-const ALLOWED_REASONS: { file: string; pattern: RegExp; why: string }[] = [];
+/* Fades that are chosen looks rather than a stand-in for a missing setting.
+   Every entry is a reason this line is not a fallback. */
+const ALLOWED_LINES: { file: string; pattern: RegExp; why: string }[] = [
+  {
+    file: 'src/renderer/components/BiblePanel.tsx',
+    pattern: /transition:\s*\{\s*type:\s*'fade',\s*duration:\s*0\.15\s*\}/,
+    why: 'a word-study card appears with a deliberate 150 ms fade — a chosen look, not a default',
+  },
+  {
+    file: 'src/renderer/components/LiveScripturePanel.tsx',
+    pattern: /transition:\s*\{\s*type:\s*'fade',\s*duration:\s*0\.15\s*\}/,
+    why: 'a newly detected verse is marked on the card with a deliberate 150 ms fade',
+  },
+  {
+    file: 'src/renderer/components/WordStudyCard.tsx',
+    pattern: /transition:\s*\{\s*type:\s*'fade',\s*duration:\s*0\.15\s*\}/,
+    why: 'the word-study card itself is shown with a deliberate 150 ms fade',
+  },
+];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -53,21 +78,36 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const files = SCANNED.flatMap((dir) => walk(resolve(ROOT, dir)));
 
-const offences = files.flatMap((file) => {
+interface Offence {
+  file: string;
+  line: number;
+  rule: string;
+  text: string;
+}
+
+function scanFile(file: string): Offence[] {
   const rel = relative(ROOT, file).split('\\').join('/');
-  if (ALLOWED[rel]) return [];
-  const lines = readFileSync(file, 'utf8').split('\n');
-  const found: { file: string; line: number; text: string; rule: string }[] = [];
-  lines.forEach((text, index) => {
-    if (ALLOWED_REASONS.some((entry) => entry.file === rel && entry.pattern.test(text))) return;
-    for (const rule of BANNED) {
-      if (rule.pattern.test(text)) {
-        found.push({ file: rel, line: index + 1, text: text.trim(), rule: rule.name });
-      }
+  const source = readFileSync(file, 'utf8');
+  const lines = source.split('\n');
+  const found: Offence[] = [];
+
+  for (const rule of BANNED) {
+    const pattern = new RegExp(rule.pattern.source, rule.pattern.flags);
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(source)) !== null) {
+      if (match[0].length === 0) break;
+      const line = source.slice(0, match.index).split('\n').length;
+      const text = lines[line - 1].trim();
+      const exempt = ALLOWED_LINES.some(
+        (entry) => entry.file === rel && (entry.pattern.test(lines[line - 1]) || entry.pattern.test(match![0])),
+      );
+      if (!exempt) found.push({ file: rel, line, rule: rule.name, text });
     }
-  });
+  }
   return found;
-});
+}
+
+const offences = files.flatMap(scanFile);
 
 describe('fx fallbacks', () => {
   it('scans the surfaces that decide a transition', () => {
@@ -75,11 +115,33 @@ describe('fx fallbacks', () => {
     expect(files.some((f) => f.endsWith('PresentationPanel.tsx'))).toBe(true);
     expect(files.some((f) => f.endsWith('useStageSync.ts'))).toBe(true);
     expect(files.some((f) => f.endsWith('fxTransition.ts'))).toBe(true);
+    expect(files.some((f) => f.endsWith('StageZones.tsx'))).toBe(true);
   });
 
   it('never falls back to a fade when the settings are missing', () => {
     const report = offences.map((o) => `${o.file}:${o.line} — ${o.rule}: ${o.text}`).join('\n');
     expect(report, `a fade is back as an fx fallback:\n${report}`).toBe('');
+  });
+
+  /* The rule has to read the source, not one shape of it: a fade default spread
+     over several lines, or the object sitting in the else of a ternary, is the
+     same mistake as `|| 'fade'`. */
+  it('catches both spellings on real text', () => {
+    const probe = `
+      const a = settings || { type: 'fade', duration: 0.5 };
+      const b = {
+        type: 'fade',
+        duration: 0.4,
+      };
+      const c = { transitionType: 'fade', duration: 0.8 };
+    `;
+    const hits = BANNED.flatMap((rule) => {
+      const pattern = new RegExp(rule.pattern.source, rule.pattern.flags);
+      return pattern.test(probe) ? [rule.name] : [];
+    });
+    /* Both spellings, including the object spread over several lines. */
+    expect(hits).toContain("transitionType: 'fade' (a default object)");
+    expect(hits).toContain("type: 'fade' with a duration (a default object)");
   });
 
   it('resolves a surface holding no transition to a cut, not a fade', () => {
@@ -107,16 +169,25 @@ describe('fx fallbacks', () => {
   });
 });
 
-/* The allowlist must not become a place to park a fade back. */
-describe('the allowlist', () => {
-  it('names only files that exist, and says why', () => {
-    for (const rel of Object.keys(ALLOWED)) {
-      expect(statSync(join(ROOT, dirname(rel))).isDirectory()).toBe(true);
-      expect(ALLOWED[rel].length).toBeGreaterThan(10);
-    }
-    for (const entry of ALLOWED_REASONS) {
-      expect(entry.why.length).toBeGreaterThan(10);
+/* The exemptions must not become a place to park a fade back. */
+describe('the fade exemptions', () => {
+  it('name files that exist, and say why', () => {
+    for (const entry of ALLOWED_LINES) {
       expect(statSync(resolve(ROOT, entry.file)).isFile()).toBe(true);
+      expect(entry.why.length).toBeGreaterThan(20);
+      /* An exemption that matches nothing is dead weight and hides the next
+         edit, so it has to match the line it was written for. */
+      const source = readFileSync(resolve(ROOT, entry.file), 'utf8');
+      expect(source.split('\n').some((line) => entry.pattern.test(line)), `${entry.file}: exemption matches no line`).toBe(true);
     }
+  });
+
+  it('only cover the chosen fades, never a fallback in the same file', () => {
+    const exemptedFiles = new Set(ALLOWED_LINES.map((entry) => entry.file));
+    const fallbackInExemptedFile = files
+      .filter((file) => exemptedFiles.has(relative(ROOT, file).split('\\').join('/')))
+      .flatMap(scanFile)
+      .map((o) => `${o.file}:${o.line} — ${o.rule}`);
+    expect(fallbackInExemptedFile.join('\n')).toBe('');
   });
 });
