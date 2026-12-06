@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../stores/appStore';
+import { SHIPPED_SLIDE_FX } from '../utils/fxDefaults';
 import { SlideCanvas } from './SlideCanvas';
 import { NativeSlideBoard, NATIVE_BOARD_W, slideElementsFor } from './NativeSlideBoard';
 import { useDeckPreview } from '../hooks/useDeckPreview';
@@ -198,9 +199,8 @@ export function PresentationPanel() {
   const setPreviewScene = useAppStore((s) => s.setPreviewScene);
   const isStudio = useAppStore((s) => s.display.mode) === 'studio';
   /* The fallback is the shipped look, not the one it replaced: a slide that
-     arrives here without settings must still cut. 0.5 s is what a chosen
-     dissolve would use. */
-  const slideFxSettings = useAppStore((s) => s.slideFxSettings) || { transitionType: 'cut', duration: 0.5, animateBackground: false };
+     arrives here without settings must still cut. */
+  const slideFxSettings = useAppStore((s) => s.slideFxSettings) || SHIPPED_SLIDE_FX;
 
   /* Page navigation state: null = Decks List (Page 1), string = Open Project View (Page 2) */
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);

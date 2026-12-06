@@ -12,6 +12,7 @@
    ========================================================================= */
 import { getEffectiveLayout, LAYOUTS, type StageLayout } from './layouts';
 import { defaultTheme, getLayoutTheme, loadLayoutId, loadTheme, type StageTheme } from './theme';
+import { SHIPPED_FX_TYPE } from '../renderer/utils/fxDefaults';
 
 export interface StageContent {
   id?: string;
@@ -88,7 +89,7 @@ export function initialStageState(): StageState {
     /* Before the first sync: the shipped look, so the stage never opens on a
        dissolve it is about to stop using. */
     fxAnimation: {
-      transitionType: 'cut',
+      transitionType: SHIPPED_FX_TYPE,
       duration: 0.4,
       animateBackground: false,
       stageDisplayFxEnabled: true,

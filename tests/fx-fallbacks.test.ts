@@ -2,6 +2,12 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveFxTransition } from '../src/renderer/utils/fxTransition';
+import {
+  SHIPPED_FADE_DURATIONS,
+  SHIPPED_FX_TYPE,
+  SHIPPED_SLIDE_FX,
+  SHIPPED_VERSE_FX,
+} from '../src/renderer/utils/fxDefaults';
 
 /* =========================================================================
    No fx fallback may name a fade again
@@ -31,12 +37,23 @@ import { resolveFxTransition } from '../src/renderer/utils/fxTransition';
 const ROOT = process.cwd();
 const SCANNED = ['src/renderer', 'src/stage'];
 
+/* The one module allowed to name the shipped transition: everything else reads
+   it from there, so a fallback cannot hold a look of its own. */
+const SHIPPED_CONSTANTS = 'src/renderer/utils/fxDefaults.ts';
+
 /** A fade where a transition is being chosen, in any of its spellings. */
-const BANNED: { name: string; pattern: RegExp }[] = [
+const BANNED: { name: string; pattern: RegExp; exceptFile?: string }[] = [
   { name: "transitionType || 'fade'", pattern: /\btransitionType\s*\|\|\s*['"]fade['"]/g },
   { name: "transitionType ?? 'fade'", pattern: /\btransitionType\s*\?\?\s*['"]fade['"]/g },
   { name: "type: ... || 'fade'", pattern: /\btype\s*:[^,\n]*\|\|\s*['"]fade['"]/g },
-  { name: "transitionType: 'fade' (a default object)", pattern: /\btransitionType\s*:\s*['"]fade['"]/g },
+  /* Any transition literal outside the shipped constants — a cut copied into a
+     fallback is the same duplication that let four copies drift to a fade, so
+     the look is only allowed to exist where it is defined. */
+  {
+    name: "transitionType: '<literal>' (shipped constants only)",
+    pattern: /\btransitionType\s*:\s*['"][a-z][a-z-]*['"]/g,
+    exceptFile: SHIPPED_CONSTANTS,
+  },
   /* The plain object a scene carries, with its time: `{ type: 'fade', duration:
      0.5 }`. Newlines between the members are covered, so a default written over
      several lines is caught too. */
@@ -92,6 +109,7 @@ function scanFile(file: string): Offence[] {
   const found: Offence[] = [];
 
   for (const rule of BANNED) {
+    if (rule.exceptFile === rel) continue;
     const pattern = new RegExp(rule.pattern.source, rule.pattern.flags);
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(source)) !== null) {
@@ -140,7 +158,7 @@ describe('fx fallbacks', () => {
       return pattern.test(probe) ? [rule.name] : [];
     });
     /* Both spellings, including the object spread over several lines. */
-    expect(hits).toContain("transitionType: 'fade' (a default object)");
+    expect(hits).toContain("transitionType: '<literal>' (shipped constants only)");
     expect(hits).toContain("type: 'fade' with a duration (a default object)");
   });
 
@@ -153,19 +171,45 @@ describe('fx fallbacks', () => {
       .toEqual({ type: 'fade', duration: 0.5, animateBackground: false });
   });
 
-  it('checks in the verse and slide defaults as cuts', () => {
-    const store = readFileSync(resolve(ROOT, 'src/renderer/stores/appStore.ts'), 'utf8');
-    for (const slice of ['fxSettings', 'slideFxSettings']) {
-      const block = store.slice(store.indexOf(`${slice}: {`));
-      const defaulted = /transitionType:\s*'(\w+)'/.exec(block.slice(0, 400));
-      expect(defaulted?.[1], `${slice} ships a ${defaulted?.[1] ?? 'missing'} transition`).toBe('cut');
-    }
+  it('keeps the shipped look in one place, and it is a cut', () => {
+    expect(SHIPPED_FX_TYPE).toBe('cut');
+    expect(SHIPPED_VERSE_FX).toEqual({
+      transitionType: 'cut',
+      duration: 0.8,
+      animateBackground: false,
+      stageDisplayFxEnabled: true,
+    });
+    expect(SHIPPED_SLIDE_FX).toEqual({
+      transitionType: 'cut',
+      duration: 0.5,
+      animateBackground: false,
+      stageDisplayFxEnabled: true,
+    });
+    /* The kept fade times are the old defaults, which is what the migration
+       compares profiles against. */
+    expect(SHIPPED_FADE_DURATIONS).toEqual({ verse: 0.8, slide: 0.5 });
   });
 
-  it('boots the stage on a cut too', () => {
+  it('has the store, the migration and the stage read those constants', () => {
+    const store = readFileSync(resolve(ROOT, 'src/renderer/stores/appStore.ts'), 'utf8');
+    expect(store).toContain('fxSettings: shippedVerseFx(),');
+    expect(store).toContain('slideFxSettings: shippedSlideFx(),');
+    expect(store).toContain('isOldDefault(saved.fxSettings, SHIPPED_FADE_DURATIONS.verse)');
+    expect(store).toContain('isOldDefault(saved.slideFxSettings, SHIPPED_FADE_DURATIONS.slide)');
+
     const stage = readFileSync(resolve(ROOT, 'src/stage/stage-state.ts'), 'utf8');
     const block = stage.slice(stage.indexOf('fxAnimation: {'));
-    expect(/transitionType:\s*'(\w+)'/.exec(block.slice(0, 200))?.[1]).toBe('cut');
+    expect(block.slice(0, 200)).toContain('transitionType: SHIPPED_FX_TYPE');
+  });
+
+  it('hides the duration while the shipped cut is selected, and resets to the shipped fade', () => {
+    const popover = readFileSync(resolve(ROOT, 'src/renderer/components/FxAnimationPopover.tsx'), 'utf8');
+    expect(popover).toContain('isSlidesMode ? SHIPPED_SLIDE_FX.duration : SHIPPED_VERSE_FX.duration');
+    expect(popover).toContain('const isCut = activeFxSettings.transitionType === SHIPPED_FX_TYPE;');
+    expect(popover).toMatch(/\{isCut \? \(/);
+    /* The dead 0.4 s reset the panel used to carry whatever the surface shipped. */
+    expect(popover).not.toMatch(/duration:\s*0\.4/);
+    expect(popover).not.toMatch(/reset to 0\.4s/);
   });
 });
 

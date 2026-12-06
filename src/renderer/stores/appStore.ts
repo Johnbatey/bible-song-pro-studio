@@ -10,6 +10,7 @@ import { createDefaultTheme } from '../utils/defaultTheme';
 import { parseBackgroundInfo } from '../utils/background';
 import { sanitizeForIpc } from '../utils/sanitize-ipc';
 import { mediaGenlock } from '../utils/mediaGenlock';
+import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE, shippedSlideFx, shippedVerseFx } from '../utils/fxDefaults';
 import { UNMEASURED_PASS_SECONDS } from '../utils/alert-ticker';
 import { setUiLocale as applyUiLocale, isUiLocale, detectUiLocale, type UiLocale } from '../../i18n';
 import { applyTypingFont } from '../utils/system-fonts';
@@ -628,10 +629,10 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const effectiveScene = scene.transition ? scene : {
       ...scene,
       transition: {
-        /* A scene pushed without a transition takes the shipped look, which is
-           a cut — the settings themselves already default to one. */
-        type: fxSettings?.transitionType || 'cut',
-        duration: fxSettings?.duration || 0.4,
+        /* A scene pushed without a transition takes the shipped look — the
+           settings themselves already default to one. */
+        type: fxSettings?.transitionType || SHIPPED_FX_TYPE,
+        duration: fxSettings?.duration || SHIPPED_FADE_DURATIONS.verse,
         easing: 'ease',
         animateBackground: fxSettings?.animateBackground ?? false,
       },
@@ -927,12 +928,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
      click to something readably on the display, against 42 ms as a cut, with
      the push costing 3 ms either way. The duration is kept for when a fade is
      chosen. */
-  fxSettings: {
-    transitionType: 'cut',
-    duration: 0.8,
-    animateBackground: false,
-    stageDisplayFxEnabled: true,
-  },
+  fxSettings: shippedVerseFx(),
   setFxSettings: (settings) =>
     set((s) => ({
       fxSettings: typeof settings === 'function' ? { ...s.fxSettings, ...settings(s.fxSettings) } : { ...s.fxSettings, ...settings },
@@ -943,12 +939,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
      projection and 43 ms as a cut. A dissolve is still a look to choose; it is
      no longer the one every deck starts on. The duration is kept for when it
      is chosen. */
-  slideFxSettings: {
-    transitionType: 'cut',
-    duration: 0.5,
-    animateBackground: false,
-    stageDisplayFxEnabled: true,
-  },
+  slideFxSettings: shippedSlideFx(),
   setSlideFxSettings: (settings) =>
     set((s) => ({
       slideFxSettings: typeof settings === 'function' ? { ...s.slideFxSettings, ...settings(s.slideFxSettings) } : { ...s.slideFxSettings, ...settings },
@@ -1336,13 +1327,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       fx!.animateBackground !== true;
 
     if (version < 2 && saved?.fxSettings && typeof saved.fxSettings === 'object') {
-      if (isOldDefault(saved.fxSettings, 0.8)) {
-        saved.fxSettings = { ...saved.fxSettings, transitionType: 'cut' };
+      if (isOldDefault(saved.fxSettings, SHIPPED_FADE_DURATIONS.verse)) {
+        saved.fxSettings = { ...saved.fxSettings, transitionType: SHIPPED_FX_TYPE };
       }
     }
     if (version < 3 && saved?.slideFxSettings && typeof saved.slideFxSettings === 'object') {
-      if (isOldDefault(saved.slideFxSettings, 0.5)) {
-        saved.slideFxSettings = { ...saved.slideFxSettings, transitionType: 'cut' };
+      if (isOldDefault(saved.slideFxSettings, SHIPPED_FADE_DURATIONS.slide)) {
+        saved.slideFxSettings = { ...saved.slideFxSettings, transitionType: SHIPPED_FX_TYPE };
       }
     }
     return persisted;

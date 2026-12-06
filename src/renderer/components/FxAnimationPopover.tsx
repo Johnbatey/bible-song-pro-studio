@@ -4,6 +4,7 @@ import { useAppStore } from '../stores/appStore';
 import type { FxTransitionType, FxAnimationSettings } from '../types';
 import { AppleToggle } from './AppleToggle';
 import { useDraggableModal } from '../hooks/useDraggableModal';
+import { SHIPPED_FX_TYPE, SHIPPED_SLIDE_FX, SHIPPED_VERSE_FX } from '../utils/fxDefaults';
 
 export interface FxAnimationPopoverProps {
   isOpen: boolean;
@@ -63,6 +64,11 @@ export function FxAnimationPopover({
   const setStoreSlideFx = useAppStore((s) => s.setSlideFxSettings);
 
   const activeFxSettings = customSettings || (isSlidesMode ? storeSlideFx : storeTextFx);
+  /* The shipped fade for the surface in front of the operator: a verse fades for
+     0.8 s, a slide advance for 0.5 s. The panel's reset is that number, not one
+     of its own, so "reset" and "what ships" are the same choice. */
+  const shippedFadeDuration = isSlidesMode ? SHIPPED_SLIDE_FX.duration : SHIPPED_VERSE_FX.duration;
+  const isCut = activeFxSettings.transitionType === SHIPPED_FX_TYPE;
   const handleUpdateSettings = (updates: Partial<FxAnimationSettings>) => {
     if (onCustomSettingsChange) {
       onCustomSettingsChange(updates);
@@ -260,7 +266,21 @@ export function FxAnimationPopover({
         </select>
       </div>
 
-      {/* Duration Slider */}
+      {/* Duration Slider — only while something is animated. A cut has no time
+          on it, so a slider here would suggest the screen waits for one; the
+          reset is the shipped fade for this surface. */}
+      {isCut ? (
+        <div
+          style={{
+            fontSize: 11.5,
+            lineHeight: 1.45,
+            color: 'var(--text-dim, #a1a1aa)',
+            padding: '2px 0',
+          }}
+        >
+          Cut — content arrives at once. Choose a transition to set a duration.
+        </div>
+      ) : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary, #d4d4d8)' }}>
@@ -286,9 +306,9 @@ export function FxAnimationPopover({
           max="5.0"
           step="0.1"
           value={activeFxSettings.duration}
-          onChange={(e) => handleUpdateSettings({ duration: parseFloat(e.target.value) || 0.4 })}
-          onDoubleClick={() => handleUpdateSettings({ duration: 0.4 })}
-          title="Transition duration (Double-click to reset to 0.4s)"
+          onChange={(e) => handleUpdateSettings({ duration: parseFloat(e.target.value) || shippedFadeDuration })}
+          onDoubleClick={() => handleUpdateSettings({ duration: shippedFadeDuration })}
+          title={`Transition duration (Double-click to reset to ${shippedFadeDuration}s)`}
           style={{
             width: '100%',
             height: 5,
@@ -297,6 +317,7 @@ export function FxAnimationPopover({
           }}
         />
       </div>
+      )}
 
       {/* Animate Background Toggle */}
       <div

@@ -4,6 +4,7 @@ import { useAppStore } from '../stores/appStore';
 import { Block, BlockButton } from './Block';
 import { useI18n } from '../../i18n/useI18n';
 import type { QueueItem, Song, Scene } from '../types';
+import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE } from '../utils/fxDefaults';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
@@ -1006,8 +1007,8 @@ export function QueuePanel() {
               const sceneToProject = {
                 ...item.scene,
                 transition: item.scene.transition || {
-                  type: fx.transitionType || 'cut',
-                  duration: fx.duration || 0.4,
+                  type: fx.transitionType || SHIPPED_FX_TYPE,
+                  duration: fx.duration || SHIPPED_FADE_DURATIONS.verse,
                   easing: 'ease',
                   animateBackground: fx.animateBackground ?? false,
                 },
@@ -1686,8 +1687,8 @@ export function QueuePanel() {
                 const sceneToProject = {
                   ...contextMenu.item.scene,
                   transition: contextMenu.item.scene.transition || {
-                    type: fx.transitionType || 'cut',
-                    duration: fx.duration || 0.4,
+                    type: fx.transitionType || SHIPPED_FX_TYPE,
+                    duration: fx.duration || SHIPPED_FADE_DURATIONS.verse,
                     easing: 'ease',
                     animateBackground: fx.animateBackground ?? false,
                   },
@@ -1729,8 +1730,8 @@ export function QueuePanel() {
                 const sceneToProject = {
                   ...contextMenu.item.scene,
                   transition: contextMenu.item.scene.transition || {
-                    type: fx.transitionType || 'cut',
-                    duration: fx.duration || 0.4,
+                    type: fx.transitionType || SHIPPED_FX_TYPE,
+                    duration: fx.duration || SHIPPED_FADE_DURATIONS.verse,
                     easing: 'ease',
                     animateBackground: fx.animateBackground ?? false,
                   },
