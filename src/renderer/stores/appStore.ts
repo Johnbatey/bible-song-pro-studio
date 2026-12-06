@@ -1300,8 +1300,32 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 }), {
   name: 'bsp-app-state',
-  version: 1,
+  version: 2,
   storage: createJSONStorage(() => bspStorage),
+
+  /* v2 moved the shipped verse take from a 0.8 s fade to a cut.
+
+     The old default did not stay in the code: the store persists `fxSettings`
+     whole, so the first write of any session wrote `fade 0.8` into the profile
+     whether or not anyone had opened the Animation FX panel. New defaults reach
+     fresh installs only, which would have left every existing church with
+     exactly the delay the change was made to remove.
+
+     So the value that equals the old default is treated as the default it was.
+     Anything else — another transition, another duration, a fade with
+     `animateBackground` on — was a choice, and is left exactly as saved. */
+  migrate: (persisted, version) => {
+    const saved = persisted as Partial<PersistedState> | null;
+    if (version < 2 && saved?.fxSettings && typeof saved.fxSettings === 'object') {
+      const fx = saved.fxSettings;
+      const isOldDefault =
+        fx.transitionType === 'fade' &&
+        Number(fx.duration) === 0.8 &&
+        fx.animateBackground !== true;
+      if (isOldDefault) saved.fxSettings = { ...fx, transitionType: 'cut' };
+    }
+    return persisted;
+  },
 
   partialize: (state) => ({
     scenes: state.scenes.map(sceneWithoutSlide),
@@ -1418,8 +1442,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         uiLocale: isUiLocale(saved.uiLocale) ? saved.uiLocale : current.uiLocale,
         fxSettings: saved.fxSettings && typeof saved.fxSettings === 'object'
           ? { ...current.fxSettings, ...saved.fxSettings }
-          : current.fxSettings,
-        slideFxSettings: saved.slideFxSettings && typeof saved.slideFxSettings === 'object'
+          : current.fxSettings,        slideFxSettings: saved.slideFxSettings && typeof saved.slideFxSettings === 'object'
           ? { ...current.slideFxSettings, ...saved.slideFxSettings }
           : current.slideFxSettings,
       };
