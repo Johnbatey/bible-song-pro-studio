@@ -41,6 +41,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
+const { probe, READING } = require('./lib/latency-probe.cjs');
+
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const OUT = path.join(ROOT, 'artifacts', 'media-latency');
@@ -146,129 +148,10 @@ const audienceReady = () => until(async () => {
   return null;
 }, 60000, 200);
 
-/* The probe, installed before the click. It records three moments in the
-   display page: the pushed state arriving, the item's mark appearing in the
-   DOM, and the item being FULLY VISIBLE — not merely decoded, mounted or
-   present behind an opacity of zero.
-
-   That last distinction is the whole point. A take can sit in the DOM for the
-   length of a fade while the operator sees nothing of it, so a reading taken
-   from a presented video frame or a decoded background would call the take
-   instant when the screen was still dissolving. Visibility is therefore read
-   from what the browser is actually compositing: every layer from the item up
-   to the program surface at full opacity, none of them running an opacity
-   animation, the item inside the frame (so a slide-in from off-screen is not
-   counted), a clip's frame presented and a picture decoded. */
-const probe = (marker) => `(() => {
-  const marker = ${JSON.stringify(marker)};
-  const reading = { marker, stateAt: 0, appliedAt: 0, visibleAt: 0, via: '' };
-  window.__bspLatency = reading;
-  /* The moment the pushed state lands in this page, so the click-to-screen
-     wait can be split into transport and rendering rather than guessed at.
-     The display page receives its state on onMessage, one message per push. */
-  try {
-    window.BSP.display.onMessage((msg) => {
-      if (!msg) return;
-      if (msg.type === 'display:update' || msg.scene !== undefined) {
-        if (!reading.stateAt) reading.stateAt = Date.now();
-      }
-    });
-  } catch { /* a page without the bridge is not this check */ }
-  const surface = () => document.querySelector('.program-surface');
-  const bySrc = (selector, read) => {
-    const root = surface();
-    if (!root) return null;
-    return Array.from(root.querySelectorAll(selector))
-      .find((el) => (read(el) || '').includes(marker)) || null;
-  };
-  const video = () => bySrc('video', (el) => el.currentSrc || el.src);
-  const image = () => bySrc('img', (el) => el.src);
-  /* A picture is a CSS background on one of the surface's own layers, so the
-     layer that carries the url is the item for the purposes of opacity. */
-  const layer = () => {
-    const root = surface();
-    if (!root) return null;
-    return Array.from(root.querySelectorAll('[style]'))
-      .find((el) => (el.getAttribute('style') || '').includes(marker)) || null;
-  };
-  const item = () => video() || image() || layer();
-  const arrived = () => {
-    const root = surface();
-    return Boolean(root && root.outerHTML.includes(marker));
-  };
-  const animatesOpacity = (animation) => {
-    try {
-      const frames = animation.effect && animation.effect.getKeyframes
-        ? animation.effect.getKeyframes() : [];
-      return frames.some((frame) => frame.opacity !== undefined);
-    } catch { return false; }
-  };
-  const fullyVisible = (node, root) => {
-    if (!node) return false;
-    for (let el = node; el && el !== document.body; el = el.parentElement) {
-      const style = getComputedStyle(el);
-      if (Number(style.opacity) < 0.995) return false;
-      if (style.visibility === 'hidden' || style.display === 'none') return false;
-      const running = el.getAnimations ? el.getAnimations() : [];
-      if (running.some((animation) => animation.playState === 'running' && animatesOpacity(animation))) return false;
-      if (el === root) break;
-    }
-    /* Inside the frame: a slide from off-screen is not on screen yet. */
-    const box = node.getBoundingClientRect();
-    if (box.width < 1 || box.height < 1) return false;
-    if (box.right <= 0 || box.bottom <= 0 || box.left >= innerWidth || box.top >= innerHeight) return false;
-    return true;
-  };
-  /* Two frames after the state is right is the first frame that can draw it. */
-  const settle = () => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (!reading.visibleAt) reading.visibleAt = Date.now();
-      });
-    });
-  };
-  const tick = () => {
-    if (reading.visibleAt) return;
-    if (!arrived()) { requestAnimationFrame(tick); return; }
-    const node = item();
-    const root = surface();
-    if (!reading.appliedAt) {
-      reading.appliedAt = Date.now();
-      reading.via = node ? (node.tagName === 'DIV' ? 'layer' : node.tagName.toLowerCase()) : 'layer';
-    }
-    if (!node || !fullyVisible(node, root)) { requestAnimationFrame(tick); return; }
-    if (reading.settling) return;
-    reading.settling = true;
-    if (node.tagName === 'VIDEO') {
-      /* Presented, not merely decoded: the frame the screen shows. */
-      if (typeof node.requestVideoFrameCallback === 'function') {
-        node.requestVideoFrameCallback(settle);
-        return;
-      }
-      settle();
-      return;
-    }
-    if (node.tagName === 'IMG' && typeof node.decode === 'function') {
-      node.decode().then(settle).catch(settle);
-      return;
-    }
-    /* A background layer paints when its image can be decoded. */
-    const url = /url\(["']?([^"')]+)["']?\)/.exec(node.getAttribute('style') || '');
-    if (url) {
-      const picture = new Image();
-      picture.src = url[1];
-      if (typeof picture.decode === 'function') {
-        picture.decode().then(settle).catch(settle);
-        return;
-      }
-    }
-    settle();
-  };
-  requestAnimationFrame(tick);
-  return true;
-})()`;
-
-const probeReading = (win) => run(win, `window.__bspLatency || null`);
+/* The probe — installed before the click, and the definition of "fully
+   visible" — is shared with verify:text-latency, so a picture, a clip and a
+   verse are all held to the same reading. See scripts/lib/latency-probe.cjs. */
+const probeReading = (win) => run(win, READING);
 
 async function clearScreen(op, display) {
   await run(op, `(() => {

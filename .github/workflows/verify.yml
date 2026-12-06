@@ -169,3 +169,4 @@ jobs:
           run_window_check scripts/verify-crew-qr-tab.cjs
           run_window_check scripts/verify-settings-renew.cjs
           run_window_check scripts/verify-media-latency.cjs
+          run_window_check scripts/verify-text-latency.cjs
