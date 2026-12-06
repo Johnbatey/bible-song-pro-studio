@@ -226,8 +226,14 @@ async function main() {
 
   /* The audience display, opened by the app's own button rather than by this
      harness: the window, its IPC and its status all have to be production's. */
-  const opened = await run(op, `(() => {
-    const el = document.querySelector('button[aria-label="Audience Display"]');
+  const opened = await run(op, `(async () => {
+    const deadline = Date.now() + 15000;
+    let el = null;
+    while (Date.now() < deadline) {
+      el = document.querySelector('button[aria-label="Audience Display"]');
+      if (el) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     if (!el) return false;
     el.click();
     return true;

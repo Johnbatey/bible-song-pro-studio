@@ -227,8 +227,16 @@ async function main() {
     shipped ? `${shipped.slide.transitionType} ${shipped.slide.duration}s` : 'no reading',
   );
 
-  const opened = await run(op, `(() => {
-    const el = document.querySelector('button[aria-label="Audience Display"]');
+  /* The bridge exists before the TitleBar has drawn, so this waits for the
+     button rather than clicking into a render that has not happened yet. */
+  const opened = await run(op, `(async () => {
+    const deadline = Date.now() + 15000;
+    let el = null;
+    while (Date.now() < deadline) {
+      el = document.querySelector('button[aria-label="Audience Display"]');
+      if (el) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     if (!el) return false;
     el.click();
     return true;

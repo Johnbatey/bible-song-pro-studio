@@ -175,8 +175,16 @@ async function main() {
   const op = await operatorReady();
   if (!op) throw new Error('the operator window never exposed the bridge');
 
-  const opened = await run(op, `(() => {
-    const el = document.querySelector('button[aria-label="Audience Display"]');
+  /* The bridge exists before the TitleBar has drawn, so clicking blind raced the
+     first render here: a red run that measured nothing. Wait for the button. */
+  const opened = await run(op, `(async () => {
+    const deadline = Date.now() + 15000;
+    let el = null;
+    while (Date.now() < deadline) {
+      el = document.querySelector('button[aria-label="Audience Display"]');
+      if (el) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     if (!el) return false;
     el.click();
     return true;
