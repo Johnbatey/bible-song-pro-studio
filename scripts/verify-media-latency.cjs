@@ -9,22 +9,26 @@
    opens the real audience display the way the TitleBar opens it, opens the
    Media dock, and double-clicks a tile exactly as an operator does.
 
-   Three numbers are taken for each item:
+   Three moments are taken for each item:
 
-     applied  — when the display's DOM first carries the item (the state
-                arrived and React committed it);
-     painted  — when the item is actually on screen: the first presented video
-                frame for a clip, or two presented frames after the commit for
-                an image, whose background still has to decode;
-     total    — painted minus the moment the click was dispatched, which is
-                what the operator feels.
+     pushed  — when the pushed state lands in the display page;
+     applied — when the item's mark appears in the display's DOM;
+     visible — when the item is FULLY VISIBLE: every layer from it up to the
+               program surface at full opacity, none of them running an
+               opacity animation, the item inside the frame (so a slide from
+               off-screen is not counted), a clip's frame presented and a
+               picture decoded.
 
-   The walls here are ceilings for a busy machine, not targets: a take has to be
-   pushed to the display inside 75 ms — that leg is this app's own work and is
-   the one a regression would stretch — and be on screen inside 1.2 s for a
-   picture and 1.5 s for a clip's first frame, which is what the medium needs on
-   a machine under load. The measured medians are printed on every run so a
-   drift from tens of milliseconds is visible long before a ceiling trips.
+   Visible is the number that matters. A take can sit in the DOM — and a
+   clip's frame can be decoded and presented — for the whole length of a
+   dissolve while the operator sees nothing of it, so a reading taken at
+   commit or first frame calls a fade instant. The timed takes here therefore
+   run on the instant path, a cut, and the control at the end takes the clip
+   behind a known 600 ms dissolve and asserts the measurement reports it as
+   late. That control is what makes the budgets below mean something: they are
+   set from the reported numbers of the cut path (median 41 ms for a picture,
+   206 ms for a clip's first frame, both measured on this machine) and a take
+   hidden behind an animation now fails them instead of passing quietly.
 
    Run: npm run verify:media-latency   (needs a build in dist/)
 
@@ -142,14 +146,22 @@ const audienceReady = () => until(async () => {
   return null;
 }, 60000, 200);
 
-/* The probe, installed before the click: it records when the display's DOM
-   carries the item, and when that item is on the screen. `presented` is a
-   requestVideoFrameCallback for a clip — the only signal that says a frame
-   was shown rather than merely decoded — and two presentation frames for an
-   image, whose CSS background still has to decode before it paints. */
+/* The probe, installed before the click. It records three moments in the
+   display page: the pushed state arriving, the item's mark appearing in the
+   DOM, and the item being FULLY VISIBLE — not merely decoded, mounted or
+   present behind an opacity of zero.
+
+   That last distinction is the whole point. A take can sit in the DOM for the
+   length of a fade while the operator sees nothing of it, so a reading taken
+   from a presented video frame or a decoded background would call the take
+   instant when the screen was still dissolving. Visibility is therefore read
+   from what the browser is actually compositing: every layer from the item up
+   to the program surface at full opacity, none of them running an opacity
+   animation, the item inside the frame (so a slide-in from off-screen is not
+   counted), a clip's frame presented and a picture decoded. */
 const probe = (marker) => `(() => {
   const marker = ${JSON.stringify(marker)};
-  const reading = { marker, stateAt: 0, appliedAt: 0, paintedAt: 0, via: '' };
+  const reading = { marker, stateAt: 0, appliedAt: 0, visibleAt: 0, via: '' };
   window.__bspLatency = reading;
   /* The moment the pushed state lands in this page, so the click-to-screen
      wait can be split into transport and rendering rather than guessed at.
@@ -163,48 +175,94 @@ const probe = (marker) => `(() => {
     });
   } catch { /* a page without the bridge is not this check */ }
   const surface = () => document.querySelector('.program-surface');
-  const video = () => {
+  const bySrc = (selector, read) => {
     const root = surface();
     if (!root) return null;
-    return Array.from(root.querySelectorAll('video'))
-      .find((el) => (el.currentSrc || el.src || '').includes(marker)) || null;
+    return Array.from(root.querySelectorAll(selector))
+      .find((el) => (read(el) || '').includes(marker)) || null;
   };
-  const image = () => {
+  const video = () => bySrc('video', (el) => el.currentSrc || el.src);
+  const image = () => bySrc('img', (el) => el.src);
+  /* A picture is a CSS background on one of the surface's own layers, so the
+     layer that carries the url is the item for the purposes of opacity. */
+  const layer = () => {
     const root = surface();
     if (!root) return null;
-    return Array.from(root.querySelectorAll('img'))
-      .find((el) => (el.src || '').includes(marker)) || null;
+    return Array.from(root.querySelectorAll('[style]'))
+      .find((el) => (el.getAttribute('style') || '').includes(marker)) || null;
   };
-  /* The picture is a CSS background on one of the surface's own layers, so the
-     item counts as arrived when the mark appears anywhere the surface draws:
-     reading computed styles on the outer element alone missed the layer that
-     actually carries it. */
-  const paintedElement = () => video() || image();
+  const item = () => video() || image() || layer();
   const arrived = () => {
     const root = surface();
     return Boolean(root && root.outerHTML.includes(marker));
   };
-  const tick = () => {
-    if (reading.paintedAt) return;
-    if (!arrived()) { requestAnimationFrame(tick); return; }
-    const element = paintedElement();
-    reading.appliedAt = Date.now();
-    reading.via = element ? element.tagName.toLowerCase() : 'layer';
-    const painted = () => {
-      requestAnimationFrame(() => {
-        reading.paintedAt = Date.now();
-      });
-    };
-    if (element && element.tagName === 'VIDEO' && typeof element.requestVideoFrameCallback === 'function') {
-      /* A presented frame is the only signal that says the clip is on the
-         screen rather than merely mounted. */
-      element.requestVideoFrameCallback(painted);
-    } else if (element && element.tagName === 'IMG' && typeof element.decode === 'function') {
-      /* An image that is decoded is what the next frame can draw. */
-      element.decode().then(painted).catch(painted);
-    } else {
-      requestAnimationFrame(painted);
+  const animatesOpacity = (animation) => {
+    try {
+      const frames = animation.effect && animation.effect.getKeyframes
+        ? animation.effect.getKeyframes() : [];
+      return frames.some((frame) => frame.opacity !== undefined);
+    } catch { return false; }
+  };
+  const fullyVisible = (node, root) => {
+    if (!node) return false;
+    for (let el = node; el && el !== document.body; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (Number(style.opacity) < 0.995) return false;
+      if (style.visibility === 'hidden' || style.display === 'none') return false;
+      const running = el.getAnimations ? el.getAnimations() : [];
+      if (running.some((animation) => animation.playState === 'running' && animatesOpacity(animation))) return false;
+      if (el === root) break;
     }
+    /* Inside the frame: a slide from off-screen is not on screen yet. */
+    const box = node.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) return false;
+    if (box.right <= 0 || box.bottom <= 0 || box.left >= innerWidth || box.top >= innerHeight) return false;
+    return true;
+  };
+  /* Two frames after the state is right is the first frame that can draw it. */
+  const settle = () => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (!reading.visibleAt) reading.visibleAt = Date.now();
+      });
+    });
+  };
+  const tick = () => {
+    if (reading.visibleAt) return;
+    if (!arrived()) { requestAnimationFrame(tick); return; }
+    const node = item();
+    const root = surface();
+    if (!reading.appliedAt) {
+      reading.appliedAt = Date.now();
+      reading.via = node ? (node.tagName === 'DIV' ? 'layer' : node.tagName.toLowerCase()) : 'layer';
+    }
+    if (!node || !fullyVisible(node, root)) { requestAnimationFrame(tick); return; }
+    if (reading.settling) return;
+    reading.settling = true;
+    if (node.tagName === 'VIDEO') {
+      /* Presented, not merely decoded: the frame the screen shows. */
+      if (typeof node.requestVideoFrameCallback === 'function') {
+        node.requestVideoFrameCallback(settle);
+        return;
+      }
+      settle();
+      return;
+    }
+    if (node.tagName === 'IMG' && typeof node.decode === 'function') {
+      node.decode().then(settle).catch(settle);
+      return;
+    }
+    /* A background layer paints when its image can be decoded. */
+    const url = /url\(["']?([^"')]+)["']?\)/.exec(node.getAttribute('style') || '');
+    if (url) {
+      const picture = new Image();
+      picture.src = url[1];
+      if (typeof picture.decode === 'function') {
+        picture.decode().then(settle).catch(settle);
+        return;
+      }
+    }
+    settle();
   };
   requestAnimationFrame(tick);
   return true;
@@ -244,7 +302,7 @@ async function measure(op, display, item) {
 
   const reading = await until(async () => {
     const value = await probeReading(display);
-    return value && value.paintedAt ? value : null;
+    return value && value.visibleAt ? value : null;
   }, 8000, 20);
   if (!reading) {
     /* What the display was told and what it drew, so a miss says why. */
@@ -264,7 +322,7 @@ async function measure(op, display, item) {
   return {
     transport: reading.stateAt ? reading.stateAt - t0 : null,
     applied: reading.appliedAt - t0,
-    painted: reading.paintedAt - t0,
+    visible: reading.visibleAt - t0,
     response: reading.appliedAt - (reading.stateAt || t0),
     via: reading.via,
   };
@@ -334,10 +392,16 @@ async function main() {
     throw new Error('the Media panel never listed the seeded items');
   }
 
+  /* The timed takes run on the instant path: a cut. That is what an operator
+     choosing Cut asks for, and what the report of "it shows late" is about —
+     the fade path is measured deliberately at the end, as a control. */
+  const originalFx = await run(op, `JSON.stringify(window.__BSP_TEST__.store.getState().fxSettings)`);
+  await run(op, `window.__BSP_TEST__.store.getState().setFxSettings({ transitionType: 'cut', duration: 0 })`);
+
   const results = {};
   for (const item of [
-    { name: IMAGE_NAME, marker: `/media/${IMAGE_ID}`, budget: 1200, runs: 5 },
-    { name: VIDEO_NAME, marker: `/media/${VIDEO_ID}`, budget: 1500, runs: 3 },
+    { name: IMAGE_NAME, marker: `/media/${IMAGE_ID}`, budget: 150, runs: 5 },
+    { name: VIDEO_NAME, marker: `/media/${VIDEO_ID}`, budget: 400, runs: 3 },
   ]) {
     const readings = [];
     for (let i = 0; i < item.runs; i += 1) {
@@ -352,20 +416,20 @@ async function main() {
       }
       readings.push(reading);
       console.log(
-        `      ${item.name} run ${i + 1}: pushed ${reading.transport ?? '?'} ms, in the DOM ${reading.applied} ms, on screen ${reading.painted} ms (${reading.via})`,
+        `      ${item.name} run ${i + 1}: pushed ${reading.transport ?? '?'} ms, in the DOM ${reading.applied} ms, fully visible ${reading.visible} ms (${reading.via})`,
       );
     }
-    const painted = readings.map((r) => r.painted);
+    const visible = readings.map((r) => r.visible);
     const applied = readings.map((r) => r.applied);
-    results[item.name] = { painted, applied };
+    results[item.name] = { visible, applied };
     check(
-      `${item.name} is on screen within ${item.budget} ms of the click`,
-      painted.length > 0 && median(painted) <= item.budget,
-      painted.length ? `median ${median(painted)} ms, worst ${Math.max(...painted)} ms` : 'no reading',
+      `${item.name} is fully visible within ${item.budget} ms of the click`,
+      visible.length > 0 && median(visible) <= item.budget,
+      visible.length ? `median ${median(visible)} ms, worst ${Math.max(...visible)} ms` : 'no reading',
     );
     check(
       `${item.name} reaches the display's DOM well before that`,
-      applied.length > 0 && median(applied) <= 400,
+      applied.length > 0 && median(applied) <= 150,
       applied.length ? `median ${median(applied)} ms` : 'no reading',
     );
     /* The push is the part this app controls; a click that waits on anything
@@ -373,15 +437,47 @@ async function main() {
     const transport = readings.map((r) => r.transport).filter((ms) => typeof ms === 'number');
     check(
       `${item.name} is pushed to the display at once`,
-      transport.length > 0 && median(transport) <= 75,
+      transport.length > 0 && median(transport) <= 50,
       transport.length ? `median ${median(transport)} ms` : 'no reading',
     );
   }
+
+  /* The control that keeps the measurement honest: a take the screen is still
+     dissolving has to read as late. A probe that only asked "is it in the DOM"
+     would call that instant and pass whatever the screen was doing, which is
+     exactly how a presented frame or a decoded layer reads as visible while
+     opacity is still climbing.
+
+     It is the clip, with motion backgrounds on: a picture take is not faded at
+     all (its layer carries no animation), while the clip's element takes the
+     fx animation. So this is the case that has something to hide behind. */
+  const FADE_SECONDS = 0.6;
+  const FADE_MS = FADE_SECONDS * 1000;
+  await clearScreen(op, display);
+  await wait(400);
+  await run(op, `window.__BSP_TEST__.store.getState().setFxSettings({ transitionType: 'fade', duration: ${FADE_SECONDS}, animateBackground: true })`);
+  const faded = await measure(op, display, { name: VIDEO_NAME, marker: `/media/${VIDEO_ID}` });
+  check('a take behind a dissolve can be measured', !faded.error, faded.error || '');
+  if (!faded.error) {
+    console.log(`      ${FADE_MS} ms dissolve: in the DOM ${faded.applied} ms, fully visible ${faded.visible} ms`);
+    check(
+      `the measurement sees a ${FADE_MS} ms dissolve as late, not instant`,
+      faded.visible >= FADE_MS * 0.75,
+      `fully visible at ${faded.visible} ms`,
+    );
+    check(
+      'that dissolve is longer than the clip budget the instant path is held to',
+      faded.visible > 400,
+      `${faded.visible} ms against a 400 ms budget`,
+    );
+  }
+  await run(op, `window.__BSP_TEST__.store.getState().setFxSettings(${originalFx || '{}'})`);
 
   /* The screen, not the DOM: the magenta fixture has to be in the captured
      frame after the last take. */
   await clearScreen(op, display);
   await wait(150);
+  await run(op, `window.__BSP_TEST__.store.getState().setFxSettings({ transitionType: 'cut', duration: 0 })`);
   const last = await measure(op, display, { name: IMAGE_NAME, marker: `/media/${IMAGE_ID}` });
   check('the fixture can be taken again for the pixel reading', !last.error, last.error || '');
   await wait(300);
