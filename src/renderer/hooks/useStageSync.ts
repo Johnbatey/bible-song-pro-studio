@@ -52,8 +52,11 @@ export function useStageSync(): void {
             body: currentScene.content?.text || '',
             bodyHtml: currentScene.content?.html || '',
             slide: currentScene.content?.slide,
+            /* Read from the active surface's settings, and cutting if there are
+               none: a stage message that carried a fade here would put back the
+               look the shipped defaults were moved off. */
             transition: currentScene.transition || {
-              type: activeFx?.transitionType || 'fade',
+              type: activeFx?.transitionType || 'cut',
               duration: activeFx?.duration || 0.4,
               animateBackground: activeFx?.animateBackground,
             },
@@ -62,7 +65,7 @@ export function useStageSync(): void {
       songTitle,
       songSubtitle,
       fxAnimation: {
-        transitionType: activeFx?.transitionType || 'fade',
+        transitionType: activeFx?.transitionType || 'cut',
         duration: activeFx?.duration || 0.4,
         animateBackground: activeFx?.animateBackground || false,
         stageDisplayFxEnabled,

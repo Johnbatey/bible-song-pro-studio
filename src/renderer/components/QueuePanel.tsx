@@ -1006,7 +1006,7 @@ export function QueuePanel() {
               const sceneToProject = {
                 ...item.scene,
                 transition: item.scene.transition || {
-                  type: fx.transitionType || 'fade',
+                  type: fx.transitionType || 'cut',
                   duration: fx.duration || 0.4,
                   easing: 'ease',
                   animateBackground: fx.animateBackground ?? false,
@@ -1686,7 +1686,7 @@ export function QueuePanel() {
                 const sceneToProject = {
                   ...contextMenu.item.scene,
                   transition: contextMenu.item.scene.transition || {
-                    type: fx.transitionType || 'fade',
+                    type: fx.transitionType || 'cut',
                     duration: fx.duration || 0.4,
                     easing: 'ease',
                     animateBackground: fx.animateBackground ?? false,
@@ -1729,7 +1729,7 @@ export function QueuePanel() {
                 const sceneToProject = {
                   ...contextMenu.item.scene,
                   transition: contextMenu.item.scene.transition || {
-                    type: fx.transitionType || 'fade',
+                    type: fx.transitionType || 'cut',
                     duration: fx.duration || 0.4,
                     easing: 'ease',
                     animateBackground: fx.animateBackground ?? false,

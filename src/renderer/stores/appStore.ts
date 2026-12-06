@@ -628,7 +628,9 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     const effectiveScene = scene.transition ? scene : {
       ...scene,
       transition: {
-        type: fxSettings?.transitionType || 'fade',
+        /* A scene pushed without a transition takes the shipped look, which is
+           a cut — the settings themselves already default to one. */
+        type: fxSettings?.transitionType || 'cut',
         duration: fxSettings?.duration || 0.4,
         easing: 'ease',
         animateBackground: fxSettings?.animateBackground ?? false,

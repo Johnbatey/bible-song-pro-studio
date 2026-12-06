@@ -32,7 +32,10 @@ export function resolveFxTransition(
   input?: FxTransitionLike | null,
   fallbackDuration = DEFAULT_FX_DURATION,
 ): ResolvedFxTransition {
-  const type = input?.type || input?.transitionType || 'fade';
+  /* Nothing stated at all reads as a cut, because that is what the app now
+     ships: a scene with no transition of its own must not reintroduce the fade
+     the defaults were moved off. */
+  const type = input?.type || input?.transitionType || 'cut';
   const animateBackground = Boolean(input?.animateBackground);
   if (type === 'cut') return { type, duration: 0, animateBackground };
   /* A stated time is honoured, zero included: a duration slider taken to zero

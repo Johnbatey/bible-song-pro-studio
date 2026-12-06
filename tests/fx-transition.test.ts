@@ -42,7 +42,9 @@ describe('resolveFxTransition', () => {
 
   it('falls back to the surface default only when no time was stated', () => {
     expect(resolveFxTransition({ transitionType: 'fade' }).duration).toBe(0.4);
-    expect(resolveFxTransition(null)).toEqual({ type: 'fade', duration: 0.4, animateBackground: false });
+    /* Nothing stated is the shipped look: the app cuts by default, so a surface
+       holding no transition must not fall back to a dissolve. */
+    expect(resolveFxTransition(null)).toEqual({ type: 'cut', duration: 0, animateBackground: false });
     expect(resolveFxTransition({ type: 'fade' }, 0.25).duration).toBe(0.25);
     expect(resolveFxTransition({ transitionType: 'fade', duration: Number.NaN }).duration).toBe(0.4);
   });

@@ -85,8 +85,10 @@ export function initialStageState(): StageState {
     theme,
     layout,
     stageDisplayFxEnabled: true,
+    /* Before the first sync: the shipped look, so the stage never opens on a
+       dissolve it is about to stop using. */
     fxAnimation: {
-      transitionType: 'fade',
+      transitionType: 'cut',
       duration: 0.4,
       animateBackground: false,
       stageDisplayFxEnabled: true,

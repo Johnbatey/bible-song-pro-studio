@@ -197,7 +197,10 @@ export function PresentationPanel() {
   const clearProgram = useAppStore((s) => s.clearProgram);
   const setPreviewScene = useAppStore((s) => s.setPreviewScene);
   const isStudio = useAppStore((s) => s.display.mode) === 'studio';
-  const slideFxSettings = useAppStore((s) => s.slideFxSettings) || { transitionType: 'fade', duration: 0.5, animateBackground: false };
+  /* The fallback is the shipped look, not the one it replaced: a slide that
+     arrives here without settings must still cut. 0.5 s is what a chosen
+     dissolve would use. */
+  const slideFxSettings = useAppStore((s) => s.slideFxSettings) || { transitionType: 'cut', duration: 0.5, animateBackground: false };
 
   /* Page navigation state: null = Decks List (Page 1), string = Open Project View (Page 2) */
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
