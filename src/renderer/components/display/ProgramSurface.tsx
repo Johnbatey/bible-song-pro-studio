@@ -874,6 +874,21 @@ function videoSource(state: ProgramSurfaceState, assetBaseUrl?: string) {
   return '';
 }
 
+/** Where the programme's clip sits while the logo holds the picture. It keeps
+    playing there — a clip that is never unmounted never loses its place — but
+    is one pixel, invisible and out of the way: only the logo is seen. */
+const HIDDEN_CLIP_STYLE: React.CSSProperties = {
+  position: 'absolute',
+  left: 0,
+  top: 0,
+  right: 'auto',
+  bottom: 'auto',
+  width: 1,
+  height: 1,
+  opacity: 0,
+  pointerEvents: 'none',
+};
+
 /** The YouTube player URL for a background clip. One builder, because the
     surface's embed and the audio-only copy the hold mounts must ask for the
     same player — a differing parameter is a silent difference in what plays. */
@@ -992,7 +1007,6 @@ function useTickerPass(alert: Alert | null | undefined) {
  */
 export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const holdAudioRef = useRef<HTMLVideoElement | null>(null);
   const [videoLoadError, setVideoLoadError] = useState(false);
   /* The logo screen holds the display: it paints the standby screen and none
      of the scene that was sent while it is up. Dropping the flattened scene
@@ -1002,33 +1016,29 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   const surfaceState = logoHold
     ? { ...state, scene: null, bgCustomImage: undefined, bgFill: undefined, bgVideo: undefined, bgMotion: undefined }
     : state;
-  /* The theme's clip keeps playing behind the logo: the scenery is not what
-     the hold covers, and the standby screen was already moving. Only the
-     scene's own clip is dropped, along with the scene. */
-  const video = videoSource(surfaceState, assetBaseUrl);
   const transport = state.videoTransport;
-  /* Program audio, though, is the scene's: it comes from that same element,
-     and dropping the scene takes the sound the room hears off the page for as
-     long as the logo is up. The held clip keeps playing in an audio-only
-     element instead, so the hold covers the picture and not the programme.
-     When the hold's visible clip already is the scene's source there is nothing
-     to add — the two would be one element. */
-  const heldVideo = logoHold ? videoSource(state, assetBaseUrl) : '';
-  const holdAudio = heldVideo && heldVideo !== video ? heldVideo : '';
-  const holdAudioLoop = holdAudio
-    ? resolveBgVideoLoop(state.scene?.background, resolveEffectiveTheme(state.theme, state.scene?.type))
-    : false;
-  /* A YouTube background is a player in an iframe, not a media element: there
-     is no source to hand the audio-only <video> below. The hold mounts the
-     embed again instead — same URL, unmuted, out of the frame — because the
-     sound is the programme and the hold only covers the screen. A scene the
-     operator muted mounts nothing, so the hold stays as quiet as the scene.
-     It is a second player, though: it starts its clip again rather than
-     continuing the one the hold dropped, and YouTube owns its volume, so
-     nothing here can route or read it. */
-  const holdYouTubeId = holdAudio && !preview && !transport?.muted && !state.scene?.background?.muted
-    ? parseYouTubeId(holdAudio)
-    : null;
+  /* The programme's clip, and the clip the hold paints behind the logo.
+   *
+   * The hold used to drop the scene from what the surface shows, which took the
+   * scene's media element with it: the picture went, and the sound with it.
+   * A second, audio-only element playing the same source brought the sound back
+   * but started the clip over, and a YouTube background could only be restarted
+   * that way, never resumed.
+   *
+   * So the scene's element is not dropped. It keeps the scene's own source and
+   * is taken out of the picture for the length of the hold: an element that is
+   * never unmounted never loses its place, so a file clip carries on from where
+   * it was and a YouTube player is never told to start again. Only the picture
+   * is held.
+   *
+   * A scene that brings no clip of its own was already playing the theme's, and
+   * that is the clip the hold keeps, unchanged. */
+  const liveClip = videoSource(state, assetBaseUrl);
+  const groundClip = logoHold ? videoSource(surfaceState, assetBaseUrl) : '';
+  /* The theme's clip comes up behind the logo only when the scene brought a
+     clip of its own; otherwise the programme's clip already is the theme's. */
+  const showGroundClip = logoHold && Boolean(groundClip) && groundClip !== liveClip;
+  const hideProgramClip = logoHold && Boolean(liveClip) && liveClip !== groundClip;
   const alertView = useAlertExit(state.activeAlert);
   const shownAlert = logoHold ? undefined : alertView?.alert;
   const alertLeaving = alertView?.leaving ?? false;
@@ -1086,7 +1096,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
 
   useEffect(() => {
     setVideoLoadError(false);
-  }, [video]);
+  }, [liveClip]);
 
   /* Play state follows the operator. Ensured video playback for both preview and program */
   useEffect(() => {
@@ -1103,7 +1113,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     } else {
       el.pause();
     }
-  }, [transport?.playing, transport?.target, video]);
+  }, [transport?.playing, transport?.target, liveClip]);
 
   /* Seeks fire on the nonce, not the value: dropping the playhead on the same
      second twice has to move the video twice. */
@@ -1115,53 +1125,29 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
 
   const scene = surfaceState.scene || null;
 
-  /* Audio output device routing, mute state & master volume. Two elements can
-     be carrying program audio at once — the scene's visible one, and the
-     audio-only one while the logo holds the picture — and both follow the same
-     settings, or the room hears one of them at the wrong volume. */
+  /* Audio output device routing, mute state & master volume. The element is the
+     scene's own even while the logo holds the picture, so the scene's own mute
+     switch decides: a hold must neither silence a scene nor make a muted one
+     audible. */
   useEffect(() => {
-    const targetDeviceId = preview
-      ? state.settings?.audioCueDeviceId
-      : state.settings?.audioOutputDeviceId;
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = Boolean(
+      state.scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)
+    );
+    attachAudioOutputSink(el, preview ? state.settings?.audioCueDeviceId : state.settings?.audioOutputDeviceId);
     const masterVol = (state.settings?.audioMasterVolume ?? 100) / 100;
     const transportVol = transport?.volume !== undefined ? transport.volume : 1.0;
-    const wire = (el: HTMLVideoElement | null, isMuted: boolean) => {
-      if (!el) return;
-      el.muted = isMuted;
-      attachAudioOutputSink(el, targetDeviceId);
-      el.volume = Math.max(0, Math.min(1, masterVol * transportVol));
-    };
-
-    wire(
-      videoRef.current,
-      Boolean(scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)),
-    );
-    /* The held scene is the one that was sent, not the null the hold paints,
-       so its own mute switch decides. */
-    wire(
-      holdAudioRef.current,
-      Boolean(state.scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)),
-    );
+    el.volume = Math.max(0, Math.min(1, masterVol * transportVol));
   }, [
     preview,
-    scene?.background?.muted,
     state.scene?.background?.muted,
-    holdAudio,
     transport?.muted,
     transport?.volume,
     state.settings?.audioOutputDeviceId,
     state.settings?.audioCueDeviceId,
     state.settings?.audioMasterVolume,
   ]);
-
-  /* The held clip follows the transport too: a scene the operator paused stays
-     silent under the logo, and one that was playing starts again. */
-  useEffect(() => {
-    const el = holdAudioRef.current;
-    if (!el) return;
-    if (!transport || transport.playing) void el.play().catch(() => {});
-    else el.pause();
-  }, [holdAudio, transport?.playing]);
 
   const mode = state.outputMode || state.mode || 'fullscreen';
   const activeTheme = resolveEffectiveTheme(state.theme, scene?.type);
@@ -1250,20 +1236,24 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
      or the theme's when the scene brings no background. The flattened
      `bgVideoLoop` is false while idle, which stopped a theme motion clip at its
      last frame on the standby and logo screens — the ground stopped moving. */
-  const videoLoop = resolveBgVideoLoop(scene?.background, activeTheme);
-  const visibleYouTubeId = video ? parseYouTubeId(video) : null;
+  /* The loop flag is the sent scene's, not the hold's blank one: while the logo
+     holds the picture the element is still the programme's scene playing on. */
+  const videoLoop = resolveBgVideoLoop(state.scene?.background, activeTheme);
+  const visibleYouTubeId = liveClip ? parseYouTubeId(liveClip) : null;
+  const groundYouTubeId = groundClip ? parseYouTubeId(groundClip) : null;
   /* A clip the operator clicked keeps its element across takes of that same
      clip: remounting it re-fetched and re-buffered the file, which is the delay
      between the click and the first frame on the screen. A new scene with a new
      source still gets a new element, and the theme's motion background still
-     restarts its animation per scene. */
-  const videoKey = scene?.type === 'media'
-    ? `${video}-fs-video`
-    : (fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-video` : 'fs-video') : 'static-fs-video');
+     restarts its animation per scene.
 
-  /* A source that failed once used to hide every source after it: the flag was
-     never cleared, so the surface fell back to the theme ground from then on. */
-  useEffect(() => { setVideoLoadError(false); }, [video]);
+     The key is built from the sent scene and the programme's own clip, not from
+     what the surface is showing: a hold blanks the shown scene, and a key that
+     followed it would remount the element at the moment of the hold — dropping
+     the place in the clip this element is kept mounted to keep. */
+  const videoKey = state.scene?.type === 'media'
+    ? `${liveClip}-fs-video`
+    : (fxAnim.animateBg ? (state.scene?.id ? `${state.scene.id}-fs-video` : 'fs-video') : 'static-fs-video');
 
   const fsOffsetX = activeTheme?.fullScreen?.offsetX || 0;
   const fsOffsetY = activeTheme?.fullScreen?.offsetY || 0;
@@ -1453,12 +1443,12 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
           }}
         />
       )}
-      {mode === 'fullscreen' && showStageBackground && video && !videoLoadError && (
+      {mode === 'fullscreen' && showStageBackground && liveClip && !videoLoadError && (
         visibleYouTubeId ? (
           <iframe
-            key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-yt` : 'fs-yt') : 'static-fs-yt'}
+            key={`program-clip-${liveClip}`}
             className="program-surface-video"
-            src={youTubeEmbedSrc(visibleYouTubeId, Boolean(preview || transport?.muted || scene?.background?.muted))}
+            src={youTubeEmbedSrc(visibleYouTubeId, Boolean(preview || transport?.muted || state.scene?.background?.muted))}
             title="Motion Background Video"
             allow="autoplay; encrypted-media"
             style={{
@@ -1471,6 +1461,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               objectFit: 'cover',
               zIndex: 1,
               ...(fxAnim.animateBg ? { animation: fxAnim.css } : { animation: 'none' }),
+              ...(hideProgramClip ? HIDDEN_CLIP_STYLE : null),
             }}
           />
         ) : (
@@ -1478,7 +1469,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             key={videoKey}
             ref={videoRef}
             className="program-surface-video"
-            src={video}
+            src={liveClip}
             autoPlay
             preload="auto"
             loop={videoLoop}
@@ -1487,7 +1478,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               void e.currentTarget.play().catch(() => {});
             }}
             onError={(e) => {
-              console.warn('[ProgramSurface] Failed to load background video source, gracefully falling back to theme ground:', video, e);
+              console.warn('[ProgramSurface] Failed to load background video source, gracefully falling back to theme ground:', liveClip, e);
               setVideoLoadError(true);
             }}
             onPlay={() => onVideoPlayState?.(true)}
@@ -1516,36 +1507,38 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
                 ? 'fill'
                 : 'cover',
               ...(fxAnim.animateBg ? { animation: fxAnim.css } : { animation: 'none' }),
+              ...(hideProgramClip ? HIDDEN_CLIP_STYLE : null),
             }}
           />
         )
       )}
 
-      {/* The sound of the scene the logo is holding, with no picture of its
-          own: the hold covers the screen, not the programme. */}
-      {mode === 'fullscreen' && holdAudio && !holdYouTubeId && (
-        <video
-          ref={holdAudioRef}
-          className="program-surface-audio"
-          src={holdAudio}
-          preload="auto"
-          loop={holdAudioLoop}
-          playsInline
-          onCanPlay={(e) => { void e.currentTarget.play().catch(() => {}); }}
-        />
-      )}
-
-      {/* A YouTube scene's sound is inside its embed, so it cannot be carried by
-          the <video> above. The embed is mounted again, one pixel and no
-          picture, with the player unmuted: the room keeps the sound the hold
-          would otherwise take with it. */}
-      {mode === 'fullscreen' && holdYouTubeId && (
-        <iframe
-          className="program-surface-audio"
-          src={youTubeEmbedSrc(holdYouTubeId, false)}
-          title="Program Audio"
-          allow="autoplay; encrypted-media"
-        />
+      {/* The theme's clip comes up behind the logo when the programme's own clip
+          is out of the picture: the scenery is not what the hold covers, and the
+          standby screen was already moving. It is scenery, so it stays silent —
+          the programme is the only sound under a hold. */}
+      {mode === 'fullscreen' && showStageBackground && showGroundClip && !videoLoadError && (
+        groundYouTubeId ? (
+          <iframe
+            key={`hold-ground-${groundClip}`}
+            className="program-surface-video"
+            src={youTubeEmbedSrc(groundYouTubeId, true)}
+            title="Motion Background Video"
+            allow="autoplay; encrypted-media"
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', pointerEvents: 'none', zIndex: 1 }}
+          />
+        ) : (
+          <video
+            key={`hold-ground-${groundClip}`}
+            className="program-surface-video"
+            src={groundClip}
+            autoPlay
+            loop
+            muted
+            playsInline
+            style={{ objectFit: 'cover' }}
+          />
+        )
       )}
 
       {!scene && Boolean(state.standbyMedia?.url) && (

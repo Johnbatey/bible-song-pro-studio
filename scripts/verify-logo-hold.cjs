@@ -280,7 +280,9 @@ function readFeed(feed) {
 
 /* What each video element on a surface is doing with sound. `decoded` is the
    only field that proves a soundtrack is being decoded rather than a <video>
-   sitting on the page silent; `paints` says whether it is part of the picture. */
+   sitting on the page silent; `paints` says whether it is part of the picture,
+   and `time` is the clip's own playhead, so a clip that carried on can be told
+   from one that started over. */
 function audioReading(win) {
   return run(win, `(() => {
     const surface = document.querySelector('.program-surface');
@@ -288,6 +290,7 @@ function audioReading(win) {
     return Array.from(surface.querySelectorAll('video')).map((video) => ({
       src: (video.currentSrc || video.src || '').split('/').pop(),
       paused: video.paused,
+      time: Number.isFinite(video.currentTime) ? video.currentTime : 0,
       muted: video.muted,
       decoded: video.webkitAudioDecodedByteCount || 0,
       paints: getComputedStyle(video).opacity !== '0'
@@ -310,6 +313,7 @@ function iframeReading(win) {
       const style = getComputedStyle(frame);
       return {
         src,
+        probe: frame.dataset.holdProbe || '',
         muted: /[?&]mute=1(?:&|$)/.test(src),
         width: Math.round(box.width),
         height: Math.round(box.height),
@@ -851,6 +855,16 @@ let sawOperatorWindow = false;
       Boolean(soundBefore),
       JSON.stringify(await audioReading(display)),
     );
+    /* A short way into the clip, so that "resumed" and "started over" read
+       differently: a clip that restarted is near the top when the hold begins,
+       wherever in the clip the scene actually was. */
+    const playedInto = await until(
+      () => audioReading(display).then((videos) => (
+        videos.find((video) => video.src.includes(AUDIO_VIDEO_ID) && !video.paused && video.time >= 1.2) || null
+      )),
+      12000,
+      'the scene playing into its clip',
+    );
 
     await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
     await until(
@@ -878,6 +892,11 @@ let sawOperatorWindow = false;
       Boolean(soundElement && soundElement.paints === false),
       JSON.stringify(soundHeld),
     );
+    check(
+      'the held audio picks up where the scene left off',
+      Boolean(soundElement && soundElement.time > playedInto.time + 0.25),
+      JSON.stringify({ before: playedInto.time, held: soundElement && soundElement.time }),
+    );
 
     await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
     await until(
@@ -892,18 +911,21 @@ let sawOperatorWindow = false;
     const soundLifted = await audioReading(display);
     const carrying = soundLifted.filter((video) => video.src.includes(AUDIO_VIDEO_ID));
     check(
-      'lifting LOGO hands the audio back to the scene without a second copy',
-      carrying.length === 1 && Boolean(audible(soundLifted)) && carrying[0].paints === true,
-      JSON.stringify(soundLifted),
+      'lifting LOGO hands the audio back without a second copy or a rewind',
+      carrying.length === 1 && Boolean(audible(soundLifted)) && carrying[0].paints === true
+        && Boolean(soundElement && carrying[0].time > soundElement.time),
+      JSON.stringify({ lifted: soundLifted, heldTime: soundElement && soundElement.time }),
     );
     await clearEverything(operator);
 
-    /* 15. A YouTube-backed scene keeps its sound in the embed itself, so the
-           hold cannot keep a media element the way it does for a file. The
-           embed is mounted again behind the logo instead: unmuted, one pixel,
-           no picture. The player is cross-origin, so this is the limit of what
-           can be proven — that the embed is mounted and unmuted, not how loud
-           it is. A scene the operator muted mounts nothing. */
+    /* 15. A YouTube-backed scene keeps its sound inside its embed, and a player
+           that is taken away can only be started again — its playhead is not
+           something the parent page can read. So the hold does not take it
+           away: the same element keeps running, one pixel and no picture. The
+           player is cross-origin, so the proof is the node itself — an embed
+           dropped and mounted again would be a new element without the mark
+           put on it before the hold. A scene the operator muted keeps its
+           player too, muted, so lifting the logo does not restart it either. */
     await run(operator, `window.__BSP_TEST__.store.setState({
       standbyMedia: { url: '/media/${LOGO_ID}', type: 'image', name: 'Church Logo' },
     })`);
@@ -918,13 +940,23 @@ let sawOperatorWindow = false;
       return true;
     })()`);
 
-    /* The embed has to be on the screens before the hold, or "kept alive"
-       would only mean "mounted once". */
     await showYouTubeScene(false);
     await until(
       () => iframeReading(display).then((frames) => onYouTube(frames).find((frame) => frame.paints) || null),
       12000,
       'the YouTube embed on the audience output',
+    );
+    /* Mark the node the player is running in. Keeping the sound by mounting the
+       embed again would replace it; never unmounting it cannot. */
+    check(
+      'the YouTube player is on the audience output before the hold',
+      await run(display, `(() => {
+        const frame = Array.from(document.querySelectorAll('.program-surface iframe'))
+          .find((el) => (el.getAttribute('src') || '').includes('${YOUTUBE_ID}'));
+        if (!frame) return false;
+        frame.dataset.holdProbe = 'kept';
+        return true;
+      })()`),
     );
 
     await run(operator, `document.querySelector('.titlebar-logo-btn').click()`);
@@ -938,8 +970,8 @@ let sawOperatorWindow = false;
     const youtubeHeldPicture = await surfaceReading(display, '.program-surface');
     const heldEmbed = youtubeHeld.length === 1 ? youtubeHeld[0] : null;
     check(
-      "pressing LOGO keeps a YouTube scene's sound mounted behind the logo",
-      Boolean(heldEmbed && !heldEmbed.muted && !heldEmbed.paints
+      'the hold keeps the YouTube player that was already playing',
+      Boolean(heldEmbed && heldEmbed.probe === 'kept' && !heldEmbed.muted && !heldEmbed.paints
         && youtubeHeldPicture.logo.includes(LOGO_ID)),
       JSON.stringify({ held: youtubeHeld, logo: youtubeHeldPicture.logo }),
     );
@@ -954,8 +986,8 @@ let sawOperatorWindow = false;
       'the embed back in the picture',
     );
     check(
-      'lifting LOGO puts the embed back in the picture without a second player',
-      youtubeLifted.length === 1 && !youtubeLifted[0].muted,
+      'lifting LOGO gives the same player its picture back',
+      youtubeLifted.length === 1 && youtubeLifted[0].probe === 'kept' && !youtubeLifted[0].muted,
       JSON.stringify(youtubeLifted),
     );
     await clearEverything(operator);
@@ -975,8 +1007,8 @@ let sawOperatorWindow = false;
     await wait(500);
     const mutedHeld = onYouTube(await iframeReading(display));
     check(
-      'a muted YouTube scene leaves no player playing behind the logo',
-      mutedHeld.length === 0,
+      'a muted YouTube scene stays muted behind the logo',
+      mutedHeld.length === 1 && mutedHeld[0].muted && !mutedHeld[0].paints,
       JSON.stringify(mutedHeld),
     );
     await clearEverything(operator);
