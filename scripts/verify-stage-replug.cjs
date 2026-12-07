@@ -19,6 +19,11 @@
  *   4. a stage screen the operator closed stays closed when a monitor is
  *      plugged in.
  *
+ * The phone's stage card rides along: it is the same stageSummary() the REST
+ * endpoint answers with, so each step also asks the endpoint what the phone
+ * would be drawing. A hidden window kept for reuse is still a window, and the
+ * card used to call that a stage that is up.
+ *
  * The display is worked out from the window's own bounds against the monitor
  * list, so the check uses the display the screen actually landed on rather than
  * assuming index 1. A monitor coming and going is not something a harness can
@@ -97,6 +102,17 @@ const CLICK_STAGE = `document.querySelector('button[aria-label="Stage Display"]'
 const STAGE_LAMP = `document.querySelector('button[aria-label="Stage Display"]').getAttribute('aria-pressed')`;
 const lampOn = (win) => run(win, STAGE_LAMP);
 
+/* What the phone's stage card is drawing, straight from the endpoint the
+   remote page calls. The display's own token is in the status payload, so this
+   is the same authorization a display browser would present. */
+async function stageCard() {
+  const status = await handlers.get('display:getStatus')({});
+  if (!status || !status.port || !status.browserUrl) return null;
+  const token = new URL(status.browserUrl).searchParams.get('token');
+  const res = await fetch(`http://127.0.0.1:${status.port}/api/stage/state?token=${encodeURIComponent(token)}`);
+  return res.ok ? res.json() : null;
+}
+
 /* The monitor a window is on, by the bounds it was placed at against the list
    the main process reports — the same list the monitor picker shows. */
 async function displayOf(win) {
@@ -146,6 +162,8 @@ async function displayOf(win) {
     const first = await until(() => visibleStage(), 45000, 'the stage window');
     check('the top bar puts the stage screen on screen', Boolean(first));
     check('and the lamp reads as on', (await lampOn(operator)) === 'true', `aria-pressed came back ${await lampOn(operator)}`);
+    const cardUp = await stageCard();
+    check('and the phone card says the stage is up', cardUp?.open === true, `the card answered ${JSON.stringify(cardUp)}`);
 
     const display = await displayOf(first);
     check('the stage screen is placed on a display', Boolean(display?.id), 'no monitor matched the window bounds');
@@ -156,6 +174,12 @@ async function displayOf(win) {
     check('unplugging the monitor takes the stage screen off the desk', Boolean(off),
       'the lamp stayed on, or the window was left on whatever screen was left');
     check('and the stage screen is no longer on any display', !visibleStage(), 'the stage window is still visible');
+    const cardHidden = await stageCard();
+    check(
+      'and the phone card stops reporting a stage that is not on screen',
+      cardHidden?.open === false,
+      `the card answered ${JSON.stringify(cardHidden)} — a hidden window is still a window`,
+    );
 
     /* 3. The cable goes back in. Nothing is clicked. */
     screen.emit('display-added', {}, { id: display.id });
@@ -168,6 +192,8 @@ async function displayOf(win) {
       const returned = await displayOf(back);
       check('and it is back on the display it was sent to', returned?.id === display.id,
         `landed on ${returned?.label || 'another display'}`);
+      check('and the phone card says the stage is up again', (await stageCard())?.open === true,
+        'the card still reports the stage as down with the screen on a monitor');
     }
 
     /* 4. A deliberate close stays closed. */

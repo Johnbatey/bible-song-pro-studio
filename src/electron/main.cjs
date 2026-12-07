@@ -231,11 +231,6 @@ function crewInviteForLink() {
 /** Set when the server could not bind at all, so the UI can say why. */
 let httpServerError = null;
 let activeDisplayId = null;
-/* The monitor the audience output belongs on, kept after the cable comes out.
-   The output follows the cable: it goes when the display does and comes back
-   with it, rather than leaving the top bar lit for a screen that is gone. */
-let audienceDisplayId = null;
-let audienceRestoreTimer = null;
 let ndiService = null;
 let sessionHistory = null;
 
@@ -935,11 +930,14 @@ function stageSummary() {
   const summary = (content) => (content
     ? { title: content.title || '', body: content.body || '' }
     : null);
-  const windows = liveStageWindows().size;
+  const windows = liveStageWindows();
   return {
     ok: true,
-    open: Boolean((stageDisplayWindow && !stageDisplayWindow.isDestroyed()) || windows > 0),
-    windows,
+    /* On screen, not merely present: a closed or unplugged stage keeps its
+       window hidden for reuse, and the phone's card must not claim a screen
+       the operator cannot see. */
+    open: [...windows].some((win) => !win.isDestroyed() && win.isVisible()),
+    windows: windows.size,
     mode: state.mode || 'confidence',
     current: summary(state.current),
     next: summary(state.next),
@@ -2236,46 +2234,91 @@ function broadcastAudienceState() {
   }
 }
 
-/**
- * Put the audience output back on the monitor that has just come back.
- *
- * The operator sent the output to a projector and it is still wanted; only the
- * screen went away. Waiting for a fresh button press left the projector black
- * until someone noticed and cycled the button off and on, which is what this
- * is for. `chooseDisplay` returns the remembered monitor when its id survived
- * and falls back to any external one, because Windows hands out a new id on
- * every replug.
- *
- * Two guards: nothing runs while an output is already up, and nothing runs when
- * the only display on offer is the operator's own — `chooseDisplay` falls
- * through to it, and painting the projector's output over the console is worse
- * than leaving it dark until the monitor really arrives.
- */
-function restoreAudienceDisplay() {
-  if (!audienceDisplayId || audienceIsOpen()) return;
-  const target = chooseDisplay(audienceDisplayId);
-  if (!target) return;
-  if (String(target.id) !== audienceDisplayId && target.internal) return;
-  activeDisplayId = String(target.id);
-  audienceDisplayId = null;
-  createDisplayWindow(target, { show: true });
-  broadcastAudienceState();
-}
+/* ── Outputs that follow their cable ───────────────────────────────────────
+ * Both screens this app puts on a second monitor — the projector and the
+ * confidence monitor — want the same behaviour: the output goes when its
+ * monitor does, and comes back with it, without anyone cycling a button. It
+ * was written twice, once per output, and could have drifted apart; this is
+ * the one copy both use.
+ * ────────────────────────────────────────────────────────────────────────── */
+const DISPLAY_RESTORE_SETTLE_MS = 300;
 
 /**
- * Give a returning monitor a moment before its output goes back to it: the
- * display event arrives before the bounds are final, and a full-screen window
- * placed on the stale ones lands half off the screen it was meant for. One
- * timer, so a plug that reports itself twice reopens once.
+ * Where an output is, where it belongs when its monitor goes away, and how to
+ * put it back there.
+ *
+ * `isUp` says whether the output is on a screen right now, and `reopen(target)`
+ * puts it there again. Everything else — the remembered display, the settle
+ * before a returning monitor is believed, the refusal to fall back to the
+ * operator's own screen — is the same rule for every output.
  */
-function scheduleAudienceRestore() {
-  if (!audienceDisplayId) return;
-  if (audienceRestoreTimer) clearTimeout(audienceRestoreTimer);
-  audienceRestoreTimer = setTimeout(() => {
-    audienceRestoreTimer = null;
-    restoreAudienceDisplay();
-  }, 300);
+function createCableFollower({ label, isUp, reopen }) {
+  let displayId = null;
+  let wantedId = null;
+  let timer = null;
+
+  const restore = () => {
+    if (!wantedId || isUp()) return;
+    const target = chooseDisplay(wantedId);
+    if (!target) return;
+    /* chooseDisplay falls through to the operator's own screen, and neither
+       output belongs there: leaving it dark until the monitor really arrives
+       beats the projector's picture over the console. A platform that hands
+       out a new display id on every replug is still served by the external
+       match. */
+    if (String(target.id) !== wantedId && target.internal) return;
+    const id = String(target.id);
+    wantedId = null;
+    displayId = id;
+    console.info(`[${label}] Monitor back: returning the output to display ${id}`);
+    reopen(target);
+  };
+
+  return {
+    /** The output is on this display, and wanted there. */
+    placed(id) {
+      displayId = id === null || id === undefined ? null : String(id);
+      wantedId = null;
+    },
+    /** Deliberately closed: wanted nowhere, and not on any monitor's return. */
+    closed() {
+      displayId = null;
+      wantedId = null;
+      if (timer) { clearTimeout(timer); timer = null; }
+    },
+    /**
+     * This display has gone. True when the output was on it — the caller takes
+     * the output off the screens, and it returns with the cable.
+     */
+    displayGone(id) {
+      if (!displayId || id === null || id === undefined || displayId !== String(id)) return false;
+      displayId = null;
+      wantedId = String(id);
+      return true;
+    },
+    /**
+     * Look for the monitor again, after a settle: the display event arrives
+     * before the bounds are final, and a full-screen window placed on the
+     * stale ones lands half off the screen it was meant for. One timer, so a
+     * plug that reports itself twice reopens once.
+     */
+    schedule() {
+      if (!wantedId) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; restore(); }, DISPLAY_RESTORE_SETTLE_MS);
+    },
+  };
 }
+
+const audienceFollow = createCableFollower({
+  label: 'DisplayWindow',
+  isUp: audienceIsOpen,
+  reopen: (target) => {
+    activeDisplayId = String(target.id);
+    createDisplayWindow(target, { show: true });
+    broadcastAudienceState();
+  },
+});
 
 /**
  * Whether any stage screen is up, pushed to the operator window.
@@ -2300,15 +2343,9 @@ function broadcastStageWindows() {
  * output on a different monitor. Unplugging the one it was sent to used to
  * leave it to the operating system, which moves a stranded window onto
  * whatever screen is left — a confidence monitor on the operator's own desk —
- * and nothing put it back when the cable returned.
- *
- * So the same three facts as the audience output: where the screen is, where
- * it belongs if its monitor goes away, and a restore that refuses to fall
- * back to the operator's own display.
+ * and nothing put it back when the cable returned. Both now run on one
+ * createCableFollower; only the window they reopen differs.
  * ────────────────────────────────────────────────────────────────────────── */
-let stageDisplayId = null;
-let stageRestoreDisplayId = null;
-let stageRestoreTimer = null;
 
 /** Out of full screen first: a full-screen window is not hidden by hide(). */
 function hideStageOutput(win) {
@@ -2317,26 +2354,11 @@ function hideStageOutput(win) {
   win.hide();
 }
 
-function restoreStageDisplay() {
-  if (!stageRestoreDisplayId) return;
-  if (stageDisplayWindow && !stageDisplayWindow.isDestroyed() && stageDisplayWindow.isVisible()) return;
-  const target = chooseDisplay(stageRestoreDisplayId);
-  if (!target) return;
-  /* Same guard as the audience output: chooseDisplay falls through to the
-     operator's own screen, and the stage belongs on a confidence monitor. */
-  if (String(target.id) !== stageRestoreDisplayId && target.internal) return;
-  stageRestoreDisplayId = null;
-  createStageDisplayWindow(target, { show: true });
-}
-
-function scheduleStageRestore() {
-  if (!stageRestoreDisplayId) return;
-  if (stageRestoreTimer) clearTimeout(stageRestoreTimer);
-  stageRestoreTimer = setTimeout(() => {
-    stageRestoreTimer = null;
-    restoreStageDisplay();
-  }, 300);
-}
+const stageFollow = createCableFollower({
+  label: 'StageDisplay',
+  isUp: () => Boolean(stageDisplayWindow && !stageDisplayWindow.isDestroyed() && stageDisplayWindow.isVisible()),
+  reopen: (target) => createStageDisplayWindow(target, { show: true }),
+});
 
 function resizableOutputBounds(bounds) {
   const margin = 48;
@@ -2477,7 +2499,7 @@ function createDisplayWindow(targetOrBounds, options = {}) {
       activeDisplayId = null;
       /* Closed by the operator (Cmd+W, the window's own close), so the output
          is no longer wanted and must not come back with a monitor. */
-      audienceDisplayId = null;
+      audienceFollow.closed();
       hideOutputWindow(displayWindow);
       broadcastDisplayState();
     }
@@ -2533,8 +2555,7 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
       stageWindows.add(stageDisplayWindow);
       /* Where it is now, and nothing left to restore: this window is on a
          screen, whoever asked for it. */
-      stageDisplayId = String(target.id);
-      stageRestoreDisplayId = null;
+      stageFollow.placed(target.id);
       if (showWindow) {
         stageDisplayWindow.show();
         stageDisplayWindow.webContents.send('display:message', { type: 'display:update', state: displayState });
@@ -2591,8 +2612,7 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
   win.webContents.setAudioMuted(true);
 
   stageWindows.add(win);
-  stageDisplayId = String(target.id);
-  stageRestoreDisplayId = null;
+  stageFollow.placed(target.id);
   broadcastStageWindows();
 
   win.on('close', (e) => {
@@ -2601,8 +2621,7 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
       win.hide();
       /* Closed by the operator, so it is no longer wanted anywhere and must
          not come back with a monitor. */
-      stageDisplayId = null;
-      stageRestoreDisplayId = null;
+      stageFollow.closed();
       broadcastStageWindows();
     }
   });
@@ -3098,7 +3117,7 @@ app.whenReady().then(async () => {
     activeDisplayId = String(target.id);
     /* Wanted, and wanted here: if this monitor disappears the output waits for
        it rather than for another button press. */
-    audienceDisplayId = activeDisplayId;
+    audienceFollow.placed(activeDisplayId);
     createDisplayWindow(target, { show: true });
     broadcastAudienceState();
     return { ok: true, displayId: activeDisplayId, label: getDisplayPayload().find((d) => d.id === activeDisplayId)?.label || '' };
@@ -3116,8 +3135,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('display:close', () => {
     activeDisplayId = null;
     /* Deliberately closed: a monitor plugged in later must not undo it. */
-    audienceDisplayId = null;
-    if (audienceRestoreTimer) { clearTimeout(audienceRestoreTimer); audienceRestoreTimer = null; }
+    audienceFollow.closed();
     hideOutputWindow(displayWindow);
     broadcastAudienceState();
     return { ok: true };
@@ -3194,9 +3212,7 @@ app.whenReady().then(async () => {
      whole of it. `close`, not `destroy` — the window's own teardown runs. */
   ipcMain.handle('stage-display:close', () => {
     /* Deliberately closed: a monitor plugged in later must not undo it. */
-    stageDisplayId = null;
-    stageRestoreDisplayId = null;
-    if (stageRestoreTimer) { clearTimeout(stageRestoreTimer); stageRestoreTimer = null; }
+    stageFollow.closed();
     if (stageDisplayWindow && !stageDisplayWindow.isDestroyed()) {
       if (stageDisplayWindow.isFullScreen()) {
         stageDisplayWindow.setFullScreen(false);
@@ -4348,9 +4364,9 @@ app.whenReady().then(async () => {
   // mid-service, and a stale list is worse than none.
   screen.on('display-added', () => {
     broadcastDisplayList();
-    /* The projector came back. The outputs go back with it. */
-    scheduleAudienceRestore();
-    scheduleStageRestore();
+    /* The monitor came back. The outputs go back with it. */
+    audienceFollow.schedule();
+    stageFollow.schedule();
   });
   screen.on('display-removed', (_e, removed) => {
     // If the output screen was unplugged, tear the window down rather than leaving it
@@ -4365,17 +4381,15 @@ app.whenReady().then(async () => {
       /* Still wanted, just not placeable. Remembered so the output returns
          with the cable, and told to the operator window so the Audience button
          stops claiming an output that is no longer on any screen. */
-      audienceDisplayId = activeDisplayId;
+      audienceFollow.displayGone(removed?.id);
       activeDisplayId = null;
       broadcastAudienceState();
     }
-    if (stageDisplayId && String(removed?.id) === stageDisplayId) {
+    if (stageFollow.displayGone(removed?.id)) {
       /* The confidence monitor is on the screen that just left. Take it off
          rather than let the OS drop it on whatever is left, and remember
          where it belongs. */
       hideStageOutput(stageDisplayWindow);
-      stageRestoreDisplayId = stageDisplayId;
-      stageDisplayId = null;
       broadcastStageWindows();
     }
     broadcastDisplayList();
@@ -4383,9 +4397,9 @@ app.whenReady().then(async () => {
   screen.on('display-metrics-changed', () => {
     broadcastDisplayList();
     /* A replug that only reports a resolution change still has to bring the
-       outputs back; the restores decide whether they can. */
-    scheduleAudienceRestore();
-    scheduleStageRestore();
+       outputs back; each follower decides whether it can. */
+    audienceFollow.schedule();
+    stageFollow.schedule();
   });
 
   /* ── Bring-up ───────────────────────────────────────────────────────────
