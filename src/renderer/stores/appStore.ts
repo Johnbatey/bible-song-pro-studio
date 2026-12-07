@@ -285,9 +285,13 @@ interface AppState {
 
   // UI State
   openDockIds: string[];
+  /** The docks whose panel is the active tab of its group — the ones on screen,
+      as opposed to open as a tab behind another one. */
+  visibleDockIds: string[];
   poppedOutDockIds: string[];
   setPoppedOutDockIds: (ids: string[]) => void;
   setOpenDockIds: (ids: string[]) => void;
+  setVisibleDockIds: (ids: string[]) => void;
 
   workspaces: Workspace[];
   activeWorkspaceId: string | null;
@@ -1176,6 +1180,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   dismissNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
 
   openDockIds: [],
+  visibleDockIds: [],
   poppedOutDockIds: [],
   setPoppedOutDockIds: (ids) => set((s) => (
     s.poppedOutDockIds.length === ids.length && ids.every((id, i) => s.poppedOutDockIds[i] === id)
@@ -1186,6 +1191,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     s.openDockIds.length === ids.length && ids.every((id, i) => s.openDockIds[i] === id)
       ? s
       : { openDockIds: ids }
+  )),
+  setVisibleDockIds: (ids) => set((s) => (
+    s.visibleDockIds.length === ids.length && ids.every((id, i) => s.visibleDockIds[i] === id)
+      ? s
+      : { visibleDockIds: ids }
   )),
   workspaces: [],
   activeWorkspaceId: null,

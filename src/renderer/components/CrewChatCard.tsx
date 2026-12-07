@@ -92,8 +92,10 @@ export function CrewChatCard() {
   const fileRef = useRef<HTMLInputElement>(null);
   const pushNotice = useAppStore((s) => s.notify);
   /* The Crew dock shows the same thread, and the button would land on its
-     reply composer. While that dock is open, the dock is the way in. */
-  const crewDockOpen = useAppStore((s) => s.openDockIds.includes('crew'));
+     reply composer. Only the dock in front counts: a Crew tab sitting behind
+     another panel is not on screen, and hiding the button for it left the
+     operator with no way into the thread at all. */
+  const crewDockVisible = useAppStore((s) => s.visibleDockIds.includes('crew'));
   const [seenAt, setSeenAt] = useState(() => {
     const stored = Number(localStorage.getItem(SEEN_KEY) || 0);
     return Number.isFinite(stored) ? stored : 0;
@@ -383,7 +385,7 @@ export function CrewChatCard() {
     <>
       <style>{CHAT_CSS}</style>
 
-      {!open && !crewDockOpen && (
+      {!open && !crewDockVisible && (
         <button
           type="button"
           className="crewcard-fab"

@@ -184,15 +184,25 @@ export function DockHost() {
   const setOpenDockIds = useAppStore((s) => s.setOpenDockIds);
   const setPoppedOutDockIds = useAppStore((s) => s.setPoppedOutDockIds);
   const openDockIds = useAppStore((s) => s.openDockIds);
+  const setVisibleDockIds = useAppStore((s) => s.setVisibleDockIds);
   const { locale } = useI18n();
 
   const syncOpenDocks = useCallback((api: DockviewApi) => {
     const ids = api.panels.map((p) => p.id);
     setOpenDockIds(ids);
+    /* Open and in front are not the same thing: a dock tabbed behind another
+       is in `panels` and nowhere in the operator's view. Anything that hides
+       itself rather than sit on top of a dock — the crew launcher, which would
+       land on the dock's reply composer — has to read what is in front. */
+    setVisibleDockIds(
+      api.groups
+        .map((group) => group.activePanel?.id)
+        .filter((id): id is string => Boolean(id)),
+    );
     // Keep the native Electron menu checkmarks in sync. Guarded so the
     // web-browser dev fallback (no BSP bridge) is a silent no-op.
     window.BSP?.dock?.syncMenu(ids);
-  }, [setOpenDockIds]);
+  }, [setOpenDockIds, setVisibleDockIds]);
 
   /* Re-apply localized titles when the operator changes UI language. */
   useEffect(() => {
@@ -255,6 +265,10 @@ export function DockHost() {
         e.accept();
       }
     });
+
+    /* Bringing another tab in a group to the front leaves the panel list
+       unchanged, so the sync above is not listening to it yet. */
+    api.onDidActivePanelChange(() => syncOpenDocks(api));
 
     api.onDidDrop((event) => {
       const nativeEvent = event.nativeEvent as DragEvent;
