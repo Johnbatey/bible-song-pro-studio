@@ -1,9 +1,24 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+/* Recorded here, at load, rather than at subscribe time: the main process hands
+   over exactly once, and a renderer that attaches its listener a moment later
+   still has to learn that the splash is gone. */
+let bootHandedOver = false;
+ipcRenderer.on('boot:hand-over', () => { bootHandedOver = true; });
+
 contextBridge.exposeInMainWorld('BSP', {
   platform: () => ipcRenderer.invoke('get:platform'),
   userDataPath: () => ipcRenderer.invoke('get:userDataPath'),
   version: () => ipcRenderer.invoke('get:version'),
+
+  /* The console's window is on screen and the splash is dissolving over it, so
+     the boot screen inside the window can go. Returns an unsubscribe. */
+  onBootHandOver: (cb) => {
+    const handler = () => { bootHandedOver = true; cb(); };
+    ipcRenderer.on('boot:hand-over', handler);
+    if (bootHandedOver) queueMicrotask(cb);
+    return () => ipcRenderer.removeListener('boot:hand-over', handler);
+  },
 
   /* Opens a link in the operator's own browser. The main process refuses
      anything that is not https and on its allowlist. */

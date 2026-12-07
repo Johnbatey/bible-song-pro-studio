@@ -2133,7 +2133,10 @@ function createSplashWindow() {
     backgroundColor: '#0C0B0B',
     center: true,
     show: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true }
+    /* Focus moves to the console while this page is still fading, and a
+       background window that throttles its own frames would be the stutter in
+       the middle of the handover. */
+    webPreferences: { nodeIntegration: false, contextIsolation: true, backgroundThrottling: false }
   });
   /* The splash has no preload and no node access, so the version is passed in
      the URL. It is read from the running build, never hardcoded in the page. */
@@ -2149,7 +2152,7 @@ function createMainWindow({ autoShow = true } = {}) {
   /* backgroundThrottling off here too: the operator's own Program pane plays
      the same clip, and an operator who alt-tabs to their notes and back should
      not find their preview a minute behind the room. */
-  const win = new BrowserWindow({ width: 1400, height: 900, minWidth: 640, minHeight: 480, frame: true, resizable: true, maximizable: true, fullscreenable: true, thickFrame: true, backgroundColor: '#0c0e14', show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, webSecurity: true, backgroundThrottling: false } });
+  const win = new BrowserWindow({ width: 1400, height: 900, minWidth: 640, minHeight: 480, frame: true, resizable: true, maximizable: true, fullscreenable: true, thickFrame: true, backgroundColor: '#0C0B0B', show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, webSecurity: true, backgroundThrottling: false } });
   win.setResizable(true);
   win.setMinimumSize(640, 480);
   win.loadURL(isDev ? 'http://localhost:5173' : `file://${path.join(__dirname, '../../dist/index.html')}`);
@@ -4464,26 +4467,64 @@ app.whenReady().then(async () => {
   let splash = createSplashWindow();
   mainWindow = createMainWindow({ autoShow: false });
 
+  /* The handover, in the order the operator sees it. Nothing here is a cut:
+     the console arrives already at the size it keeps, its own boot screen
+     leaves while the splash is still opaque over it, and the splash then fades
+     away and is dropped once it is invisible. */
+  /* The splash waits before it starts to dissolve, because the window's first
+     paint at its new size lands a couple of hundred ms after show(): measured
+     as 96ms, 55ms and 74ms of stalled frames, the last of them right where the
+     dissolve began, and a dissolve over a stalled page is the stutter. The
+     console's own boot screen is not faded on this path at all — it is behind
+     the splash and dropped outright — so this is the only timing either side
+     has to know; the fade itself is not timed from here. */
+  const BOOT_VEIL_MS = 450;
+
   let handedOver = false;
   const handOver = () => {
     if (handedOver) return;
     handedOver = true;
 
-    // 1. Show and focus main application window first
+    /* 1. Maximize *before* show. Showing first painted the window at 1400x900
+       and then maximized it, and dockview laid the whole desk out twice with
+       the operator watching — the second layout landing mid-reveal, which is
+       the stutter. A hidden window paints nothing, so this costs one layout. */
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
       mainWindow.maximize();
+      mainWindow.show();
       mainWindow.focus();
     }
 
-    // 2. Safely remove splash window without blocking focus
-    if (splash && !splash.isDestroyed()) {
-      try {
-        splash.setAlwaysOnTop(false);
-        splash.destroy();
-      } catch (_) {}
-    }
+    /* 2. Take the console's boot screen down now, not on a timer of its own.
+       It is covered by the splash at this instant, so its short fade is never
+       seen; what the operator sees instead is the desk coming up through the
+       splash rather than two loading screens swapping places. */
+    try { mainWindow?.webContents.send('boot:hand-over'); } catch (_) {}
+
+    /* 3. And the splash dissolves rather than being pulled. Its page fades
+       itself on its own layer and answers when the fade is over; the window is
+       dropped then. Nobody here guesses how long a fade takes, and a page that
+       never answers cannot leave a splash on screen: the ceiling drops it.
+       On Windows and Linux the window keeps painting its Booth background
+       under the fading page, so the last card goes when the window goes — the
+       page is what is looked at, and it reads as the same dissolve. */
+    const going = splash;
     splash = null;
+    if (going && !going.isDestroyed()) {
+      const drop = () => {
+        try { if (!going.isDestroyed()) going.destroy(); } catch (_) {}
+      };
+      const ceiling = setTimeout(drop, 1200);
+      const dropWhenFaded = () => { clearTimeout(ceiling); drop(); };
+      setTimeout(() => {
+        try {
+          if (going.isDestroyed()) return dropWhenFaded();
+          going.webContents
+            .executeJavaScript('window.__bspSleep ? window.__bspSleep() : 0', true)
+            .then(dropWhenFaded, dropWhenFaded);
+        } catch (_) { dropWhenFaded(); }
+      }, BOOT_VEIL_MS);
+    }
     setTimeout(prewarmStageDesignerWindow, 1500);
   };
   const handOverAfterFloor = () => {

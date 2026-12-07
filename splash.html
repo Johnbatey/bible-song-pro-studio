@@ -71,6 +71,19 @@ html, body {
   cursor: default;
 }
 
+/* The handover out. The main process calls __bspSleep once the console is up
+   behind this window, and the document fades under the compositor — the whole
+   document rather than the panel, because the panel's arrival animation fills
+   forwards and a filled animation outranks a plain opacity declaration, so the
+   panel would refuse to fade at all. The window is destroyed when this ends. */
+html {
+  /* The fade is the one thing on this page that must never touch the main
+     thread. Without a layer of its own the whole panel — the radial light, the
+     console shot, the drop-shadow glow — is repainted on every frame of it. */
+  will-change: opacity;
+  transition: opacity 200ms var(--ease);
+}
+
 /* 6px is the largest corner this brand permits. The category ships 16-24px;
    hardware does not. */
 .panel {
@@ -342,6 +355,7 @@ html, body {
   .mark .line--2 { fill: var(--signal); }
   .wipe::after, .shot::after { display: none; }
   .rail__fill { transform: scaleX(0.94); }
+  html { transition-duration: 1ms; }
 }
 </style>
 </head>
@@ -466,6 +480,32 @@ html, body {
     tally.setAttribute('data-state', state);
     label.textContent = text;
   }
+
+  /* Called by the main process when the console is on screen behind this
+     window. Resolves when the fade is over, so the window is dropped at the end
+     of the fade rather than on a second clock guessed from the other side. */
+  window.__bspSleep = function () {
+    var root = document.documentElement;
+    root.style.opacity = '0';
+    return new Promise(function (resolve) {
+      var settled = false;
+      var done = function () {
+        if (settled) { return; }
+        settled = true;
+        resolve(true);
+      };
+      /* transitionend bubbles, and this page has other transitions on it —
+         the rail's stage label, the tally lamp. Only the document's own
+         opacity ending means the fade is over; anything else resolved this
+         early and the window was dropped mid-dissolve. */
+      root.addEventListener('transitionend', function (event) {
+        if (event.target === root && event.propertyName === 'opacity') { done(); }
+      });
+      /* For a page that skips the transition rather than running it — reduced
+         motion asks for 1ms, and a frame can be dropped whole. */
+      window.setTimeout(done, 400);
+    });
+  };
 }());
 </script>
 </body>

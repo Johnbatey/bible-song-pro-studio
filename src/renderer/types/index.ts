@@ -899,6 +899,9 @@ declare global {
       platform: () => Promise<string>;
       userDataPath: () => Promise<string>;
       version: () => Promise<string>;
+      /** The window is up and the splash is dissolving over it: the boot screen
+          inside the window can go. Returns an unsubscribe. */
+      onBootHandOver?: (cb: () => void) => (() => void);
       getDisplayUrl: () => Promise<string>;
       lexicon?: {
         lookup: (query: string) => Promise<WordStudyEntry | null>;

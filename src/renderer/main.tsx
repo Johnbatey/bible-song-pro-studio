@@ -179,16 +179,41 @@ function SplashOverlay() {
     const splashEl = document.getElementById('splash-screen');
     if (!splashEl) return;
 
-    // Smoothly fade out inline loading screen once React has mounted App
-    const timer = setTimeout(() => {
-      splashEl.style.opacity = '0';
+    /* This boot screen covers the console from its first paint until the
+       window it lives in is actually on screen — the main process says when —
+       because until then the operator is looking at the splash window. Fading
+       it on a timer of its own is what made the handover stumble: the veil was
+       gone before the window appeared, so maximizing it revealed the desk
+       mid-layout in one step. Now the veil leaves behind the splash, unseen,
+       and the splash dissolves onto the console after it. */
+    let gone = false;
+    const clear = (behindASplash: boolean) => {
+      if (gone) return;
+      gone = true;
       splashEl.style.pointerEvents = 'none';
-      setTimeout(() => {
+      if (behindASplash) {
+        /* An opaque splash is over this window at this instant, so the veil is
+           dropped outright: never seen, and its full-window fade would be one
+           more animation competing with the desk's first paint — measured at
+           111ms of dropped frames. */
         splashEl.remove();
-      }, 400);
-    }, 200);
+        return;
+      }
+      /* Nothing covering this window — a browser tab or a preview, where the
+         splash window does not exist — so it has to fade. */
+      splashEl.style.opacity = '0';
+      window.setTimeout(() => splashEl.remove(), 200);
+    };
 
-    return () => clearTimeout(timer);
+    const unsubscribe = window.BSP?.onBootHandOver?.(() => clear(true));
+    /* The ceiling: a renderer that never receives the hand-over — no bridge at
+       all, or an app that threw before this ran — is not left covered. */
+    const behind = window.setTimeout(() => clear(false), 4000);
+
+    return () => {
+      unsubscribe?.();
+      window.clearTimeout(behind);
+    };
   }, []);
 
   return null;
