@@ -67,6 +67,22 @@ ipcMain.handle = (channel, fn) => {
   return realHandle(channel, fn);
 };
 
+/* The name the OS hands the app for the monitor under test. Real screens label
+   themselves in a dozen characters or so; a projector can be named more fully,
+   and a notice has to hold the longest name it could ever be given without the
+   card clipping it. The display list is the app's only source of names, so the
+   real screen is dressed in this one — every other property is untouched. */
+const LONG_MONITOR_LABEL = 'EPSON EB-PU2220B Crew Projector';
+
+/* Electron refuses the screen module until the app is ready, so this is applied
+   once it is up and before anything asks for the display list. */
+function dressTheScreenInALongName() {
+  const electronScreen = require('electron').screen;
+  const realGetAllDisplays = electronScreen.getAllDisplays.bind(electronScreen);
+  electronScreen.getAllDisplays = () => realGetAllDisplays()
+    .map((display) => ({ ...display, label: LONG_MONITOR_LABEL }));
+}
+
 require(path.join(__dirname, '..', 'src', 'electron', 'main.cjs'));
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -183,6 +199,7 @@ async function displayOf(win) {
 
   try {
     await app.whenReady();
+    dressTheScreenInALongName();
 
     await until(
       () => ['stage-display:open', 'stage-display:close', 'stage-display:isOpen', 'display:getDisplays']
@@ -241,6 +258,11 @@ async function displayOf(win) {
        wording, not one of its own. */
     const pickerName = (await handlers.get('display:getDisplays')({}) || [])
       .find((entry) => entry.id === String(display?.id))?.name || '';
+    check(
+      'and the picker reports the long monitor name the harness put on the screen',
+      pickerName === LONG_MONITOR_LABEL,
+      `the picker called it ${JSON.stringify(pickerName)}; the harness asked for ${JSON.stringify(LONG_MONITOR_LABEL)}`,
+    );
 
     /* 2. The cable comes out: the monitor the stage screen is on disappears. */
     screen.emit('display-removed', {}, { id: display.id });
