@@ -4456,13 +4456,12 @@ app.whenReady().then(async () => {
      one — the console starts loading immediately below, so its first IPC
      call can land at any time.
 
-     The splash gets a floor and a ceiling. The console loads *behind* it
-     rather than after it, so the floor costs nothing the boot was not
-     already spending — and the operator gets a screen that settles and can
-     be read instead of one that is pulled the moment the window is ready. */
-  const SPLASH_FLOOR_MS = 3000;
-  const SPLASH_CEILING_MS = 7000;
-  const splashUpAt = Date.now();
+     The console loads *behind* the splash rather than after it, and the
+     hand-over waits for the splash to finish playing — mark set, tally on
+     Program, rail full — because a screen pulled halfway through its own
+     arrival is the jolt. The ceiling is the only clock here, and it is a safety
+     net rather than the schedule. */
+  const SPLASH_CEILING_MS = 9000;
 
   let splash = createSplashWindow();
   mainWindow = createMainWindow({ autoShow: false });
@@ -4527,12 +4526,22 @@ app.whenReady().then(async () => {
     }
     setTimeout(prewarmStageDesignerWindow, 1500);
   };
-  const handOverAfterFloor = () => {
-    setTimeout(handOver, Math.max(0, SPLASH_FLOOR_MS - (Date.now() - splashUpAt)));
+  /* Two things have to be true: the console loaded, and the splash finished its
+     own animation. Resolving that second one from the splash's page rather than
+     from a number in here is what stops the two timelines drifting apart when
+     the animation is retimed. */
+  let consoleLoaded = false;
+  let splashSettled = false;
+  const handOverWhenBoth = () => {
+    if (consoleLoaded && splashSettled) handOver();
+  };
+  const consoleIsLoaded = () => {
+    consoleLoaded = true;
+    handOverWhenBoth();
   };
 
-  mainWindow.once('ready-to-show', handOverAfterFloor);
-  mainWindow.webContents.on('did-finish-load', handOverAfterFloor);
+  mainWindow.once('ready-to-show', consoleIsLoaded);
+  mainWindow.webContents.on('did-finish-load', consoleIsLoaded);
   mainWindow.webContents.on('did-fail-load', (e, c, d) => {
     console.error('Load fail:', c, d);
     handOver();
@@ -4541,7 +4550,19 @@ app.whenReady().then(async () => {
     console.error('Renderer process gone:', details);
     handOver();
   });
-  /* A hung load must never leave the operator staring at a splash. */
+
+  const splashWindow = splash;
+  splashWindow.webContents.once('did-finish-load', () => {
+    splashWindow.webContents
+      .executeJavaScript('window.__bspSettled ? window.__bspSettled() : 0', true)
+      .then(
+        () => { splashSettled = true; handOverWhenBoth(); },
+        () => { splashSettled = true; handOverWhenBoth(); },
+      );
+  });
+
+  /* A hung load, or a splash that never answers, must never leave the operator
+     staring at it. */
   setTimeout(handOver, SPLASH_CEILING_MS);
 
   mainWindow.on('closed', () => {

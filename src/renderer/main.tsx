@@ -206,9 +206,11 @@ function SplashOverlay() {
     };
 
     const unsubscribe = window.BSP?.onBootHandOver?.(() => clear(true));
-    /* The ceiling: a renderer that never receives the hand-over — no bridge at
-       all, or an app that threw before this ran — is not left covered. */
-    const behind = window.setTimeout(() => clear(false), 4000);
+    /* The ceiling, and it has to sit past the splash's own in main.cjs: the
+       console is legitimately revealed several seconds in now that the
+       hand-over waits for the splash to finish, and a veil that gave up early
+       would uncover the desk while the splash is still over it. */
+    const behind = window.setTimeout(() => clear(false), 9000);
 
     return () => {
       unsubscribe?.();
