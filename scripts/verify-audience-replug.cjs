@@ -154,6 +154,11 @@ const outputOpen = async () => Boolean((await handlers.get('display:getStatus')(
     const opened = await activeDisplay();
     check('the output is placed on a display', Boolean(opened.displayId), 'display:getActive named no display');
 
+    /* What the monitor picker calls the screen the output is on. The notice has
+       to use this wording, not one of its own. */
+    const pickerName = (await handlers.get('display:getDisplays')({}) || [])
+      .find((entry) => entry.id === String(opened.displayId))?.name || '';
+
     /* 2. The cable comes out: the screen the output was on disappears. */
     screen.emit('display-removed', {}, { id: opened.displayId });
     const windowGone = await until(() => audienceWindows().length === 0, 8000, 'the audience window to go').catch(() => false);
@@ -167,6 +172,12 @@ const outputOpen = async () => Boolean((await handlers.get('display:getStatus')(
     ).catch(() => false);
     check('and the desk is told the output is suspended', Boolean(warned),
       `no notice mentioned the unplug: ${JSON.stringify(await notices(operator))}`);
+    const suspendedNotice = (await notices(operator)).find((text) => /Audience output suspended/.test(text)) || '';
+    check(
+      'and the notice names the screen the way the monitor picker does',
+      Boolean(pickerName) && suspendedNotice.includes(pickerName) && !/its monitor/.test(suspendedNotice),
+      `the picker calls it ${JSON.stringify(pickerName)}; the notice said ${JSON.stringify(suspendedNotice)}`,
+    );
 
     /* 3. The cable goes back in. Nothing is clicked: the output is still
           wanted, and this is the whole point of the check. */

@@ -218,6 +218,11 @@ async function displayOf(win) {
     const display = await displayOf(first);
     check('the stage screen is placed on a display', Boolean(display?.id), 'no monitor matched the window bounds');
 
+    /* What the monitor picker calls that screen. The notice has to use this
+       wording, not one of its own. */
+    const pickerName = (await handlers.get('display:getDisplays')({}) || [])
+      .find((entry) => entry.id === String(display?.id))?.name || '';
+
     /* 2. The cable comes out: the monitor the stage screen is on disappears. */
     screen.emit('display-removed', {}, { id: display.id });
     const off = await until(async () => (await lampOn(operator)) === 'false', 8000, 'the lamp to go off').catch(() => false);
@@ -237,6 +242,12 @@ async function displayOf(win) {
     ).catch(() => false);
     check('and the desk is told the stage screen is suspended', Boolean(told),
       `no notice mentioned the unplug: ${JSON.stringify(await notices(operator))}`);
+    const suspendedNotice = (await notices(operator)).find((text) => /Stage display suspended/.test(text)) || '';
+    check(
+      'and the notice names the screen the way the monitor picker does',
+      Boolean(pickerName) && suspendedNotice.includes(pickerName) && !/its monitor/.test(suspendedNotice),
+      `the picker calls it ${JSON.stringify(pickerName)}; the notice said ${JSON.stringify(suspendedNotice)}`,
+    );
     const drawnDown = await until(async () => {
       const c = await phoneCard();
       return c && !c.open && c.title === 'Stage closed' ? c : null;

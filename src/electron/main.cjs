@@ -2161,23 +2161,41 @@ function createMainWindow({ autoShow = true } = {}) {
 }
 
 /**
- * Monitor list for the output picker. Uses the OS-reported label ("DELL U2720Q") when
- * there is one, since "Display 2" tells an operator nothing about which screen is the
- * projector.
+ * The name the monitor picker gives a screen.
+ *
+ * The OS labels most monitors ("DELL U2720Q") and the label is used when it is
+ * there, since "Display 2" tells an operator nothing about which screen is the
+ * projector. This is the one place the nameless ones are named, so a notice
+ * about an output that lost its screen calls that screen exactly what the
+ * picker calls it.
+ */
+function pickerDisplayName(display, index, primary) {
+  if (!display.internal) return `External Display ${index + 1}`;
+  return display.id === primary.id ? 'Built-in Display' : `Internal Display ${index + 1}`;
+}
+
+/* What the picker last called each screen, by display id. A monitor that has
+   just been unplugged is no longer in getAllDisplays() and has no index to
+   derive a fallback name from, so its name has to be remembered from the list
+   that did contain it. */
+const displayPickerNames = new Map();
+
+/**
+ * Monitor list for the output picker, and the place every screen's picker name
+ * is recorded (see pickerDisplayName).
  */
 function getDisplayPayload() {
   const primary = screen.getPrimaryDisplay();
   return screen.getAllDisplays().map((display, index) => {
     const isPrimary = display.id === primary.id;
     const isInternal = Boolean(display.internal);
-    const fallback = isInternal
-      ? (isPrimary ? 'Built-in Display' : `Internal Display ${index + 1}`)
-      : `External Display ${index + 1}`;
+    const name = display.label || pickerDisplayName(display, index, primary);
+    displayPickerNames.set(String(display.id), name);
     return {
       id: String(display.id),
       index,
-      name: display.label || fallback,
-      label: display.label || fallback,
+      name,
+      label: name,
       isPrimary,
       isInternal,
       bounds: display.bounds,
@@ -2226,10 +2244,15 @@ function broadcastDisplayList() {
  */
 function announceOutput(target, state, display) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  const id = display && display.id !== undefined && display.id !== null ? String(display.id) : '';
+  /* The picker's own name, looked up live for a screen that is still there and
+     from the remembered list for one that has just gone — the notice and the
+     monitor picker must never name the same screen two different things. */
+  const named = id ? getDisplayPayload().find((entry) => entry.id === id)?.name : '';
   mainWindow.webContents.send('output:notice', {
     target,
     state,
-    display: String((display && display.label) || 'its monitor'),
+    display: String(named || displayPickerNames.get(id) || 'its monitor'),
   });
 }
 
