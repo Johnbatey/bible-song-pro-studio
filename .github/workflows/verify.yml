@@ -97,6 +97,11 @@ jobs:
       - name: Bundled fonts are fonts
         run: node scripts/ci-verify.cjs npm run verify:fonts
 
+      # The pages and stylesheets that skip Vite and open off disk must reach
+      # their faces relatively; a root-absolute /fonts/ becomes file:///fonts/.
+      - name: Font URLs survive file://
+        run: node scripts/ci-verify.cjs npm run verify:font-urls
+
       - name: Media library
         run: node scripts/ci-verify.cjs npm run verify:media
 
