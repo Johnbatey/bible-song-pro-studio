@@ -141,6 +141,25 @@ const NOTICES = `(() => {
 })()`;
 const notices = (win) => run(win, NOTICES);
 
+/* A notice can be in the store and still be cut off on the desk: the card clamps
+   its text to two lines. Read the drawn element, not the string, so wording that
+   grows past the card fails here rather than on a projector night. */
+const NOTICE_CARD = (needle) => `(() => {
+  const rows = [...document.querySelectorAll('.notice')].map((card) => ({
+    card,
+    text: card.querySelector('.notice__text'),
+  }));
+  const found = rows.find((row) => row.text && (row.text.textContent || '').includes(${JSON.stringify(needle)}));
+  if (!found) return null;
+  const style = getComputedStyle(found.text);
+  return {
+    text: (found.text.textContent || '').trim(),
+    clamped: found.text.scrollHeight - found.text.clientHeight > 1,
+    lines: Math.round(found.text.clientHeight / parseFloat(style.lineHeight || '0')),
+  };
+})()`;
+const noticeCard = (win, needle) => run(win, NOTICE_CARD(needle));
+
 /* The monitor a window is on, by the bounds it was placed at against the list
    the main process reports — the same list the monitor picker shows. */
 async function displayOf(win) {
@@ -247,6 +266,18 @@ async function displayOf(win) {
       'and the notice names the screen the way the monitor picker does',
       Boolean(pickerName) && suspendedNotice.includes(pickerName) && !/its monitor/.test(suspendedNotice),
       `the picker calls it ${JSON.stringify(pickerName)}; the notice said ${JSON.stringify(suspendedNotice)}`,
+    );
+    const drawn = await until(
+      () => noticeCard(operator, 'suspended'),
+      4000,
+      'the suspended notice to be drawn on the desk',
+    ).catch(() => null);
+    check(
+      'and the card shows the whole notice instead of clipping it',
+      Boolean(drawn) && drawn.clamped === false,
+      drawn
+        ? `the card clamped the notice to ${drawn.lines} lines and cut it off: ${JSON.stringify(drawn.text)}`
+        : 'the suspended notice never reached the screen',
     );
     const drawnDown = await until(async () => {
       const c = await phoneCard();
