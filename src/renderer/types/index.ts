@@ -927,6 +927,9 @@ declare global {
         getDisplays: () => Promise<DisplayTarget[]>;
         getActive: () => Promise<{ ok: boolean; displayId: string | null; isOpen: boolean }>;
         onListChanged: (cb: (displays: DisplayTarget[]) => void) => () => void;
+        /** The audience output's real state, including open/close that did not
+            come from the top bar. Returns an unsubscribe. */
+        onOutputChanged: (cb: (state: { isOpen: boolean; displayId: string | null }) => void) => () => void;
         sendState: (state: any) => Promise<any>;
         getState: () => Promise<any>;
         isOpen: () => Promise<boolean>;

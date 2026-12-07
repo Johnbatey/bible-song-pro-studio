@@ -168,6 +168,10 @@ jobs:
           run_window_check scripts/verify-deck-ipc.cjs
           run_window_check scripts/verify-crew-qr-tab.cjs
           run_window_check scripts/verify-crew-fab.cjs
+          # Emits the display-added/display-removed events the app listens for,
+          # so the projector's cable coming out and going back in is the same
+          # code path on Xvfb as on a desk.
+          run_window_check scripts/verify-audience-replug.cjs
           run_window_check scripts/verify-settings-renew.cjs
           run_window_check scripts/verify-media-latency.cjs
           run_window_check scripts/verify-text-latency.cjs

@@ -71,6 +71,17 @@ export function TitleBar() {
     return () => { alive = false; off?.(); };
   }, []);
 
+  /* The output can close without this button, and reopen without it too: the
+     projector's cable comes out under the audience window, and the output
+     returns with the monitor. The main process owns that truth, so the button
+     follows it rather than holding a flag of its own. */
+  useEffect(() => {
+    const off = window.BSP?.display?.onOutputChanged?.((output) => {
+      setExternalDisplay(Boolean(output?.isOpen));
+    });
+    return () => off?.();
+  }, [setExternalDisplay]);
+
   const toggleStageDisplay = useCallback(async () => {
     if (stageBusy) return;
     setStageBusy(true);

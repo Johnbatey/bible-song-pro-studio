@@ -26,6 +26,14 @@ contextBridge.exposeInMainWorld('BSP', {
       ipcRenderer.on('display:listChanged', handler);
       return () => ipcRenderer.removeListener('display:listChanged', handler);
     },
+    /* The output opening and closing without the button: a monitor unplugged
+       under it, a window closed with Cmd+W, the output returning with the
+       cable. The main process is where that is known. */
+    onOutputChanged: (cb) => {
+      const handler = (_, state) => cb(state);
+      ipcRenderer.on('display:output', handler);
+      return () => ipcRenderer.removeListener('display:output', handler);
+    },
     close: () => ipcRenderer.invoke('display:close'),
     toggleFullScreen: () => ipcRenderer.invoke('display:toggleFullScreen'),
     getDisplays: () => ipcRenderer.invoke('display:getDisplays'),

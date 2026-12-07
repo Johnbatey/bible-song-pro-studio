@@ -231,6 +231,11 @@ function crewInviteForLink() {
 /** Set when the server could not bind at all, so the UI can say why. */
 let httpServerError = null;
 let activeDisplayId = null;
+/* The monitor the audience output belongs on, kept after the cable comes out.
+   The output follows the cable: it goes when the display does and comes back
+   with it, rather than leaving the top bar lit for a screen that is gone. */
+let audienceDisplayId = null;
+let audienceRestoreTimer = null;
 let ndiService = null;
 let sessionHistory = null;
 
@@ -2213,6 +2218,65 @@ function broadcastDisplayList() {
   }
 }
 
+/** Whether the audience output is on a screen right now — not merely wanted. */
+function audienceIsOpen() {
+  return Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible());
+}
+
+/**
+ * The audience output's state, pushed to the operator window.
+ *
+ * The top bar set its own flag from the button and from nothing else, so an
+ * output that closed underneath it — the monitor unplugged, the window closed
+ * with Cmd+W — left the button lit for a screen that was no longer there.
+ */
+function broadcastAudienceState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('display:output', { isOpen: audienceIsOpen(), displayId: activeDisplayId });
+  }
+}
+
+/**
+ * Put the audience output back on the monitor that has just come back.
+ *
+ * The operator sent the output to a projector and it is still wanted; only the
+ * screen went away. Waiting for a fresh button press left the projector black
+ * until someone noticed and cycled the button off and on, which is what this
+ * is for. `chooseDisplay` returns the remembered monitor when its id survived
+ * and falls back to any external one, because Windows hands out a new id on
+ * every replug.
+ *
+ * Two guards: nothing runs while an output is already up, and nothing runs when
+ * the only display on offer is the operator's own — `chooseDisplay` falls
+ * through to it, and painting the projector's output over the console is worse
+ * than leaving it dark until the monitor really arrives.
+ */
+function restoreAudienceDisplay() {
+  if (!audienceDisplayId || audienceIsOpen()) return;
+  const target = chooseDisplay(audienceDisplayId);
+  if (!target) return;
+  if (String(target.id) !== audienceDisplayId && target.internal) return;
+  activeDisplayId = String(target.id);
+  audienceDisplayId = null;
+  createDisplayWindow(target, { show: true });
+  broadcastAudienceState();
+}
+
+/**
+ * Give a returning monitor a moment before its output goes back to it: the
+ * display event arrives before the bounds are final, and a full-screen window
+ * placed on the stale ones lands half off the screen it was meant for. One
+ * timer, so a plug that reports itself twice reopens once.
+ */
+function scheduleAudienceRestore() {
+  if (!audienceDisplayId) return;
+  if (audienceRestoreTimer) clearTimeout(audienceRestoreTimer);
+  audienceRestoreTimer = setTimeout(() => {
+    audienceRestoreTimer = null;
+    restoreAudienceDisplay();
+  }, 300);
+}
+
 /**
  * Whether any stage screen is up, pushed to the operator window.
  *
@@ -2260,10 +2324,14 @@ function hideOutputWindow(win) {
   if (!win || win.isDestroyed()) return;
   if (!win.isFullScreen()) {
     win.hide();
+    broadcastAudienceState();
     return;
   }
   const hideNow = () => {
     if (!win.isDestroyed()) win.hide();
+    /* After the hide, not before: a full-screen window is still on screen
+       until the transition lands, and the button should say what is true. */
+    broadcastAudienceState();
   };
   win.once('leave-full-screen', hideNow);
   win.setFullScreen(false);
@@ -2364,6 +2432,9 @@ function createDisplayWindow(targetOrBounds, options = {}) {
     if (!app.isQuitting) {
       e.preventDefault();
       activeDisplayId = null;
+      /* Closed by the operator (Cmd+W, the window's own close), so the output
+         is no longer wanted and must not come back with a monitor. */
+      audienceDisplayId = null;
       hideOutputWindow(displayWindow);
       broadcastDisplayState();
     }
@@ -2388,6 +2459,7 @@ function createDisplayWindow(targetOrBounds, options = {}) {
 
   displayWindow.webContents.on('did-finish-load', () => {
     broadcastDisplayState();
+    broadcastAudienceState();
     if (ndiService && ndiService.status().running) {
       ndiService.setDisplayWindow(displayWindow);
       ndiService.startCapture();
@@ -2971,7 +3043,11 @@ app.whenReady().then(async () => {
     const target = chooseDisplay(displayId);
     if (!target) return { ok: false, error: 'No displays available' };
     activeDisplayId = String(target.id);
+    /* Wanted, and wanted here: if this monitor disappears the output waits for
+       it rather than for another button press. */
+    audienceDisplayId = activeDisplayId;
     createDisplayWindow(target, { show: true });
+    broadcastAudienceState();
     return { ok: true, displayId: activeDisplayId, label: getDisplayPayload().find((d) => d.id === activeDisplayId)?.label || '' };
   });
   ipcMain.handle('display:toggleFullScreen', () => {
@@ -2986,7 +3062,11 @@ app.whenReady().then(async () => {
      hideOutputWindow. */
   ipcMain.handle('display:close', () => {
     activeDisplayId = null;
+    /* Deliberately closed: a monitor plugged in later must not undo it. */
+    audienceDisplayId = null;
+    if (audienceRestoreTimer) { clearTimeout(audienceRestoreTimer); audienceRestoreTimer = null; }
     hideOutputWindow(displayWindow);
+    broadcastAudienceState();
     return { ok: true };
   });
   ipcMain.handle('display:getDisplays', () => getDisplayPayload());
@@ -4206,7 +4286,11 @@ app.whenReady().then(async () => {
 
   // Keep the monitor picker in step with the hardware — projectors get plugged in
   // mid-service, and a stale list is worse than none.
-  screen.on('display-added', () => broadcastDisplayList());
+  screen.on('display-added', () => {
+    broadcastDisplayList();
+    /* The projector came back. The output goes back with it. */
+    scheduleAudienceRestore();
+  });
   screen.on('display-removed', (_e, removed) => {
     // If the output screen was unplugged, tear the window down rather than leaving it
     // stranded on coordinates that no longer exist.
@@ -4217,11 +4301,21 @@ app.whenReady().then(async () => {
          could reach — one per unplugged monitor. */
       if (displayWindow && !displayWindow.isDestroyed()) displayWindow.destroy();
       displayWindow = null;
+      /* Still wanted, just not placeable. Remembered so the output returns
+         with the cable, and told to the operator window so the Audience button
+         stops claiming an output that is no longer on any screen. */
+      audienceDisplayId = activeDisplayId;
       activeDisplayId = null;
+      broadcastAudienceState();
     }
     broadcastDisplayList();
   });
-  screen.on('display-metrics-changed', () => broadcastDisplayList());
+  screen.on('display-metrics-changed', () => {
+    broadcastDisplayList();
+    /* A replug that only reports a resolution change still has to bring the
+       output back; restoreAudienceDisplay decides whether it can. */
+    scheduleAudienceRestore();
+  });
 
   /* ── Bring-up ───────────────────────────────────────────────────────────
      Last, so that every handler above is in place before a renderer can call
