@@ -198,6 +198,12 @@ const outputOpen = async () => Boolean((await handlers.get('display:getStatus')(
       ).catch(() => false);
       check('and the desk is told when the output comes back', Boolean(told),
         `no notice mentioned the return: ${JSON.stringify(await notices(operator))}`);
+      const backNotice = (await notices(operator)).find((text) => /Audience output is back on/.test(text)) || '';
+      check(
+        'and the return notice names the screen the way the monitor picker does',
+        Boolean(pickerName) && backNotice.includes(pickerName) && !/its monitor/.test(backNotice),
+        `the picker calls it ${JSON.stringify(pickerName)}; the notice said ${JSON.stringify(backNotice)}`,
+      );
     }
 
     /* 4. A deliberate close stays closed. The button is full screen's way out
