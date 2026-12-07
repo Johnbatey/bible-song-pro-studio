@@ -37,7 +37,7 @@ import type { SelectionState } from '../slide-engine/edit/geometry';
 import type { PresentationDeck, PresentationSlide, SlideElement, SlideBackground } from '../types';
 import { getCustomTemplates } from '../services/customTemplateStore';
 import { importSlideImage } from '../utils/import-slide-image';
-import { refreshMediaLibrary } from '../hooks/useMediaLibrary';
+import { importSlideVideo } from '../utils/import-slide-video';
 import { useI18n } from '../../i18n/useI18n';
 
 export function SlideEditorModal() {
@@ -432,15 +432,14 @@ export function SlideEditorModal() {
         if (!file) return;
         if (file.type.startsWith('video/')) {
           setImportStatus(`Importing ${file.name}…`);
-          const filePath = window.BSP?.media?.pathForFile?.(file) || '';
-          const result = filePath ? await window.BSP.media.import([filePath]).catch(() => null) : null;
-          const item = result?.ok ? result.items?.[0] : null;
-          if (!item) {
-            setImportStatus(result?.errors?.[0] || 'Could not import that video.');
+          /* A clip the library already holds is reused rather than refused —
+             see import-slide-video. */
+          const imported = await importSlideVideo(file);
+          if ('error' in imported) {
+            setImportStatus(imported.error);
             return;
           }
-          void refreshMediaLibrary();
-          handleUpdateSlide({ background: { type: 'video', value: item.url } });
+          handleUpdateSlide({ background: { type: 'video', value: imported.url } });
           setImportStatus(null);
           return;
         }

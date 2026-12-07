@@ -13,7 +13,7 @@ import { useAppStore } from '../../stores/appStore';
 import { parseBackgroundInfo, gradientCss } from '../../utils/background';
 import { fetchInstalledSystemFonts, type FontOptionItem } from '../../utils/system-fonts';
 import { importSlideImage } from '../../utils/import-slide-image';
-import { refreshMediaLibrary } from '../../hooks/useMediaLibrary';
+import { importSlideVideo } from '../../utils/import-slide-video';
 import {
   StudioSlider,
   StudioToggle,
@@ -1128,20 +1128,18 @@ export function SlideEditorRightSidebar({
   };
 
   /* A clip is not resized — it is filed in the media library as it is and the
-     slide points at it, the same way the Media panel would. */
+     slide points at it, the same way the Media panel would. A clip that is
+     already there is reused rather than refused; see import-slide-video. */
   const handleBgVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const filePath = window.BSP?.media?.pathForFile?.(file) || '';
-    const result = filePath ? await window.BSP.media.import([filePath]).catch(() => null) : null;
-    const item = result?.ok ? result.items?.[0] : null;
-    if (!item) {
-      window.alert(result?.errors?.[0] || 'Could not import that video.');
+    const imported = await importSlideVideo(file);
+    if ('error' in imported) {
+      window.alert(imported.error);
       return;
     }
-    lastVideoRef.current = item.url;
-    void refreshMediaLibrary();
-    onUpdateSlide({ background: { type: 'video', value: item.url } });
+    lastVideoRef.current = imported.url;
+    onUpdateSlide({ background: { type: 'video', value: imported.url } });
   };
 
   const bgInfo = parseBackgroundInfo(bgValue, undefined);

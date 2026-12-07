@@ -385,7 +385,10 @@ function createMediaService({ app }) {
   function deleteFolder(id) {
     const folders = readFolders();
     if (!folders.some((folder) => folder.id === id)) return { ok: false, error: 'Not found' };
-    writeFolders(folders.filter((folder) => folder.id !== id));
+    /* The entries are unfiled *before* the folder record goes. The two files
+       cannot be written as one, and a crash between them must not leave
+       folderIds pointing at a bin that no longer exists — that would be media
+       that is in the library and in no view. */
     const items = readIndex();
     let freed = 0;
     items.forEach((item) => {
@@ -394,6 +397,7 @@ function createMediaService({ app }) {
       freed += 1;
     });
     if (freed > 0) writeIndex(items);
+    writeFolders(folders.filter((folder) => folder.id !== id));
     return { ok: true, freed };
   }
 
