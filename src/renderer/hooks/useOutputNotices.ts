@@ -27,7 +27,7 @@ export function useOutputNotices() {
         id: `output-${notice.target}-${notice.state}`,
         text: back
           ? `${output} is back on ${notice.display}.`
-          : `${output} suspended — ${notice.display} was disconnected. It returns when the monitor does.`,
+          : `${output} suspended — ${notice.display} disconnected. It returns on its own.`,
         type: back ? 'info' : 'warning',
         duration: back ? 4 : 8,
         animation: 'slideDown',
