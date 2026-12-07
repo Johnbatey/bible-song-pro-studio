@@ -328,6 +328,14 @@ function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => st
 export interface NativeSlideBoardProps {
   elements: SlideElement[];
   background?: SlideBackground;
+  /**
+   * How a clip background is drawn. 'play' mounts the player and is for the
+   * stage — the editor's preview, the projector. 'still' draws a poster frame
+   * and is for anything repeated per slide: a thumbnail row or a deck card must
+   * not cost one decoder per slide, and a grid of silent players is also a grid
+   * of loops all decoding at once.
+   */
+  videoBackground?: 'play' | 'still';
   /** Board width in CSS px. The board scales as a whole; 1280 is 1:1. */
   width?: number;
   /** Board height in CSS px at 1:1. Defaults to 16:9. */
@@ -339,6 +347,7 @@ export interface NativeSlideBoardProps {
 export function NativeSlideBoard({
   elements,
   background,
+  videoBackground = 'play',
   width,
   boardHeight = NATIVE_BOARD_H,
   className,
@@ -371,7 +380,7 @@ export function NativeSlideBoard({
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
         />
       )}
-      {isVideo && (
+      {isVideo && videoBackground === 'play' && (
         <video
           src={src(background!.value)}
           autoPlay
@@ -380,6 +389,26 @@ export function NativeSlideBoard({
           playsInline
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
         />
+      )}
+      {isVideo && videoBackground === 'still' && (
+        /* Sized in board units (1280 wide) so it lands at the same visual size
+           in a 214px rail thumbnail and a full-bleed preview. */
+        <div
+          aria-hidden
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: '#0B0B0C',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <svg width={104} height={104} viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+            <rect x={2} y={4} width={20} height={16} rx={2} />
+            <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.5)" stroke="none" />
+          </svg>
+        </div>
       )}
       {background?.overlayColor && (
         <div

@@ -122,6 +122,7 @@ function ProjectSlideThumb({
           background={(slide as PresentationSlide).background}
           width={width}
           boardHeight={Math.round(NATIVE_BOARD_W * aspect)}
+          videoBackground="still"
         />
       ) : (
         <div
@@ -194,6 +195,7 @@ function CardThumb({ deck, fallback, caption }: { deck?: PresentationDeck; fallb
           elements={slideElementsFor(firstNativeSlide)}
           background={firstNativeSlide.background}
           width={width}
+          videoBackground="still"
         />
       ) : (
         <div style={styles.cardTitleOverlay}>{caption}</div>

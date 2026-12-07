@@ -1017,6 +1017,7 @@ export function SlideEditorModal() {
         elements={slideElementsFor(slide)}
         background={slide.background}
         width={width}
+        videoBackground="still"
       />
     );
   }, [slides]);

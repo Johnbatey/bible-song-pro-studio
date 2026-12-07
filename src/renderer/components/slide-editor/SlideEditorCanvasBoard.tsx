@@ -1412,17 +1412,38 @@ export function SlideEditorCanvasBoard({
                   the projected board uses a <video>. */}
               {(curBgType === 'image' || curBgType === 'video') && curBgValue && (
                 curBgType === 'video' ? (
-                  <video
-                    src={mediaSrc(curBgValue)}
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    style={{
-                      position: 'absolute', inset: 0, width: '100%', height: '100%',
-                      objectFit: 'cover', pointerEvents: 'none',
-                    }}
-                  />
+                  /* Only the slide being edited plays. Every other artboard —
+                     invisible in single view, small in artboard view — draws a
+                     poster frame, so a deck of clips costs one decoder rather
+                     than one per slide. */
+                  isActive ? (
+                    <video
+                      src={mediaSrc(curBgValue)}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      style={{
+                        position: 'absolute', inset: 0, width: '100%', height: '100%',
+                        objectFit: 'cover', pointerEvents: 'none',
+                      }}
+                    />
+                  ) : (
+                    <div
+                      aria-hidden
+                      style={{
+                        position: 'absolute', inset: 0,
+                        background: '#0B0B0C',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <svg width="12%" height="12%" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+                        <rect x={2} y={4} width={20} height={16} rx={2} />
+                        <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.45)" stroke="none" />
+                      </svg>
+                    </div>
+                  )
                 ) : (
                   <img
                     src={mediaSrc(curBgValue)}
