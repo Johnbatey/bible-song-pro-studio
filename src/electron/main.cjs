@@ -2216,6 +2216,23 @@ function broadcastDisplayList() {
   }
 }
 
+/**
+ * A monitor taken away under one of the outputs, and the output coming back
+ * with it, told to the operator window.
+ *
+ * Without this the operator finds out by looking at a dark projector — or, for
+ * the stage, because a worship leader mentions it. The main process has no
+ * wording of its own; the operator window turns the event into a notice.
+ */
+function announceOutput(target, state, display) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('output:notice', {
+    target,
+    state,
+    display: String((display && display.label) || 'its monitor'),
+  });
+}
+
 /** Whether the audience output is on a screen right now — not merely wanted. */
 function audienceIsOpen() {
   return Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible());
@@ -2317,6 +2334,7 @@ const audienceFollow = createCableFollower({
     activeDisplayId = String(target.id);
     createDisplayWindow(target, { show: true });
     broadcastAudienceState();
+    announceOutput('audience', 'restored', target);
   },
 });
 
@@ -2357,7 +2375,10 @@ function hideStageOutput(win) {
 const stageFollow = createCableFollower({
   label: 'StageDisplay',
   isUp: () => Boolean(stageDisplayWindow && !stageDisplayWindow.isDestroyed() && stageDisplayWindow.isVisible()),
-  reopen: (target) => createStageDisplayWindow(target, { show: true }),
+  reopen: (target) => {
+    createStageDisplayWindow(target, { show: true });
+    announceOutput('stage', 'restored', target);
+  },
 });
 
 function resizableOutputBounds(bounds) {
@@ -4384,6 +4405,7 @@ app.whenReady().then(async () => {
       audienceFollow.displayGone(removed?.id);
       activeDisplayId = null;
       broadcastAudienceState();
+      announceOutput('audience', 'suspended', removed);
     }
     if (stageFollow.displayGone(removed?.id)) {
       /* The confidence monitor is on the screen that just left. Take it off
@@ -4391,6 +4413,7 @@ app.whenReady().then(async () => {
          where it belongs. */
       hideStageOutput(stageDisplayWindow);
       broadcastStageWindows();
+      announceOutput('stage', 'suspended', removed);
     }
     broadcastDisplayList();
   });

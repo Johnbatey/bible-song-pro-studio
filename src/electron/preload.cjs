@@ -360,6 +360,17 @@ contextBridge.exposeInMainWorld('BSP', {
     importFile: () => ipcRenderer.invoke('workspace:import'),
   },
 
+  /* A monitor unplugged under the projector or the stage screen, and the output
+     returning with it. Reported so the desk hears about it as a notice rather
+     than from a dark projector. */
+  outputs: {
+    onNotice: (cb) => {
+      const handler = (_, notice) => cb(notice);
+      ipcRenderer.on('output:notice', handler);
+      return () => ipcRenderer.removeListener('output:notice', handler);
+    },
+  },
+
   openStageDisplay: (target) => ipcRenderer.invoke('stage-display:open', target),
   closeStageDisplay: () => ipcRenderer.invoke('stage-display:close'),
   openStageDesigner: () => ipcRenderer.invoke('stage-designer:open'),

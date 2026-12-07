@@ -19,10 +19,11 @@
  *   4. a stage screen the operator closed stays closed when a monitor is
  *      plugged in.
  *
- * The phone's stage card rides along: it is the same stageSummary() the REST
- * endpoint answers with, so each step also asks the endpoint what the phone
- * would be drawing. A hidden window kept for reuse is still a window, and the
- * card used to call that a stage that is up.
+ * The phone rides along too, in both forms. The stage card's own page is loaded
+ * in a real window and read at each step — up, closed, up again — because the
+ * payload being right and the card being right are different claims. And the
+ * desk hears about the unplug: a suspended output is a notice, not a dark
+ * projector to be discovered.
  *
  * The display is worked out from the window's own bounds against the monitor
  * list, so the check uses the display the screen actually landed on rather than
@@ -102,16 +103,43 @@ const CLICK_STAGE = `document.querySelector('button[aria-label="Stage Display"]'
 const STAGE_LAMP = `document.querySelector('button[aria-label="Stage Display"]').getAttribute('aria-pressed')`;
 const lampOn = (win) => run(win, STAGE_LAMP);
 
-/* What the phone's stage card is drawing, straight from the endpoint the
-   remote page calls. The display's own token is in the status payload, so this
-   is the same authorization a display browser would present. */
-async function stageCard() {
+/* Where the phone's page lives, and the port its API is on. The display's own
+   token is in the status payload, so this is the authorization a phone that
+   opened the link would present. */
+async function remoteLocation() {
   const status = await handlers.get('display:getStatus')({});
   if (!status || !status.port || !status.browserUrl) return null;
   const token = new URL(status.browserUrl).searchParams.get('token');
-  const res = await fetch(`http://127.0.0.1:${status.port}/api/stage/state?token=${encodeURIComponent(token)}`);
+  return {
+    port: status.port,
+    token,
+    page: `http://127.0.0.1:${status.port}/remote.html?token=${encodeURIComponent(token)}`,
+  };
+}
+
+/* What the phone's stage card says, from the endpoint it fetches. */
+async function stageCard() {
+  const where = await remoteLocation();
+  if (!where) return null;
+  const res = await fetch(`http://127.0.0.1:${where.port}/api/stage/state?token=${encodeURIComponent(where.token)}`);
   return res.ok ? res.json() : null;
 }
+
+/* The card the phone actually draws: the strip's stage card carries `open` as
+   its class and names the state in its title. */
+const PHONE_CARD = `(() => {
+  const el = document.querySelector('.scr.stage');
+  if (!el) return null;
+  const title = el.querySelector('.title');
+  return { open: el.classList.contains('open'), title: (title && title.textContent || '').trim() };
+})()`;
+
+/* Every notice the desk has been given, newest last. */
+const NOTICES = `(() => {
+  const store = window.__BSP_TEST__ && window.__BSP_TEST__.store;
+  return store ? store.getState().notices.map((n) => n.text) : [];
+})()`;
+const notices = (win) => run(win, NOTICES);
 
 /* The monitor a window is on, by the bounds it was placed at against the list
    the main process reports — the same list the monitor picker shows. */
@@ -131,6 +159,8 @@ async function displayOf(win) {
   /* Declared outside the try: the catch below has to know whether the app ever
      put a window on screen before it can call a failure "headless". */
   let sawOperatorWindow = false;
+  let phone = null;
+  const phoneCard = async () => (phone && !phone.isDestroyed() ? run(phone, PHONE_CARD).catch(() => null) : null);
 
   try {
     await app.whenReady();
@@ -157,6 +187,23 @@ async function displayOf(win) {
       'the top bar to draw its Stage button',
     );
 
+    /* The phone's page, opened the way the link in Settings opens it. */
+    const where = await remoteLocation();
+    check('the local server offers the phone page', Boolean(where), 'display:getStatus named no port');
+    if (where) {
+      phone = new BrowserWindow({
+        width: 390,
+        height: 844,
+        show: false,
+        /* The page is read while hidden, and a throttled renderer would leave
+           the card a beat behind the state it was just sent. */
+        webPreferences: { backgroundThrottling: false },
+      });
+      await phone.loadURL(where.page);
+      await until(() => run(phone, `!!document.querySelector('.scr.stage')`).catch(() => false), 30000,
+        'the phone to draw its stage card').catch(() => false);
+    }
+
     /* 1. On, from the button, the way an operator starts a service. */
     await run(operator, CLICK_STAGE);
     const first = await until(() => visibleStage(), 45000, 'the stage window');
@@ -164,6 +211,9 @@ async function displayOf(win) {
     check('and the lamp reads as on', (await lampOn(operator)) === 'true', `aria-pressed came back ${await lampOn(operator)}`);
     const cardUp = await stageCard();
     check('and the phone card says the stage is up', cardUp?.open === true, `the card answered ${JSON.stringify(cardUp)}`);
+    const drawnUp = await until(async () => { const c = await phoneCard(); return c && c.open ? c : null; }, 12000,
+      'the phone to draw the stage as up').catch(() => null);
+    check("and the phone's stage card reads up", Boolean(drawnUp), `the card reads ${JSON.stringify(await phoneCard())}`);
 
     const display = await displayOf(first);
     check('the stage screen is placed on a display', Boolean(display?.id), 'no monitor matched the window bounds');
@@ -180,6 +230,18 @@ async function displayOf(win) {
       cardHidden?.open === false,
       `the card answered ${JSON.stringify(cardHidden)} — a hidden window is still a window`,
     );
+    const told = await until(
+      async () => (await notices(operator)).some((text) => /Stage display suspended/.test(text)),
+      8000,
+      'the desk to be told the stage screen went',
+    ).catch(() => false);
+    check('and the desk is told the stage screen is suspended', Boolean(told),
+      `no notice mentioned the unplug: ${JSON.stringify(await notices(operator))}`);
+    const drawnDown = await until(async () => {
+      const c = await phoneCard();
+      return c && !c.open && c.title === 'Stage closed' ? c : null;
+    }, 12000, 'the phone to draw the stage as closed').catch(() => null);
+    check("and the phone's stage card reads closed", Boolean(drawnDown), `the card reads ${JSON.stringify(await phoneCard())}`);
 
     /* 3. The cable goes back in. Nothing is clicked. */
     screen.emit('display-added', {}, { id: display.id });
@@ -194,6 +256,16 @@ async function displayOf(win) {
         `landed on ${returned?.label || 'another display'}`);
       check('and the phone card says the stage is up again', (await stageCard())?.open === true,
         'the card still reports the stage as down with the screen on a monitor');
+      const drawnBack = await until(async () => { const c = await phoneCard(); return c && c.open ? c : null; }, 12000,
+        'the phone to draw the stage as up again').catch(() => null);
+      check("and the phone's stage card reads up again", Boolean(drawnBack), `the card reads ${JSON.stringify(await phoneCard())}`);
+      const toldBack = await until(
+        async () => (await notices(operator)).some((text) => /Stage display is back on/.test(text)),
+        8000,
+        'the desk to be told the stage screen returned',
+      ).catch(() => false);
+      check('and the desk is told when it comes back', Boolean(toldBack),
+        `no notice mentioned the return: ${JSON.stringify(await notices(operator))}`);
     }
 
     /* 4. A deliberate close stays closed. */
@@ -210,6 +282,7 @@ async function displayOf(win) {
       'a closed stage screen was reopened by a display event',
     );
 
+    if (phone && !phone.isDestroyed()) phone.destroy();
     if (failures === 0) console.log('stage-replug: all checks passed');
     else console.error(`stage-replug: ${failures} check(s) failed`);
     app.exit(failures === 0 ? 0 : 1);

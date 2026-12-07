@@ -98,6 +98,13 @@ const BUTTON_ON = `(() => {
 })()`;
 
 const buttonOn = (win) => run(win, BUTTON_ON);
+
+/* Every notice the desk has been given, newest last. */
+const NOTICES = `(() => {
+  const store = window.__BSP_TEST__ && window.__BSP_TEST__.store;
+  return store ? store.getState().notices.map((n) => n.text) : [];
+})()`;
+const notices = (win) => run(win, NOTICES);
 /* Both handlers answer synchronously; the awaits here are so callers can treat
    them like the preload's promises. */
 const activeDisplay = async () => (await handlers.get('display:getActive')({})) || {};
@@ -153,6 +160,13 @@ const outputOpen = async () => Boolean((await handlers.get('display:getStatus')(
     check('unplugging the monitor takes the output window with it', Boolean(windowGone), 'the window outlived its screen');
     const wentOff = await until(async () => (await buttonOn(operator)) === false, 8000, 'the button to stop reading on').catch(() => false);
     check('and the button stops claiming an output that is gone', Boolean(wentOff), 'the button stayed lit with no screen behind it');
+    const warned = await until(
+      async () => (await notices(operator)).some((text) => /Audience output suspended/.test(text)),
+      8000,
+      'the desk to be told the output went',
+    ).catch(() => false);
+    check('and the desk is told the output is suspended', Boolean(warned),
+      `no notice mentioned the unplug: ${JSON.stringify(await notices(operator))}`);
 
     /* 3. The cable goes back in. Nothing is clicked: the output is still
           wanted, and this is the whole point of the check. */
@@ -166,6 +180,13 @@ const outputOpen = async () => Boolean((await handlers.get('display:getStatus')(
       check('and the output reports itself open', await outputOpen(), 'display:getStatus says closed with the window on screen');
       check('and it is back on the display it was sent to', (await activeDisplay()).displayId === opened.displayId,
         'the output landed on a different display');
+      const told = await until(
+        async () => (await notices(operator)).some((text) => /Audience output is back on/.test(text)),
+        8000,
+        'the desk to be told the output returned',
+      ).catch(() => false);
+      check('and the desk is told when the output comes back', Boolean(told),
+        `no notice mentioned the return: ${JSON.stringify(await notices(operator))}`);
     }
 
     /* 4. A deliberate close stays closed. The button is full screen's way out

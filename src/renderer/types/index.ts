@@ -1111,6 +1111,11 @@ declare global {
         onChanged: (cb: (payload: { messages: CrewMessage[]; devices: CrewDevice[] }) => void) => () => void;
         onMessage: (cb: (message: CrewMessage) => void) => () => void;
       };
+      /** A monitor taken away under the projector or the stage screen, and the
+          output coming back with it. Returns an unsubscribe. */
+      outputs: {
+        onNotice: (cb: (notice: { target: 'audience' | 'stage'; state: 'suspended' | 'restored'; display: string }) => void) => () => void;
+      };
       openStageDisplay: (target?: { displayId?: string } | string | number) => Promise<boolean>;
       closeStageDisplay: () => Promise<{ ok: boolean; open: boolean }>;
       isStageDisplayOpen: () => Promise<boolean>;

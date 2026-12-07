@@ -16,6 +16,7 @@ import { CrewChatCard } from './components/CrewChatCard';
 import { ThemeTransitionOverlay } from './components/ThemeTransitionOverlay';
 import { useBroadcastSync } from './hooks/useBroadcastSync';
 import { useStageSync } from './hooks/useStageSync';
+import { useOutputNotices } from './hooks/useOutputNotices';
 import { useStoreSync } from './hooks/useStoreSync';
 import { refreshMediaLibrary } from './hooks/useMediaLibrary';
 /* Flattening for the browser display lives in its own module: it is pure, it
@@ -341,6 +342,8 @@ export function App() {
   useBroadcastSync();
   // Feeds the stage display's zones: current, next, song cue and messages.
   useStageSync();
+  // Tells the desk when a monitor unplug takes an output down, and when it returns.
+  useOutputNotices();
   useStoreSync();
 
   useEffect(() => {
