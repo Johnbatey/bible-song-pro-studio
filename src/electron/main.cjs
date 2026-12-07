@@ -1,6 +1,13 @@
 const { app, BrowserWindow, ipcMain, screen, globalShortcut, desktopCapturer, dialog, systemPreferences, session, Menu, MenuItem, nativeTheme, shell } = require('electron');
 nativeTheme.themeSource = 'dark';
 
+/* The hand-over's one clock. It lives in src/shared because three places need
+   it — this process, the console's boot veil, and the splash page's own safety
+   net — and three copies of 7000 is how a ceiling silently stops matching the
+   timeline it is meant to sit past. The page cannot import it (no module
+   script), so the build fills its copy in from the same file. */
+const SPLASH_TIMING = require('../shared/splash-timing.json');
+
 // Guarantee single-instance execution across all operating systems.
 // If another instance is launched, focus the existing window rather than creating an invisible ghost process.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -2989,7 +2996,7 @@ app.whenReady().then(async () => {
      window bring-up below all run. Created at the end of bring-up it started
      its 3.7s of animation only after the wait it was supposed to cover, which
      put the whole splash on the far side of the launch instead of over it. */
-  const SPLASH_CEILING_MS = 7000;
+  const SPLASH_CEILING_MS = SPLASH_TIMING.handOverCeilingMs;
 
   bootSplash = createSplashWindow();
   splashArrival = new Promise((resolve) => {

@@ -451,6 +451,13 @@ html {
     root.setProperty('--mark-dy', Math.round(window.innerHeight / 2 - cy) + 'px');
   }());
 
+  /* The ceiling on waiting for the rail, from src/shared/splash-timing.json —
+     filled in when this file is copied into dist, so it is the same number the
+     hand-over in main.cjs counts to. If it is ever served unfilled the sum is
+     NaN and the cap simply never fires: the rail's own end is still what the
+     promise waits for. */
+  var SETTLE_CAP_MS = 0 + Number('__BSP_SETTLE_CAP_MS__');
+
   var stageEl = document.getElementById('stage');
   var tally   = document.getElementById('tally');
   var label   = document.getElementById('tallyLabel');
@@ -526,7 +533,7 @@ html {
         }
         if (!running) { return done(); }
         /* A rail that never runs must not hold the console hostage. */
-        if (Date.now() - askedAt > 6000) { return done(); }
+        if (Date.now() - askedAt > SETTLE_CAP_MS) { return done(); }
         window.requestAnimationFrame(poll);
       }());
     });

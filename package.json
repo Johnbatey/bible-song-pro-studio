@@ -116,6 +116,7 @@
       "assets/**/*",
       "!assets/bin/**/*",
       "src/electron/**/*",
+      "src/shared/splash-timing.json",
       "src/i18n/**/*",
       "package.json"
     ],
