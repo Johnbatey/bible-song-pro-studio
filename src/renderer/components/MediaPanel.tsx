@@ -454,7 +454,7 @@ export function MediaPanel() {
         title={t('media.title')}
         subtitle={t('media.inLibrary', { count: items.length })}
       >
-      <div style={{ display: 'flex', gap: 10, alignItems: 'stretch', minHeight: '100%' }}>
+      <div style={{ display: 'flex', gap: 0, alignItems: 'stretch', minHeight: '100%' }}>
         <MediaBinsRail
           items={items}
           folders={folders}
@@ -463,6 +463,20 @@ export function MediaPanel() {
           onCreateFolder={handleCreateFolder}
           onRenameFolder={handleRenameFolder}
           onDeleteFolder={handleDeleteFolder}
+        />
+
+        {/* The divider is its own column, stretched to the row: a border on the
+            rail ended wherever the rail's own content did, which is why it used
+            to stop halfway down the pane. */}
+        <div
+          aria-hidden
+          style={{
+            width: 1,
+            flexShrink: 0,
+            alignSelf: 'stretch',
+            marginRight: 10,
+            background: 'var(--border-primary)',
+          }}
         />
 
         <div
