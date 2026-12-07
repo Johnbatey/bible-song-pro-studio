@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../stores/appStore';
 import { useMediaLibrary } from '../hooks/useMediaLibrary';
+import { MediaBinsRail, mediaBinTitle } from './MediaBinsRail';
 import type { MediaFolder, MediaItem, Scene } from '../types';
 import { type, fontWeight } from '../styles/type';
 import { Block, BlockButton } from './Block';
@@ -71,27 +72,9 @@ export function MediaPanel() {
   const [mutedMediaIds, setMutedMediaIds] = useState<Record<string, boolean>>({});
   const [hoveredMediaId, setHoveredMediaId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  /* Which bin the sidebar is showing: a type bin ('image'/'video') filters by
-     what the file is, any other value is the id of a folder the operator made.
-     Nothing is stored twice — the quick type dropdown writes this same value. */
+  /* Which bin the rail is showing: a type bin ('image'/'video') filters by what
+     the file is, any other value is the id of a folder the operator made. */
   const [activeBin, setActiveBin] = useState<'all' | 'image' | 'video' | string>('all');
-  const [newFolderName, setNewFolderName] = useState<string | null>(null);
-  const [renamingFolder, setRenamingFolder] = useState<{ id: string; name: string } | null>(null);
-  const typeFilter: 'all' | 'image' | 'video' =
-    activeBin === 'image' || activeBin === 'video' ? activeBin : 'all';
-  const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(false);
-  const typeFilterRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!isTypeFilterOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (typeFilterRef.current && !typeFilterRef.current.contains(e.target as Node)) {
-        setIsTypeFilterOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', handleClickOutside);
-    return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [isTypeFilterOpen]);
 
   const activeFolder = useMemo(
     () => folders.find((folder) => folder.id === activeBin) ?? null,
@@ -115,9 +98,6 @@ export function MediaPanel() {
     ));
   }, [binItems, searchQuery]);
 
-  const imageCount = useMemo(() => items.filter((i) => i.type === 'image').length, [items]);
-  const videoCount = useMemo(() => items.filter((i) => i.type === 'video').length, [items]);
-  const folderCount = (id: string) => items.filter((item) => item.folderId === id).length;
 
   const [mediaFits, setMediaFits] = useState<Record<string, 'contain' | 'cover' | 'fill'>>(() => {
     try {
@@ -135,7 +115,9 @@ export function MediaPanel() {
   /* An operator notice, not a room announcement — "Imported 1 file" has no
      business on the projector. */
   const notify = (text: string, type: 'info' | 'warning' = 'info') => {
-    pushNotice({ id: `media-${Date.now()}`, text, type, duration: 4, animation: 'slideDown' });
+    /* One notice per call, not per millisecond: an import and a folder can land
+       in the same tick, and notify de-dupes on the id. */
+    pushNotice({ id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, type, duration: 4, animation: 'slideDown' });
   };
 
   const updateMediaFit = (item: MediaItem, fit: 'contain' | 'cover' | 'fill') => {
@@ -289,30 +271,28 @@ export function MediaPanel() {
   /* ── Folders ──────────────────────────────────────────────────────────
      A bin is a label in the library's index: the operator's files are never
      moved, and removing a bin hands its media back to Unfiled rather than
-     deleting anything. */
-  const handleCreateFolder = async () => {
-    const name = (newFolderName || '').trim();
-    if (!name) { setNewFolderName(null); return; }
+     deleting anything. Each answers true only when the library really changed,
+     so the rail knows whether to keep the name it was given. */
+  const handleCreateFolder = async (name: string) => {
     const result = await window.BSP?.media?.createFolder(name).catch(() => null);
-    if (result?.ok && result.folder) {
-      setNewFolderName(null);
-      setActiveBin(result.folder.id);
-      refresh();
-      notify(`Added folder "${result.folder.name}"`);
-    } else {
+    if (!result?.ok || !result.folder) {
       notify(result?.error || 'Could not add that folder', 'warning');
+      return false;
     }
+    setActiveBin(result.folder.id);
+    refresh();
+    notify(`Added folder "${result.folder.name}"`);
+    return true;
   };
 
-  const handleRenameFolder = async () => {
-    if (!renamingFolder) return;
-    const result = await window.BSP?.media?.renameFolder(renamingFolder.id, renamingFolder.name).catch(() => null);
-    if (result?.ok) {
-      setRenamingFolder(null);
-      refresh();
-    } else {
+  const handleRenameFolder = async (id: string, name: string) => {
+    const result = await window.BSP?.media?.renameFolder(id, name).catch(() => null);
+    if (!result?.ok) {
       notify(result?.error || 'Could not rename that folder', 'warning');
+      return false;
     }
+    refresh();
+    return true;
   };
 
   const handleDeleteFolder = async (folder: MediaFolder) => {
@@ -475,211 +455,15 @@ export function MediaPanel() {
         subtitle={t('media.inLibrary', { count: items.length })}
       >
       <div style={{ display: 'flex', gap: 10, alignItems: 'stretch', minHeight: '100%' }}>
-        {/* The bins. Images and Videos are the two the room always asks for;
-            the folders under them are the operator's own, added and filed into
-            from this list so a service's media is organised without leaving
-            the panel. */}
-        <aside
-          style={{
-            width: 140,
-            flexShrink: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 1,
-            paddingRight: 8,
-            marginBottom: 16,
-            borderRight: '1px solid var(--border-primary)',
-          }}
-        >
-          {([
-            { key: 'all' as const, label: 'All media', count: items.length },
-            { key: 'image' as const, label: 'Images', count: imageCount },
-            { key: 'video' as const, label: 'Videos', count: videoCount },
-          ]).map((bin) => {
-            const on = activeBin === bin.key;
-            return (
-              <button
-                key={bin.key}
-                type="button"
-                onClick={() => setActiveBin(bin.key)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 4,
-                  width: '100%',
-                  padding: '5px 6px',
-                  background: on ? 'var(--accent-dim, rgba(255, 85, 0, 0.12))' : 'transparent',
-                  border: 'none',
-                  borderRadius: 'var(--radius-sm)',
-                  color: on ? 'var(--accent, #FF5500)' : 'var(--text-secondary, #C8C7CB)',
-                  fontWeight: on ? 600 : 400,
-                  fontSize: 11,
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                }}
-              >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bin.label}</span>
-                <span style={{ fontSize: 10, color: 'var(--text-mute)', flexShrink: 0 }}>{bin.count}</span>
-              </button>
-            );
-          })}
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              margin: '10px 0 2px',
-              padding: '0 6px',
-            }}
-          >
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 700,
-                letterSpacing: 'var(--ls-caps)',
-                textTransform: 'uppercase',
-                color: 'var(--text-dim)',
-              }}
-            >
-              Folders
-            </span>
-            <button
-              type="button"
-              title="New folder"
-              onClick={() => setNewFolderName((draft) => (draft === null ? '' : null))}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-dim)',
-                cursor: 'pointer',
-                fontSize: 13,
-                lineHeight: 1,
-                padding: '0 2px',
-              }}
-            >
-              +
-            </button>
-          </div>
-
-          {newFolderName !== null && (
-            <input
-              autoFocus
-              value={newFolderName}
-              placeholder="Folder name"
-              onChange={(e) => setNewFolderName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleCreateFolder();
-                if (e.key === 'Escape') setNewFolderName(null);
-              }}
-              onBlur={() => { if (!newFolderName.trim()) setNewFolderName(null); }}
-              style={{
-                width: '100%',
-                margin: '2px 0',
-                padding: '4px 6px',
-                background: 'var(--bsp-raised)',
-                border: '1px solid var(--accent)',
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--text-primary)',
-                fontSize: 11,
-                outline: 'none',
-              }}
-            />
-          )}
-
-          {folders.length === 0 && newFolderName === null && (
-            <div style={{ padding: '2px 6px', fontSize: 10, lineHeight: 1.5, color: 'var(--text-mute)' }}>
-              None yet — + adds one
-            </div>
-          )}
-
-          {folders.map((folder) => (
-            renamingFolder?.id === folder.id ? (
-              <input
-                key={folder.id}
-                autoFocus
-                value={renamingFolder.name}
-                onChange={(e) => setRenamingFolder({ id: folder.id, name: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleRenameFolder();
-                  if (e.key === 'Escape') setRenamingFolder(null);
-                }}
-                onBlur={() => setRenamingFolder(null)}
-                style={{
-                  width: '100%',
-                  padding: '4px 6px',
-                  background: 'var(--bsp-raised)',
-                  border: '1px solid var(--accent)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--text-primary)',
-                  fontSize: 11,
-                  outline: 'none',
-                }}
-              />
-            ) : (
-              <div key={folder.id} style={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <button
-                  type="button"
-                  onClick={() => setActiveBin(folder.id)}
-                  title={folder.name}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 4,
-                    padding: '5px 6px',
-                    background: activeBin === folder.id ? 'var(--accent-dim, rgba(255, 85, 0, 0.12))' : 'transparent',
-                    border: 'none',
-                    borderRadius: 'var(--radius-sm)',
-                    color: activeBin === folder.id ? 'var(--accent, #FF5500)' : 'var(--text-secondary, #C8C7CB)',
-                    fontWeight: activeBin === folder.id ? 600 : 400,
-                    fontSize: 11,
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{folder.name}</span>
-                  <span style={{ fontSize: 10, color: 'var(--text-mute)', flexShrink: 0 }}>{folderCount(folder.id)}</span>
-                </button>
-                <button
-                  type="button"
-                  title="Rename folder"
-                  onClick={() => setRenamingFolder({ id: folder.id, name: folder.name })}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--text-dim)',
-                    cursor: 'pointer',
-                    fontSize: 10,
-                    padding: '2px 1px',
-                    flexShrink: 0,
-                  }}
-                >
-                  ✎
-                </button>
-                <button
-                  type="button"
-                  title="Remove folder (its media stays in the library)"
-                  onClick={() => void handleDeleteFolder(folder)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: 'var(--text-dim)',
-                    cursor: 'pointer',
-                    fontSize: 10,
-                    padding: '2px 1px',
-                    flexShrink: 0,
-                  }}
-                >
-                  ✕
-                </button>
-              </div>
-            )
-          ))}
-        </aside>
+        <MediaBinsRail
+          items={items}
+          folders={folders}
+          activeBin={activeBin}
+          onSelect={setActiveBin}
+          onCreateFolder={handleCreateFolder}
+          onRenameFolder={handleRenameFolder}
+          onDeleteFolder={handleDeleteFolder}
+        />
 
         <div
           onDragEnter={onDragEnter}
@@ -720,7 +504,7 @@ export function MediaPanel() {
             and reconcile. */}
         <div className="section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
           <span>
-            {activeFolder ? activeFolder.name : activeBin === 'image' ? 'Images' : activeBin === 'video' ? 'Videos' : 'Media Library'}
+            {mediaBinTitle(activeBin, activeFolder ? activeFolder.name : null)}
             {' '}({binItems.length})
           </span>
           {filteredItems.length !== binItems.length && (
@@ -745,136 +529,6 @@ export function MediaPanel() {
                 transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
               }}
             >
-              {/* Type Filter Dropdown Trigger Button */}
-              <div style={{ position: 'relative' }} ref={typeFilterRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsTypeFilterOpen((prev) => !prev)}
-                  title={`Filter by type (${typeFilter === 'all' ? 'All' : typeFilter === 'image' ? 'Images' : 'Videos'})`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    background: typeFilter !== 'all' ? 'var(--accent-dim, rgba(235, 94, 40, 0.15))' : 'transparent',
-                    border: 'none',
-                    borderRadius: 3,
-                    padding: '3px 4px',
-                    marginRight: 4,
-                    color: typeFilter !== 'all' ? 'var(--accent, #EB5E28)' : 'var(--text-dim, #717075)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (typeFilter === 'all') e.currentTarget.style.color = 'var(--text-primary, #fff)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (typeFilter === 'all') e.currentTarget.style.color = 'var(--text-dim, #717075)';
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-                  </svg>
-                  <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginLeft: 2 }}>
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-
-                {/* Filter Popover */}
-                {isTypeFilterOpen && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: 'calc(100% + 4px)',
-                      left: 0,
-                      zIndex: 100,
-                      background: 'var(--bg-elevated, #232225)',
-                      border: '1px solid var(--border-primary, #333235)',
-                      borderRadius: 6,
-                      boxShadow: '0 8px 24px rgba(0,0,0,0.6)',
-                      padding: 4,
-                      minWidth: 155,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 2,
-                    }}
-                  >
-                    {[
-                      { key: 'all' as const, label: 'All Media', count: items.length, icon: (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" />
-                        </svg>
-                      )},
-                      { key: 'image' as const, label: 'Images Only', count: imageCount, icon: (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" />
-                        </svg>
-                      )},
-                      { key: 'video' as const, label: 'Videos Only', count: videoCount, icon: (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <polygon points="23 7 16 12 23 17 23 7" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                        </svg>
-                      )},
-                    ].map((opt) => {
-                      const isSelected = typeFilter === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => {
-                            setActiveBin(opt.key);
-                            setIsTypeFilterOpen(false);
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '5px 8px',
-                            background: isSelected ? 'var(--accent-dim, rgba(235, 94, 40, 0.15))' : 'transparent',
-                            color: isSelected ? 'var(--accent, #EB5E28)' : 'var(--text-secondary, #C8C7CB)',
-                            border: 'none',
-                            borderRadius: 4,
-                            cursor: 'pointer',
-                            fontSize: 11,
-                            textAlign: 'left',
-                            transition: 'background 0.12s ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            if (!isSelected) {
-                              e.currentTarget.style.background = 'var(--bg-hover)';
-                              e.currentTarget.style.color = 'var(--text-primary, #fff)';
-                            }
-                          }}
-                          onMouseLeave={(e) => {
-                            if (!isSelected) {
-                              e.currentTarget.style.background = 'transparent';
-                              e.currentTarget.style.color = 'var(--text-secondary, #C8C7CB)';
-                            }
-                          }}
-                        >
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {opt.icon}
-                            <span>{opt.label}</span>
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 10,
-                              color: isSelected ? 'var(--accent, #EB5E28)' : 'var(--text-dim, #717075)',
-                              background: isSelected ? 'rgba(235, 94, 40, 0.2)' : 'var(--bg-elevated)',
-                              padding: '1px 5px',
-                              borderRadius: 10,
-                              minWidth: 16,
-                              textAlign: 'center',
-                            }}
-                          >
-                            {opt.count}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
               {/* Search Glass Icon */}
               <svg
                 width="12"
@@ -981,7 +635,7 @@ export function MediaPanel() {
             <div style={{ fontSize: 11, color: 'var(--text-dim, #717075)', marginBottom: 12 }}>
               {binItems.length === 0
                 ? 'Import into this folder, or move media here from its right-click menu.'
-                : `${typeFilter !== 'all' ? `Filtered by ${typeFilter}s` : ''} ${searchQuery ? `with "${searchQuery}"` : ''}`}
+                : (searchQuery ? `Search: "${searchQuery}"` : '')}
             </div>
             <button
               type="button"
@@ -989,6 +643,8 @@ export function MediaPanel() {
                 setSearchQuery('');
                 setActiveBin('all');
               }}
+              /* An empty folder had no filter to reset — the way out of it is
+                 the whole library, and the label should say so. */
               style={{
                 fontSize: 11,
                 padding: '4px 10px',
@@ -999,7 +655,7 @@ export function MediaPanel() {
                 cursor: 'pointer',
               }}
             >
-              Reset Filter
+              {binItems.length === 0 ? 'Show all media' : 'Reset filter'}
             </button>
           </div>
         ) : (
