@@ -172,6 +172,7 @@ jobs:
           # so the projector's cable coming out and going back in is the same
           # code path on Xvfb as on a desk.
           run_window_check scripts/verify-audience-replug.cjs
+          run_window_check scripts/verify-stage-replug.cjs
           run_window_check scripts/verify-settings-renew.cjs
           run_window_check scripts/verify-media-latency.cjs
           run_window_check scripts/verify-text-latency.cjs

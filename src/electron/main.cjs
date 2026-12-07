@@ -2295,6 +2295,49 @@ function broadcastStageWindows() {
   broadcastStageSummary();
 }
 
+/* ── The stage screen follows its cable too ────────────────────────────────
+ * The audience output learnt this first; the stage screen is the same kind of
+ * output on a different monitor. Unplugging the one it was sent to used to
+ * leave it to the operating system, which moves a stranded window onto
+ * whatever screen is left — a confidence monitor on the operator's own desk —
+ * and nothing put it back when the cable returned.
+ *
+ * So the same three facts as the audience output: where the screen is, where
+ * it belongs if its monitor goes away, and a restore that refuses to fall
+ * back to the operator's own display.
+ * ────────────────────────────────────────────────────────────────────────── */
+let stageDisplayId = null;
+let stageRestoreDisplayId = null;
+let stageRestoreTimer = null;
+
+/** Out of full screen first: a full-screen window is not hidden by hide(). */
+function hideStageOutput(win) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isFullScreen()) win.setFullScreen(false);
+  win.hide();
+}
+
+function restoreStageDisplay() {
+  if (!stageRestoreDisplayId) return;
+  if (stageDisplayWindow && !stageDisplayWindow.isDestroyed() && stageDisplayWindow.isVisible()) return;
+  const target = chooseDisplay(stageRestoreDisplayId);
+  if (!target) return;
+  /* Same guard as the audience output: chooseDisplay falls through to the
+     operator's own screen, and the stage belongs on a confidence monitor. */
+  if (String(target.id) !== stageRestoreDisplayId && target.internal) return;
+  stageRestoreDisplayId = null;
+  createStageDisplayWindow(target, { show: true });
+}
+
+function scheduleStageRestore() {
+  if (!stageRestoreDisplayId) return;
+  if (stageRestoreTimer) clearTimeout(stageRestoreTimer);
+  stageRestoreTimer = setTimeout(() => {
+    stageRestoreTimer = null;
+    restoreStageDisplay();
+  }, 300);
+}
+
 function resizableOutputBounds(bounds) {
   const margin = 48;
   const width = Math.max(640, Math.min(1280, bounds.width - margin * 2));
@@ -2488,6 +2531,10 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
         stageDisplayWindow.setBounds(bounds);
       }
       stageWindows.add(stageDisplayWindow);
+      /* Where it is now, and nothing left to restore: this window is on a
+         screen, whoever asked for it. */
+      stageDisplayId = String(target.id);
+      stageRestoreDisplayId = null;
       if (showWindow) {
         stageDisplayWindow.show();
         stageDisplayWindow.webContents.send('display:message', { type: 'display:update', state: displayState });
@@ -2544,12 +2591,18 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
   win.webContents.setAudioMuted(true);
 
   stageWindows.add(win);
+  stageDisplayId = String(target.id);
+  stageRestoreDisplayId = null;
   broadcastStageWindows();
 
   win.on('close', (e) => {
     if (!app.isQuitting) {
       e.preventDefault();
       win.hide();
+      /* Closed by the operator, so it is no longer wanted anywhere and must
+         not come back with a monitor. */
+      stageDisplayId = null;
+      stageRestoreDisplayId = null;
       broadcastStageWindows();
     }
   });
@@ -3140,6 +3193,10 @@ app.whenReady().then(async () => {
      lamp for "the stage is up", so the off state it promises has to be the
      whole of it. `close`, not `destroy` — the window's own teardown runs. */
   ipcMain.handle('stage-display:close', () => {
+    /* Deliberately closed: a monitor plugged in later must not undo it. */
+    stageDisplayId = null;
+    stageRestoreDisplayId = null;
+    if (stageRestoreTimer) { clearTimeout(stageRestoreTimer); stageRestoreTimer = null; }
     if (stageDisplayWindow && !stageDisplayWindow.isDestroyed()) {
       if (stageDisplayWindow.isFullScreen()) {
         stageDisplayWindow.setFullScreen(false);
@@ -3155,7 +3212,10 @@ app.whenReady().then(async () => {
     broadcastStageWindows();
     return { ok: true, open: false };
   });
-  ipcMain.handle('stage-display:isOpen', () => liveStageWindows().size > 0);
+  /* On screen, not merely present: closing and unplugging both leave a hidden
+     window behind for reuse, and a lamp that reads them as open is a lamp the
+     operator cannot trust. */
+  ipcMain.handle('stage-display:isOpen', () => [...liveStageWindows()].some((win) => win.isVisible()));
   ipcMain.handle('stage-designer:open', () => { createStageDesignerWindow(); return true; });
   ipcMain.on('stage-designer:dirty', (event, dirty) => dirtyDesigners.set(event.sender.id, !!dirty));
 
@@ -4288,8 +4348,9 @@ app.whenReady().then(async () => {
   // mid-service, and a stale list is worse than none.
   screen.on('display-added', () => {
     broadcastDisplayList();
-    /* The projector came back. The output goes back with it. */
+    /* The projector came back. The outputs go back with it. */
     scheduleAudienceRestore();
+    scheduleStageRestore();
   });
   screen.on('display-removed', (_e, removed) => {
     // If the output screen was unplugged, tear the window down rather than leaving it
@@ -4308,13 +4369,23 @@ app.whenReady().then(async () => {
       activeDisplayId = null;
       broadcastAudienceState();
     }
+    if (stageDisplayId && String(removed?.id) === stageDisplayId) {
+      /* The confidence monitor is on the screen that just left. Take it off
+         rather than let the OS drop it on whatever is left, and remember
+         where it belongs. */
+      hideStageOutput(stageDisplayWindow);
+      stageRestoreDisplayId = stageDisplayId;
+      stageDisplayId = null;
+      broadcastStageWindows();
+    }
     broadcastDisplayList();
   });
   screen.on('display-metrics-changed', () => {
     broadcastDisplayList();
     /* A replug that only reports a resolution change still has to bring the
-       output back; restoreAudienceDisplay decides whether it can. */
+       outputs back; the restores decide whether they can. */
     scheduleAudienceRestore();
+    scheduleStageRestore();
   });
 
   /* ── Bring-up ───────────────────────────────────────────────────────────
