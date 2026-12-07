@@ -64,7 +64,9 @@ ipcMain.handle = (channel, fn) => {
    and a notice has to hold the longest name it could ever be given without the
    card clipping it. The display list is the app's only source of names, so the
    real screen is dressed in this one — every other property is untouched. */
-const LONG_MONITOR_LABEL = 'EPSON EB-PU2220B Crew Projector';
+/* A projector name long enough to fill every line the notice card allows, so
+   the card is measured at its limit rather than comfortably inside it. */
+const LONG_MONITOR_LABEL = 'EPSON EB-PU2220B Crew Projector (Sanctuary main stage left)';
 
 /* Electron refuses the screen module until the app is ready, so this is applied
    once it is up and before anything asks for the display list. */
@@ -123,8 +125,9 @@ const NOTICES = `(() => {
 const notices = (win) => run(win, NOTICES);
 
 /* A notice can be in the store and still be cut off on the desk: the card clamps
-   its text to two lines. Read the drawn element, not the string, so wording that
-   grows past the card fails here rather than on a projector night. */
+   its text. Read the drawn element, not the string, so wording that grows past
+   the card fails here rather than on a projector night. `needed` is how many
+   lines the text wants, so a failure says how far past the clamp it went. */
 const NOTICE_CARD = (needle) => `(() => {
   const rows = [...document.querySelectorAll('.notice')].map((card) => ({
     card,
@@ -137,6 +140,7 @@ const NOTICE_CARD = (needle) => `(() => {
     text: (found.text.textContent || '').trim(),
     clamped: found.text.scrollHeight - found.text.clientHeight > 1,
     lines: Math.round(found.text.clientHeight / parseFloat(style.lineHeight || '0')),
+    needed: Math.round(found.text.scrollHeight / parseFloat(style.lineHeight || '0')),
   };
 })()`;
 const noticeCard = (win, needle) => run(win, NOTICE_CARD(needle));
@@ -229,7 +233,14 @@ const outputOpen = async () => Boolean((await handlers.get('display:getStatus')(
       'and the card shows the whole notice instead of clipping it',
       Boolean(drawn) && drawn.clamped === false,
       drawn
-        ? `the card clamped the notice to ${drawn.lines} lines and cut it off: ${JSON.stringify(drawn.text)}`
+        ? `the card clamped the notice to ${drawn.lines} lines, needing ${drawn.needed}: ${JSON.stringify(drawn.text)}`
+        : 'the suspended notice never reached the screen',
+    );
+    check(
+      'and the name is long enough to fill every line the card allows',
+      Boolean(drawn) && drawn.needed >= 3,
+      drawn
+        ? `the notice only needs ${drawn.needed} line(s), so the name is too short to test the clamp: ${JSON.stringify(drawn.text)}`
         : 'the suspended notice never reached the screen',
     );
 
