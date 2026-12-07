@@ -2121,6 +2121,13 @@ function startHttpServer() {
   });
 }
 
+/* The splash goes up before bring-up rather than at the end of it: it has no
+   preload and no IPC with this process, so its own animation can run underneath
+   the initialization it exists to cover. splashArrival is the promise for that
+   animation finishing; bring-up waits on it once the console has loaded too. */
+let bootSplash = null;
+let splashArrival = null;
+
 function createSplashWindow() {
   const isMac = process.platform === 'darwin';
   const s = new BrowserWindow({
@@ -2976,6 +2983,28 @@ function createDockPopoutWindow(dockId) {
    the shipped build. */
 
 app.whenReady().then(async () => {
+  /* Up before anything else is initialized. The splash has nothing to say to
+     this process — no preload, no IPC, its version comes in the URL — so it can
+     start drawing and playing while the session handlers, the services and the
+     window bring-up below all run. Created at the end of bring-up it started
+     its 3.7s of animation only after the wait it was supposed to cover, which
+     put the whole splash on the far side of the launch instead of over it. */
+  const SPLASH_CEILING_MS = 7000;
+
+  bootSplash = createSplashWindow();
+  splashArrival = new Promise((resolve) => {
+    const page = bootSplash.webContents;
+    page.once('did-finish-load', () => {
+      page
+        .executeJavaScript('window.__bspSettled ? window.__bspSettled() : 0', true)
+        .then(resolve, resolve);
+    });
+    /* A splash that never loads or never answers must not leave a waiter behind
+       and must not hold the launch: bring-up's own ceiling calls handOver, and
+       this only makes the promise itself finite. */
+    setTimeout(resolve, SPLASH_CEILING_MS);
+  });
+
   // Session permission request handler
   if (session && session.defaultSession) {
     /* Was `callback(true)` for everything. That handed camera, microphone,
@@ -4459,11 +4488,11 @@ app.whenReady().then(async () => {
      The console loads *behind* the splash rather than after it, and the
      hand-over waits for the splash to finish playing — mark set, tally on
      Program, rail full — because a screen pulled halfway through its own
-     arrival is the jolt. The ceiling is the only clock here, and it is a safety
-     net rather than the schedule. */
-  const SPLASH_CEILING_MS = 9000;
-
-  let splash = createSplashWindow();
+     arrival is the jolt. The splash is already up and animating (see the top of
+     whenReady); the ceiling is the only clock here, and it is a safety net
+     rather than the schedule. */
+  let splash = bootSplash;
+  bootSplash = null;
   mainWindow = createMainWindow({ autoShow: false });
 
   /* The handover, in the order the operator sees it. Nothing here is a cut:
@@ -4551,15 +4580,13 @@ app.whenReady().then(async () => {
     handOver();
   });
 
-  const splashWindow = splash;
-  splashWindow.webContents.once('did-finish-load', () => {
-    splashWindow.webContents
-      .executeJavaScript('window.__bspSettled ? window.__bspSettled() : 0', true)
-      .then(
-        () => { splashSettled = true; handOverWhenBoth(); },
-        () => { splashSettled = true; handOverWhenBoth(); },
-      );
-  });
+  /* Awaited from the instant the splash was created, so this is either still
+     running or already done — never a listener attached to an event that has
+     been and gone, which is what creating the window earlier would otherwise
+     turn this into. */
+  const arrival = splashArrival;
+  splashArrival = null;
+  arrival.then(() => { splashSettled = true; handOverWhenBoth(); });
 
   /* A hung load, or a splash that never answers, must never leave the operator
      staring at it. */

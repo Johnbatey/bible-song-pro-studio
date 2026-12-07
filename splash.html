@@ -287,12 +287,19 @@ html {
 .rail__track { position: relative; height: 1px; background: var(--edge); overflow: hidden; }
 
 /* Indeterminate, and honest about it: it eases toward the end and holds
-   there until the console is actually up. No percentage is claimed. */
+   there until the console is actually up. No percentage is claimed.
+
+   The rail is the last thing on the page, so its end is what "finished"
+   means. It ends on Program at 3.7s: the mark has set by 2.04s, the wordmark
+   and the voice line by 3.08s, so the app takes itself to air on the final
+   beat instead of the rail pulling a second past all of it. It used to run to
+   4.86s, which put a full second of nothing between the last beat and the
+   hand-over and made every launch wait for it. */
 .rail__fill {
   position: absolute; inset: 0 auto 0 0;
   width: 100%; background: var(--signal);
   transform-origin: left center; transform: scaleX(0);
-  animation: rail 4600ms var(--ease) 260ms both;
+  animation: rail 3440ms var(--ease) 260ms both;
 }
 
 @keyframes rail {
@@ -494,25 +501,34 @@ html {
         settled = true;
         resolve(true);
       };
-      /* How long the rail has left, read from the animation itself rather than
-         waited for on a finish event: a listener attached a frame either side
-         of the end never fires, and this page must not be able to hold the
-         console hostage that way. */
       var rail = document.querySelector('.rail__fill');
-      var left = 0;
-      if (rail && typeof rail.getAnimations === 'function') {
-        rail.getAnimations().forEach(function (animation) {
-          var timing = animation.effect && animation.effect.getComputedTiming
-            ? animation.effect.getComputedTiming()
-            : null;
-          var endTime = timing && typeof timing.endTime === 'number' ? timing.endTime : 0;
-          var now = typeof animation.currentTime === 'number' ? animation.currentTime : 0;
-          left = Math.max(left, endTime - now);
-        });
+      var anims = rail && typeof rail.getAnimations === 'function' ? rail.getAnimations() : [];
+      if (!anims.length) {
+        /* Reduced motion, or no Web Animations: two frames is as "finished" as
+           this page gets. */
+        window.requestAnimationFrame(function () { window.requestAnimationFrame(done); });
+        return;
       }
-      /* One frame past the end, so the settled frame is painted before the
-         main process is told the splash is over. */
-      window.setTimeout(done, Math.min(Math.max(0, left), 6000) + 80);
+      /* playState, polled, rather than either a finish event or a time-left
+         reading. This is asked for at did-finish-load, which can land before
+         the first frame has been painted — the animation is still pending and
+         its clock has not started — so "endTime - currentTime" taken then is
+         short by however long the page takes to paint, and the console was
+         handed over before the rail had finished. A finish event cannot be
+         waited on either: a listener attached a frame either side of the end
+         never fires. Asking every frame cannot be early and cannot miss. */
+      var askedAt = Date.now();
+      (function poll() {
+        if (settled) { return; }
+        var running = false;
+        for (var i = 0; i < anims.length; i++) {
+          if (anims[i].playState !== 'finished') { running = true; break; }
+        }
+        if (!running) { return done(); }
+        /* A rail that never runs must not hold the console hostage. */
+        if (Date.now() - askedAt > 6000) { return done(); }
+        window.requestAnimationFrame(poll);
+      }());
     });
   };
 

@@ -210,7 +210,7 @@ function SplashOverlay() {
        console is legitimately revealed several seconds in now that the
        hand-over waits for the splash to finish, and a veil that gave up early
        would uncover the desk while the splash is still over it. */
-    const behind = window.setTimeout(() => clear(false), 9000);
+    const behind = window.setTimeout(() => clear(false), 7000);
 
     return () => {
       unsubscribe?.();
