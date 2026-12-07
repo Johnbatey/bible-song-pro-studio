@@ -37,6 +37,7 @@ import type { SelectionState } from '../slide-engine/edit/geometry';
 import type { PresentationDeck, PresentationSlide, SlideElement, SlideBackground } from '../types';
 import { getCustomTemplates } from '../services/customTemplateStore';
 import { importSlideImage } from '../utils/import-slide-image';
+import { refreshMediaLibrary } from '../hooks/useMediaLibrary';
 import { useI18n } from '../../i18n/useI18n';
 
 export function SlideEditorModal() {
@@ -419,12 +420,30 @@ export function SlideEditorModal() {
       handleSelectElement(newElement.id);
       setActiveTool('select');
     } else if (tool === 'image') {
+      /* One button, both kinds of picture. A still becomes an element the
+         operator can move; a clip becomes the slide's own background, where it
+         plays muted and looping by itself — a slide has no transport, so a
+         video element would be a frame nobody could start. */
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/*';
+      input.accept = 'image/*,video/*';
       input.onchange = async (e: any) => {
         const file = e.target?.files?.[0];
         if (!file) return;
+        if (file.type.startsWith('video/')) {
+          setImportStatus(`Importing ${file.name}…`);
+          const filePath = window.BSP?.media?.pathForFile?.(file) || '';
+          const result = filePath ? await window.BSP.media.import([filePath]).catch(() => null) : null;
+          const item = result?.ok ? result.items?.[0] : null;
+          if (!item) {
+            setImportStatus(result?.errors?.[0] || 'Could not import that video.');
+            return;
+          }
+          void refreshMediaLibrary();
+          handleUpdateSlide({ background: { type: 'video', value: item.url } });
+          setImportStatus(null);
+          return;
+        }
         setImportStatus(`Optimising ${file.name}…`);
         const imported = await importSlideImage(file);
         if ('error' in imported) {
@@ -448,7 +467,7 @@ export function SlideEditorModal() {
       input.click();
       setActiveTool('select');
     }
-  }, [activeSlideElements, handleUpdateSlideElements, handleSelectElement]);
+  }, [activeSlideElements, handleUpdateSlideElements, handleSelectElement, handleUpdateSlide]);
 
   /* Keyboard shortcuts for slide editor (Undo/Redo, Cmd+D duplicate, Delete, Cmd+A select all, Arrow nudge, V/T/P/B/R/O/C/L/H tool selection) */
   useEffect(() => {

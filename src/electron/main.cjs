@@ -3797,8 +3797,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('obs:refresh', () => obsService?.refreshState() || { ok: false });
 
   // Media library IPC
-  ipcMain.handle('media:list', () => mediaService?.list() || { ok: false, items: [] });
-  ipcMain.handle('media:import', (_, p) => mediaService?.importPaths(p?.paths) || { ok: false, items: [], errors: ['Media service unavailable'] });
+  ipcMain.handle('media:list', () => mediaService?.list() || { ok: false, items: [], folders: [] });
+  ipcMain.handle('media:import', (_, p) => mediaService?.importPaths(p?.paths, p?.folderId) || { ok: false, items: [], errors: ['Media service unavailable'] });
   ipcMain.handle('media:importOptimized', (_, p) => mediaService?.importOptimizedImage(p?.path) || { ok: false, error: 'Media service unavailable' });
   ipcMain.handle('media:remove', (_, p) => mediaService?.remove(p?.id) || { ok: false });
   ipcMain.handle('media:relink', (_, p) => mediaService?.relink(p?.id, p?.path) || { ok: false, error: 'Media service unavailable' });
@@ -3828,8 +3828,14 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
   ipcMain.handle('media:rename', (_, p) => mediaService?.rename(p?.id, p?.name) || { ok: false });
+  /* The library's bins: a folder is a label on entries, never a directory on
+     disk, so these four only touch the index and its folder list. */
+  ipcMain.handle('media:folders:create', (_, p) => mediaService?.createFolder(p?.name) || { ok: false, error: 'Media service unavailable' });
+  ipcMain.handle('media:folders:rename', (_, p) => mediaService?.renameFolder(p?.id, p?.name) || { ok: false, error: 'Media service unavailable' });
+  ipcMain.handle('media:folders:remove', (_, p) => mediaService?.deleteFolder(p?.id) || { ok: false, error: 'Media service unavailable' });
+  ipcMain.handle('media:move', (_, p) => mediaService?.moveItem(p?.id, p?.folderId) || { ok: false, error: 'Media service unavailable' });
   ipcMain.handle('media:baseUrl', () => `http://localhost:${displayPort}`);
-  ipcMain.handle('media:pick', async () => {
+  ipcMain.handle('media:pick', async (_, p) => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Import Media',
       properties: ['openFile', 'multiSelections'],
@@ -3840,7 +3846,7 @@ app.whenReady().then(async () => {
       ],
     });
     if (result.canceled || result.filePaths.length === 0) return { ok: false, items: [], errors: [], canceled: true };
-    return mediaService?.importPaths(result.filePaths) || { ok: false, items: [], errors: [] };
+    return mediaService?.importPaths(result.filePaths, p?.folderId) || { ok: false, items: [], errors: [] };
   });
   ipcMain.handle('media:pickSingleFile', async (_, options) => {
     const isImageOnly = options?.type === 'image';

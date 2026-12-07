@@ -13,6 +13,7 @@ import { useAppStore } from '../../stores/appStore';
 import { parseBackgroundInfo, gradientCss } from '../../utils/background';
 import { fetchInstalledSystemFonts, type FontOptionItem } from '../../utils/system-fonts';
 import { importSlideImage } from '../../utils/import-slide-image';
+import { refreshMediaLibrary } from '../../hooks/useMediaLibrary';
 import {
   StudioSlider,
   StudioToggle,
@@ -728,6 +729,7 @@ export function SlideEditorRightSidebar({
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'design' | 'layer' | 'ai'>('design');
   const bgFileInputRef = useRef<HTMLInputElement>(null);
+  const bgVideoInputRef = useRef<HTMLInputElement>(null);
 
   const [systemFontItems, setSystemFontItems] = useState<FontOptionItem[]>([]);
   const [recentFonts, setRecentFonts] = useState<string[]>(() => {
@@ -796,7 +798,10 @@ export function SlideEditorRightSidebar({
   const lastColorRef = useRef<string>(bgType === 'color' && bgValue !== 'transparent' ? bgValue : defaultThemeBgColor);
   const lastGradientRef = useRef<string>(bgType === 'gradient' ? bgValue : 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)');
   const lastImageRef = useRef<string>(bgType === 'image' ? bgValue : '');
-  const lastNonAlphaModeRef = useRef<'color' | 'gradient' | 'image'>(bgType === 'gradient' ? 'gradient' : bgType === 'image' ? 'image' : 'color');
+  const lastVideoRef = useRef<string>(bgType === 'video' ? bgValue : '');
+  const lastNonAlphaModeRef = useRef<'color' | 'gradient' | 'image' | 'video'>(
+    bgType === 'gradient' ? 'gradient' : bgType === 'image' ? 'image' : bgType === 'video' ? 'video' : 'color',
+  );
 
   useEffect(() => {
     if (bgType === 'color' && bgValue !== 'transparent' && bgValue !== 'none') {
@@ -808,6 +813,9 @@ export function SlideEditorRightSidebar({
     } else if (bgType === 'image') {
       lastImageRef.current = bgValue;
       lastNonAlphaModeRef.current = 'image';
+    } else if (bgType === 'video') {
+      lastVideoRef.current = bgValue;
+      lastNonAlphaModeRef.current = 'video';
     }
   }, [bgType, bgValue]);
 
@@ -1119,6 +1127,23 @@ export function SlideEditorRightSidebar({
     onUpdateSlide({ background: { type: 'image', value: imported.url } });
   };
 
+  /* A clip is not resized — it is filed in the media library as it is and the
+     slide points at it, the same way the Media panel would. */
+  const handleBgVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const filePath = window.BSP?.media?.pathForFile?.(file) || '';
+    const result = filePath ? await window.BSP.media.import([filePath]).catch(() => null) : null;
+    const item = result?.ok ? result.items?.[0] : null;
+    if (!item) {
+      window.alert(result?.errors?.[0] || 'Could not import that video.');
+      return;
+    }
+    lastVideoRef.current = item.url;
+    void refreshMediaLibrary();
+    onUpdateSlide({ background: { type: 'video', value: item.url } });
+  };
+
   const bgInfo = parseBackgroundInfo(bgValue, undefined);
   let globalFontIdxCounter = 0;
 
@@ -1144,6 +1169,13 @@ export function SlideEditorRightSidebar({
         accept="image/*"
         style={{ display: 'none' }}
         onChange={handleBgImageUpload}
+      />
+      <input
+        type="file"
+        ref={bgVideoInputRef}
+        accept="video/*"
+        style={{ display: 'none' }}
+        onChange={handleBgVideoUpload}
       />
 
       {/* Tri-Tab Header Row Styled with Theme Studio Pill */}
@@ -1214,6 +1246,8 @@ export function SlideEditorRightSidebar({
                             onUpdateSlide({ background: { type: 'gradient', value: lastGradientRef.current || 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)' } });
                           } else if (mode === 'image') {
                             onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '' } });
+                          } else if (mode === 'video') {
+                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '' } });
                           } else {
                             onUpdateSlide({ background: { type: 'color', value: lastColorRef.current || '#18181b' } });
                           }
@@ -1224,7 +1258,7 @@ export function SlideEditorRightSidebar({
 
                   {/* Background Mode Pills */}
                   <div className="studio-segmented-pill">
-                    {(['color', 'gradient', 'image', 'none'] as const).map((type) => (
+                    {(['color', 'gradient', 'image', 'video', 'none'] as const).map((type) => (
                       <button
                         key={type}
                         type="button"
@@ -1237,6 +1271,8 @@ export function SlideEditorRightSidebar({
                             onUpdateSlide({ background: { type: 'gradient', value: lastGradientRef.current || 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)' } });
                           } else if (type === 'image') {
                             onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '' } });
+                          } else if (type === 'video') {
+                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '' } });
                           }
                         }}
                         className={`studio-segmented-tab ${
@@ -1247,7 +1283,7 @@ export function SlideEditorRightSidebar({
                         }`}
                         style={{ fontSize: 11 }}
                       >
-                        {type === 'none' ? 'Alpha' : type === 'color' ? t('slideEditor.sidebar.bgColor') : type === 'gradient' ? t('slideEditor.sidebar.bgGradient') : t('slideEditor.sidebar.bgImage')}
+                        {type === 'none' ? 'Alpha' : type === 'color' ? t('slideEditor.sidebar.bgColor') : type === 'gradient' ? t('slideEditor.sidebar.bgGradient') : type === 'video' ? 'Video' : t('slideEditor.sidebar.bgImage')}
                       </button>
                     ))}
                   </div>
@@ -1434,6 +1470,37 @@ export function SlideEditorRightSidebar({
                           <IconCheck size={12} /> {t('slideEditor.sidebar.imageLoaded')}
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* Background Clip. Same job as the image upload above, but
+                      the slide plays it muted and looping behind everything. */}
+                  {bgType === 'video' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => bgVideoInputRef.current?.click()}
+                        style={{
+                          padding: '8px 12px',
+                          background: 'rgba(255, 255, 255, 0.05)',
+                          border: '1px dashed rgba(255, 255, 255, 0.18)',
+                          borderRadius: 6,
+                          color: '#f4f4f5',
+                          fontSize: 12,
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <IconFolder size={14} /> Choose Video
+                      </button>
+                      <div style={{ fontSize: 11, lineHeight: 1.45, color: 'rgba(244, 244, 245, 0.55)' }}>
+                        Plays muted and looping behind the slide — here and on the projector. The
+                        image tool on the toolbar takes a clip too.
+                      </div>
                     </div>
                   )}
                 </div>

@@ -282,9 +282,15 @@ contextBridge.exposeInMainWorld('BSP', {
 
   media: {
     list: () => ipcRenderer.invoke('media:list'),
-    pick: () => ipcRenderer.invoke('media:pick'),
+    pick: (folderId) => ipcRenderer.invoke('media:pick', { folderId }),
     pickSingleFile: (options) => ipcRenderer.invoke('media:pickSingleFile', options),
-    import: (paths) => ipcRenderer.invoke('media:import', { paths }),
+    import: (paths, folderId) => ipcRenderer.invoke('media:import', { paths, folderId }),
+    /* The library's bins. A folder is a label on entries, not a directory: the
+       library never moves the operator's files. */
+    createFolder: (name) => ipcRenderer.invoke('media:folders:create', { name }),
+    renameFolder: (id, name) => ipcRenderer.invoke('media:folders:rename', { id, name }),
+    removeFolder: (id) => ipcRenderer.invoke('media:folders:remove', { id }),
+    move: (id, folderId) => ipcRenderer.invoke('media:move', { id, folderId }),
     importOptimized: (filePath) => ipcRenderer.invoke('media:importOptimized', { path: filePath }),
     remove: (id) => ipcRenderer.invoke('media:remove', { id }),
     rename: (id, name) => ipcRenderer.invoke('media:rename', { id, name }),

@@ -595,6 +595,16 @@ export interface MediaItem {
   missing?: boolean;
   /** Display transform fit: 'contain' (Fit to Screen), 'cover' (Fill/Zoom & Crop), or 'fill' (Stretch to Fit). */
   fit?: 'cover' | 'contain' | 'fill';
+  /** The library folder this entry was filed into. Absent means unfiled. */
+  folderId?: string;
+}
+
+/** A bin in the media library's sidebar. A label on entries, not a directory:
+    the library points at the operator's files and never moves them. */
+export interface MediaFolder {
+  id: string;
+  name: string;
+  createdAt: number;
 }
 
 export interface MediaImportResult {
@@ -1075,9 +1085,15 @@ declare global {
         onEvent: (cb: (event: { type: string; status: ObsStatus }) => void) => () => void;
       };
       media: {
-        list: () => Promise<{ ok: boolean; items: MediaItem[] }>;
-        pick: () => Promise<MediaImportResult>;
-        import: (paths: string[]) => Promise<MediaImportResult>;
+        list: () => Promise<{ ok: boolean; items: MediaItem[]; folders?: MediaFolder[] }>;
+        /** The chooser; imports land in `folderId` when the sidebar has a bin open. */
+        pick: (folderId?: string) => Promise<MediaImportResult>;
+        import: (paths: string[], folderId?: string) => Promise<MediaImportResult>;
+        createFolder: (name: string) => Promise<{ ok: boolean; folder?: MediaFolder; error?: string }>;
+        renameFolder: (id: string, name: string) => Promise<{ ok: boolean; folder?: MediaFolder; error?: string }>;
+        /** Removes the bin only: its media goes back to the unfiled list. */
+        removeFolder: (id: string) => Promise<{ ok: boolean; freed?: number; error?: string }>;
+        move: (id: string, folderId: string | null) => Promise<{ ok: boolean; item?: MediaItem; error?: string }>;
         importOptimized: (filePath: string) => Promise<{ ok: boolean; item?: MediaItem; error?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
         rename: (id: string, name: string) => Promise<{ ok: boolean; item?: MediaItem }>;

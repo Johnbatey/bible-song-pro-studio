@@ -1406,6 +1406,35 @@ export function SlideEditorCanvasBoard({
                   : 'opacity 0.36s cubic-bezier(0.16, 1, 0.3, 1), left 0.28s cubic-bezier(0.2, 0, 0, 1), top 0.28s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.18s ease, outline 0.18s ease',
               }}
             >
+              {/* The slide's own picture, behind everything. Drawn as an
+                  element rather than a CSS background so a clip can play while
+                  the operator is still laying the slide out — the same reason
+                  the projected board uses a <video>. */}
+              {(curBgType === 'image' || curBgType === 'video') && curBgValue && (
+                curBgType === 'video' ? (
+                  <video
+                    src={mediaSrc(curBgValue)}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    style={{
+                      position: 'absolute', inset: 0, width: '100%', height: '100%',
+                      objectFit: 'cover', pointerEvents: 'none',
+                    }}
+                  />
+                ) : (
+                  <img
+                    src={mediaSrc(curBgValue)}
+                    alt=""
+                    style={{
+                      position: 'absolute', inset: 0, width: '100%', height: '100%',
+                      objectFit: 'cover', pointerEvents: 'none',
+                    }}
+                  />
+                )
+              )}
+
               {/* Artboard Header Tag (Only in Artboard View) */}
               {viewMode === 'artboard' && (
                 <div
