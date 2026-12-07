@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../stores/appStore';
 import { SHIPPED_SLIDE_FX } from '../utils/fxDefaults';
@@ -510,6 +510,33 @@ export function PresentationPanel() {
 
     return { scene, text };
   }
+
+  /* A card under the pointer is a card about to be taken: parse it on hover,
+     not on the click, so the take that follows finds the work already done. It
+     waits for the pointer to settle first — a sweep across the grid must not
+     start a parse per card it crosses, which on the icon slides would be
+     seconds of work for a click that never came. The engine parses each slide
+     once however many callers ask, so this cannot duplicate the background
+     queue's work on the same slide. */
+  const prewarmTimer = useRef<number | null>(null);
+  const cancelPrewarm = useCallback(() => {
+    if (prewarmTimer.current === null) return;
+    clearTimeout(prewarmTimer.current);
+    prewarmTimer.current = null;
+  }, []);
+  useEffect(() => cancelPrewarm, [cancelPrewarm]);
+  const prewarmSlide = useCallback((index: number) => {
+    cancelPrewarm();
+    if (!isPptxSelected) return;
+    const slide = pkg.slides[index];
+    if (!slide || slide.parsed) return;
+    prewarmTimer.current = window.setTimeout(() => {
+      prewarmTimer.current = null;
+      void ensureModifierSlideParsed(index)
+        .then(() => pkg.refresh())
+        .catch(() => { /* the take reports a parse that really failed */ });
+    }, 120);
+  }, [cancelPrewarm, isPptxSelected, pkg]);
 
   /* Projects a slide live onto Program / Output display */
   function handleProjectSlide(
@@ -1196,6 +1223,8 @@ export function PresentationPanel() {
                      border and glow say LIVE on their own. */
                   className="card card-hover"
                   draggable
+                  onPointerEnter={() => prewarmSlide(index)}
+                  onPointerLeave={cancelPrewarm}
                   onDragStart={(e) => {
                     if (!selectedDeck) return;
                     const { scene, text } = buildSlideScene(selectedDeck, slide, index);
@@ -1303,6 +1332,8 @@ export function PresentationPanel() {
                 }}
                 className="card card-hover"
                 draggable
+                onPointerEnter={() => prewarmSlide(index)}
+                onPointerLeave={cancelPrewarm}
                 onDragStart={(e) => {
                   if (!selectedDeck) return;
                   const { scene, text } = buildSlideScene(selectedDeck, slide, index);
