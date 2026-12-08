@@ -24,7 +24,7 @@
    a folder called that") comes back as `false` and the draft stays put until it
    is a name that works.
    ========================================================================= */
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MediaFolder, MediaItem } from '../types';
 
 /* One owner for what a bin is called: the rail labels the rows and the panel's
@@ -128,7 +128,13 @@ export function MediaBinsRail({
   const [newFolderName, setNewFolderName] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; rowTop?: number } | null>(null);
+  /* Where the menu came from, so closing it puts the keyboard back there. */
+  const rowRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  /* Set once the menu has been measured, so it can open upward near the bottom
+     edge instead of being clamped over the row it belongs to. */
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return window.localStorage.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
   });
@@ -146,12 +152,46 @@ export function MediaBinsRail({
     return () => { clearTimeout(timer); window.removeEventListener('keydown', onKey); };
   }, [confirming]);
 
+  /* A row can be reached with Tab, so its menu has to be reachable too: opened
+     with the keyboard, the first item takes focus, and Escape hands focus back
+     to the row it belonged to rather than dropping it on the page.
+
+     Placement happens here, after the menu is in the DOM and measured: opened
+     by a pointer it drops below the cursor, opened from the keyboard it drops
+     below the row, and near the bottom of the pane either one flips above
+     rather than being clamped over the row it belongs to. */
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const el = menuRef.current;
+    const h = el.offsetHeight || 84;
+    const w = el.offsetWidth || 156;
+    const left = Math.max(8, Math.min(menu.x, window.innerWidth - w - 8));
+    const below = menu.y + h <= window.innerHeight - 8;
+    /* Flipped, the menu clears the anchor rather than the pointer: from the
+       keyboard the anchor's top edge is the row's, so a menu opened upward on
+       the last row does not sit on top of it. */
+    const top = below ? menu.y : (menu.rowTop !== undefined ? menu.rowTop - h - 4 : menu.y - h - 4);
+    setMenuPos({ left, top: Math.max(8, Math.min(top, window.innerHeight - h - 8)) });
+  }, [menu]);
+
+  /* Focused only once the menu is placed: a hidden element cannot take focus,
+     so asking on the same paint left the keyboard on the row behind it. */
+  useEffect(() => {
+    if (!menu || !menuPos) return;
+    menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }, [menu, menuPos]);
+
   /* A menu pinned to a row would slide with the list; one pinned to the pointer
      closes as soon as the pointer means something else. */
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      close();
+      rowRef.current?.focus();
+    };
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
@@ -186,6 +226,12 @@ export function MediaBinsRail({
   };
 
   const menuFolder = menu ? folders.find((f) => f.id === menu.id) : null;
+
+  const openMenu = (folder: MediaFolder, x: number, y: number, rowTop?: number) => {
+    setConfirming(null);
+    setMenuPos(null);
+    setMenu({ id: folder.id, x, y, rowTop });
+  };
 
   if (collapsed) {
     return (
@@ -338,14 +384,28 @@ export function MediaBinsRail({
               <div key={folder.id} style={{ display: 'flex', flexDirection: 'column' }}>
                 <button
                   type="button"
+                  aria-haspopup="menu"
                   onClick={() => { setConfirming(null); onSelect(folder.id); }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setConfirming(null);
-                    setMenu({ id: folder.id, x: e.clientX, y: e.clientY });
+                    rowRef.current = e.currentTarget;
+                    openMenu(folder, e.clientX, e.clientY);
                   }}
-                  title={`${folder.name} — right-click to rename or remove`}
+                  onKeyDown={(e) => {
+                    /* Shift+F10 is the platform's context-menu key press, and
+                       the dedicated key arrives as ContextMenu (Apps on older
+                       hardware). Either way the menu belongs to the focused
+                       row, not to the corner of the window. */
+                    const wantsMenu = (e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu' || e.key === 'Apps';
+                    if (!wantsMenu) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    rowRef.current = e.currentTarget;
+                    openMenu(folder, rect.left, rect.bottom + 2, rect.top);
+                  }}
+                  title={`${folder.name} — right-click or Shift+F10 to rename or remove`}
                   style={{ ...ROW, ...(activeBin === folder.id ? ROW_ON : ROW_OFF) }}
                 >
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{folder.name}</span>
@@ -371,6 +431,7 @@ export function MediaBinsRail({
                     <div style={{ display: 'flex', gap: 4 }}>
                       <button
                         type="button"
+                        autoFocus
                         onClick={() => { setConfirming(null); onDeleteFolder(folder); }}
                         style={{
                           flex: 1,
@@ -472,11 +533,13 @@ export function MediaBinsRail({
       {menu && menuFolder && (
         <div
           role="menu"
+          ref={menuRef}
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'fixed',
-            left: Math.min(menu.x, window.innerWidth - 168),
-            top: Math.min(menu.y, window.innerHeight - 112),
+            left: menuPos ? menuPos.left : menu.x,
+            top: menuPos ? menuPos.top : menu.y,
+            visibility: menuPos ? 'visible' : 'hidden',
             zIndex: 4000,
             width: 156,
             padding: 4,
