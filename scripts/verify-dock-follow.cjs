@@ -498,6 +498,43 @@ async function main() {
   const atIsaiah = await until(() => read(op, bibleShows('Isaiah 40')), 8000);
   check('the dock follows the detection with the switch on', Boolean(atIsaiah), await read(op, bibleText));
 
+  /* A popped-out Live dock is a window of its own, and the dock move is a
+     window event: without a relay the click would land in that window and
+     nowhere else. The dock is parked here first, so the popout's click has
+     somewhere to take the panel from. */
+  const popped = await read(op, `window.BSP.dock.popOut('live')`).catch(() => null);
+  const popout = await until(async () => {
+    const win = BrowserWindow.getAllWindows().find(
+      (candidate) => !candidate.isDestroyed() && /dock-popout\.html/.test(candidate.webContents.getURL()),
+    );
+    if (!win || win.webContents.isLoading()) return null;
+    return (await read(win, `!!(${blockByTitle(BEST_MATCH)})`).catch(() => false)) ? win : null;
+  }, 20000, 300);
+  check('a popped-out Live dock opens in its own window', Boolean(popped && popout), popout ? 'popout on screen' : 'no popout window');
+
+  await read(op, `window.dispatchEvent(new CustomEvent('bsp:sync-bible', {
+    detail: { book: 'Psalms', chapter: 119, verse: 1, version: 'KJV' },
+  }))`);
+  await until(() => read(op, bibleShows('Psalms 119')), 8000);
+
+  const popoutRef = popout ? await read(popout, bestMatchRef) : null;
+  const popoutTarget = parseRef(popoutRef);
+  const clickedPopout = popoutTarget ? await read(popout, clickBestMatch) : false;
+  const arrived = popoutTarget
+    ? await until(async () => {
+        if (!(await read(op, bibleShows(popoutTarget.label)))) return null;
+        const focus = await read(op, focusState).catch(() => null);
+        return focus && focus.verse === popoutTarget.verse ? focus : null;
+      }, 10000)
+    : null;
+  check(
+    'a click in a popped-out Live dock moves the Bible panel in this window',
+    Boolean(clickedPopout && arrived),
+    popoutRef
+      ? `${popoutRef} -> ${arrived ? `verse ${arrived.verse}, on screen` : `no move; dock still ${await read(op, bibleShows('Psalms 119')) ? 'Psalms 119' : 'elsewhere'}`}`
+      : 'no best match in the popout to click',
+  );
+
   console.log(`  info dock syncs sent: ${(await read(op, SYNC_LOG)).map(syncRef).join(', ')}`);
 
   if (failures.length) {
