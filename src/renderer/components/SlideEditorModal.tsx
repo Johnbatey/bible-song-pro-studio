@@ -38,6 +38,7 @@ import type { PresentationDeck, PresentationSlide, SlideElement, SlideBackground
 import { getCustomTemplates } from '../services/customTemplateStore';
 import { importSlideImage } from '../utils/import-slide-image';
 import { importSlideVideo } from '../utils/import-slide-video';
+import { measureImageSize, picturePlacement } from '../utils/slide-media-geometry';
 import { useI18n } from '../../i18n/useI18n';
 
 export function SlideEditorModal() {
@@ -449,14 +450,15 @@ export function SlideEditorModal() {
           setImportStatus(imported.error);
           return;
         }
+        /* Placed at its own shape, fitted inside the slide. The old fixed
+           60x70 box was not the picture scaled — it was a different shape, so
+           a portrait arrived stretched and a wide still arrived cropped. */
+        const natural = await measureImageSize(imported.url);
         const newElement: SlideElement = {
           id: `image-${Date.now()}`,
           type: 'image',
           content: imported.url,
-          x: 20,
-          y: 15,
-          width: 60,
-          height: 70,
+          ...picturePlacement(natural),
           zIndex: (activeSlideElements.length) + 1,
         };
         handleUpdateSlideElements([...activeSlideElements, newElement]);

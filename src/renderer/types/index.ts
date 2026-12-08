@@ -157,6 +157,12 @@ export interface SlideElement {
   strokeOpacity?: number;
   borderWidth?: number;
   borderRadius?: number;
+  /* Pictures only: how the source fills its element box. Absent means 'cover',
+     which is how every deck built before the choice existed renders. */
+  mediaFit?: 'contain' | 'cover' | 'fill';
+  /* Pictures only: the source's own pixel size, kept so "reset to natural
+     size" does not have to load the file again. */
+  mediaNatural?: { w: number; h: number };
   opacity?: number;
   rotation?: number;
   zIndex?: number;

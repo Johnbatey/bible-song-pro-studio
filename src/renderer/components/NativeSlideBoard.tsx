@@ -165,7 +165,9 @@ function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => st
           style={{
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
+            /* The choice made on the element, so the projected slide and the
+               editor agree; absent is 'cover', the old behaviour. */
+            objectFit: el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover',
             borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
             borderColor: el.borderColor || 'transparent',
             borderWidth: el.borderWidth !== undefined ? `${el.borderWidth}px` : '0px',
