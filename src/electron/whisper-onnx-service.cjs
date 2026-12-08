@@ -294,7 +294,10 @@ async function loadWithCacheRepair({ cacheDir, model, load }) {
   }
 }
 
-function createOnnxWhisperService({ app }) {
+/* `loadPipeline` is a test seam: scripts/verify-ai-warmup.cjs drives the
+   warm-up, dispose and retry rules with a loader of its own, so they are
+   checked without a 145 MB model or a download. Production never passes it. */
+function createOnnxWhisperService({ app, loadPipeline } = {}) {
   const userData = app ? app.getPath('userData') : process.cwd();
   const cacheDir = path.join(userData, 'huggingface-cache');
   let pipe = null;
@@ -381,6 +384,12 @@ function createOnnxWhisperService({ app }) {
     return { ok: true, status: status() };
   }
 
+  /** The one place a pipeline is built; tests replace it, production does not. */
+  const loadPipe = loadPipeline || (async () => {
+    const { pipeline } = await loadTransformers();
+    return loadModel(pipeline);
+  });
+
   /** One attempt at loading the current model, with its progress in the status. */
   function loadModel(pipeline) {
     return pipeline('automatic-speech-recognition', model.id, {
@@ -396,13 +405,25 @@ function createOnnxWhisperService({ app }) {
     });
   }
 
+  /**
+   * Loads the model, or answers at once when it is already loaded.
+   *
+   * The single-flight promise is what stops two callers starting two loads.
+   * It has to be cleared from a continuation of the promise that was actually
+   * cached, not from inside the work: a warm pipeline answers without ever
+   * suspending, so the body finished (and cleared the slot) before the
+   * assignment put the resolved promise back into it. That left a permanent
+   * "already warm" answer in the cache — and after dispose(), which empties
+   * the pipeline, every later warm-up reported success over a null pipeline
+   * and every transcription failed with "pipe is not a function".
+   */
   async function warmup(payload = {}) {
     // If a warmup is already in progress, reuse the existing single-flight promise to prevent concurrent stream collisions
     if (activeWarmupPromise) {
       return activeWarmupPromise;
     }
 
-    activeWarmupPromise = (async () => {
+    const run = (async () => {
       try {
         const requested = payload.modelId || payload.modelKey;
         if (requested) {
@@ -413,8 +434,7 @@ function createOnnxWhisperService({ app }) {
 
         warmupState = 'loading';
         downloadProgress = 0;
-        const { pipeline } = await loadTransformers();
-        pipe = await loadWithCacheRepair({ cacheDir, model, load: () => loadModel(pipeline) });
+        pipe = await loadWithCacheRepair({ cacheDir, model, load: loadPipe });
         warmupState = 'ready';
         downloadProgress = 100;
         lastError = '';
@@ -424,12 +444,16 @@ function createOnnxWhisperService({ app }) {
         lastError = describeModelLoadError(cacheDir, err, model);
         pipe = null;
         return { ok: false, error: lastError, status: status() };
-      } finally {
-        activeWarmupPromise = null;
       }
     })();
 
-    return activeWarmupPromise;
+    activeWarmupPromise = run;
+    /* Only while it is still the cached one: a dispose or a model switch may
+       have started something newer, and that one owns the slot now. */
+    run.finally(() => {
+      if (activeWarmupPromise === run) activeWarmupPromise = null;
+    }).catch(() => {});
+    return run;
   }
 
   async function transcribe(payload = {}) {
@@ -514,6 +538,10 @@ function createOnnxWhisperService({ app }) {
       pipe = null;
       warmupState = 'idle';
       downloadProgress = 0;
+      /* A warm-up in flight now belongs to a model that is no longer loaded.
+         Leaving it cached would make the next warm-up answer "already warm"
+         over an empty pipeline. */
+      activeWarmupPromise = null;
       return { ok: true, status: status() };
     } catch (err) {
       return { ok: false, error: err.message, status: status() };
