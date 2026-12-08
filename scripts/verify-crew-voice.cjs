@@ -456,6 +456,15 @@ async function deskPhase() {
 
   try {
     await win.loadURL(`file://${path.join(ROOT, 'dist/index.html')}`);
+    /* index.html paints an opaque #splash-screen over the whole window and only
+       the app's hand-over, or its ceiling, takes it away. Nothing here sends
+       that hand-over — this window is hidden and the harness stands in for the
+       main process — so the veil leaves on the ceiling, seven seconds in. A
+       press before then is a real press through the same hit test as an
+       operator's, and lands on the veil instead of the card: the drag checks
+       still passed because they dispatch on the bar itself, while the play
+       button was never reached. Wait the veil out, as the operator does. */
+    await waitFor(win, `!document.getElementById('splash-screen')`, 'the boot veil to leave', 20000);
     await waitFor(win, `Boolean(document.querySelector('.crewcard-fab'))`, 'the crew button');
     await pageEval(win, `document.querySelector('.crewcard-fab').click(); true`);
     await waitFor(win, `Boolean(document.querySelector('.crewcard-voice-track'))`, 'the seeded voice note');
