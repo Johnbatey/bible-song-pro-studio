@@ -109,8 +109,23 @@ if (FAKE) {
    how long the real model took. This is the device-side number the simulated
    harness models, so it is measured here rather than assumed. */
 const passes = [];
+const control = [];
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, fn) => {
+  if (channel === 'ai:warmup' || channel === 'ai:dispose') {
+    return handle(channel, async (event, payload) => {
+      const entry = { channel, at: Date.now(), payload: payload || null };
+      const result = await fn(event, payload);
+      const status = result && result.status ? result.status : null;
+      entry.ok = Boolean(result && result.ok);
+      entry.ready = status ? Boolean(status.ready) : null;
+      entry.state = status ? status.warmupState : null;
+      entry.error = (result && result.error) || '';
+      entry.readyAfter = await Promise.resolve(null);
+      control.push(entry);
+      return result;
+    });
+  }
   if (channel !== 'ai:transcribe') return handle(channel, fn);
   return handle(channel, async (event, payload) => {
     const samples = payload && payload.audioData ? payload.audioData.length : 0;
@@ -198,6 +213,13 @@ const PROBE = `(() => {
     if (probe.firstHitAt !== null) window.clearInterval(watch);
   }, 20);
   return 'watching';
+})()`;
+
+/* The panel keeps its last verse on screen after Stop, so a second measurement
+   would read the first one's result at once. The slots are emptied first. */
+const CLEAR_PANEL = `(() => {
+  window.__BSP_TEST__.store.getState().setLiveScripture({ transcript: '', bestHit: null, suggestions: [] });
+  return true;
 })()`;
 
 const CLICK_PLAY = `(() => {
@@ -340,6 +362,7 @@ async function main() {
   console.log(`      input device: ${input && input.chosen} (available: ${input ? input.inputs.join(' | ') : 'none'})`);
 
   /* ------------------------------------------------------------- warm Play */
+  await read(op, CLEAR_PANEL);
   await read(op, PROBE);
   const clicked = await read(op, CLICK_PLAY);
   check('Play is clicked', Boolean(clicked));
@@ -400,6 +423,8 @@ async function main() {
     await read(op, `window.BSP.ai.dispose({ engine: 'onnx' }).catch(() => null)`);
     const unloaded = await until(async () => !(await read(op, `window.BSP.ai.status().then((s) => Boolean(s && s.engines && s.engines.onnx && s.engines.onnx.ready)).catch(() => true)`)), 15000);
     check('the model can be disposed, so the next Play has to load it', Boolean(unloaded));
+    await read(op, CLEAR_PANEL);
+    await wait(250);
     await read(op, PROBE);
     const clickedCold = await read(op, CLICK_PLAY);
     check('Play is clicked again', Boolean(clickedCold));
@@ -411,7 +436,8 @@ async function main() {
 
   await read(op, CLICK_STOP).catch(() => {});
 
-  console.log(`      transcription passes: ${passes.length ? JSON.stringify(passes.slice(0, 6)) : 'none'}`);
+  console.log(`      model control calls: ${control.length ? JSON.stringify(control.map((c) => `${c.channel} ok=${c.ok} ready=${c.ready} state=${c.state}${c.error ? ` error=${c.error}` : ''}`)) : 'none'}`);
+  console.log(`      transcription passes: ${passes.length ? JSON.stringify(passes.slice(0, 8)) : 'none'}`);
 
   const summary = {
     at: new Date().toISOString(),
