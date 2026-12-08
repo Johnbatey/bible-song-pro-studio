@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../stores/appStore';
 import { useMediaLibrary } from '../hooks/useMediaLibrary';
-import { MediaBinsRail, mediaBinTitle } from './MediaBinsRail';
+import { MediaBinsRail } from './MediaBinsRail';
 import type { MediaFolder, MediaItem, Scene } from '../types';
 import { type, fontWeight } from '../styles/type';
 import { Block, BlockButton } from './Block';
@@ -454,7 +454,10 @@ export function MediaPanel() {
         title={t('media.title')}
         subtitle={t('media.inLibrary', { count: items.length })}
       >
-      <div style={{ display: 'flex', gap: 0, alignItems: 'stretch', minHeight: '100%' }}>
+      {/* The row is the pane, not the content: the body already scrolls, and a
+          row that grew with the list let the rail's footer ride below the fold
+          once a service had a couple dozen folders. */}
+      <div style={{ display: 'flex', gap: 0, alignItems: 'stretch', height: '100%', minHeight: 0 }}>
         <MediaBinsRail
           items={items}
           folders={folders}
@@ -484,7 +487,7 @@ export function MediaPanel() {
           onDragOver={onDragOver}
           onDragLeave={onDragLeave}
           onDrop={onDropAnywhere}
-          style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: '100%' }}
+          style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}
         >
         {/* Drawn over the whole pane while a drag is in flight, so the target
             is unmistakable without costing anything at rest. */}
@@ -511,23 +514,9 @@ export function MediaPanel() {
           </div>
         )}
 
-        {/* Library. Just the count — the tally lives on the card and nowhere
-            else. The header used to repeat "Live · <name>" for the on-air clip,
-            but the lit tile already says it with a lamp and a lit edge, and the
-            same state announced twice is the one thing an operator has to stop
-            and reconcile. */}
-        <div className="section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-          <span>
-            {mediaBinTitle(activeBin, activeFolder ? activeFolder.name : null)}
-            {' '}({binItems.length})
-          </span>
-          {filteredItems.length !== binItems.length && (
-            <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 500 }}>
-              Showing {filteredItems.length} of {binItems.length}
-            </span>
-          )}
-        </div>
-
+        {/* No heading over the grid. The rail already names what is being
+            shown, and a second caption repeating it cost a row of vertical
+            space on every library, filtered or not. */}
         {items.length > 0 && (
           <div style={{ marginBottom: 10, position: 'relative' }}>
             <div
@@ -577,6 +566,23 @@ export function MediaPanel() {
                   minWidth: 0,
                 }}
               />
+
+              {/* What the search is hiding, where the search is. */}
+              {filteredItems.length !== binItems.length && (
+                <span
+                  title="Items matching your search"
+                  style={{
+                    flexShrink: 0,
+                    marginRight: 4,
+                    fontSize: 10,
+                    fontWeight: 600,
+                    color: 'var(--accent, #FF5500)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {filteredItems.length} of {binItems.length}
+                </span>
+              )}
 
               {/* Clear search button if typed */}
               {searchQuery && (
