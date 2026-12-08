@@ -31,6 +31,9 @@
        but a detection whose only neighbours sit in its own chapter is still
        clicked and held to its verse: that is the detector's ranking, not a
        dock-follow failure;
+     - the display is not part of that bargain: the quoted verse reaches the
+       projector while the dock stays where it was, since projection has its
+       own switches and this one must not touch them;
      - a spoken reference still moves it with the switch off;
      - switched on, the next quoted verse takes the dock with it.
 
@@ -129,24 +132,32 @@ const focusState = `(() => {
 const bodyHas = (needle) => `(document.body.innerText || '').includes(${JSON.stringify(needle)})`;
 const syncCount = `(window.__bspSyncs ? window.__bspSyncs.length : -1)`;
 
-/* The switch's row is the deepest div holding its label text and a toggle;
-   every ancestor holds it too, and an ancestor's first toggle is a different
-   setting — so take the shortest candidate. Reading the knob is how the test
-   knows which state the row is actually in. */
-const TOGGLE_ROW = `(() => {
+/* A switch's row is the deepest div holding its label text and a toggle; every
+   ancestor holds it too, and an ancestor's first toggle is a different setting
+   — so take the shortest candidate. Reading the knob is how the test knows
+   which state the row is actually in. */
+const toggleRowFor = (label) => `(() => {
   const candidates = Array.from(document.querySelectorAll('div')).filter((el) =>
-    (el.textContent || '').includes('Follow detections in Bible dock') && el.querySelector('label'));
+    (el.textContent || '').includes(${JSON.stringify(label)}) && el.querySelector('label'));
   if (!candidates.length) return null;
   candidates.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
-  return candidates[0];
-})()`;
-
-const toggleRow = `(() => {
-  const row = ${TOGGLE_ROW};
-  if (!row) return null;
-  const knob = row.querySelector('label > div > div');
+  const knob = candidates[0].querySelector('label > div > div');
   return { left: knob.style.left || '', checked: knob.style.left === '18px' };
 })()`;
+
+const clickToggleFor = (label) => `(() => {
+  const candidates = Array.from(document.querySelectorAll('div')).filter((el) =>
+    (el.textContent || '').includes(${JSON.stringify(label)}) && el.querySelector('label'));
+  if (!candidates.length) return false;
+  candidates.sort((a, b) => (a.textContent || '').length - (b.textContent || '').length);
+  candidates[0].querySelector('label').click();
+  return true;
+})()`;
+
+const DOCK_FOLLOW = 'Follow detections in Bible dock';
+const QUOTED_PROJECT = 'Project quoted matches';
+
+const toggleRow = toggleRowFor(DOCK_FOLLOW);
 
 const openConfig = `(() => {
   const btn = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').trim() === 'Config');
@@ -162,11 +173,21 @@ const closeConfig = `(() => {
   return true;
 })()`;
 
-const clickToggle = `(() => {
-  const row = ${TOGGLE_ROW};
-  if (!row) return false;
-  row.querySelector('label').click();
-  return true;
+const clickToggle = clickToggleFor(DOCK_FOLLOW);
+
+/* What the projector is showing, as main retains it for the display window and
+   the browser output: the scene sent through display:sendState. Reading it is
+   how "the display kept working" is checked without painting a fullscreen
+   output over whatever the machine is being used for. */
+const displayScene = `(async () => {
+  const state = await window.BSP.display.getState();
+  const scene = state && state.scene;
+  if (!scene) return { scene: null, outputMode: state ? state.outputMode : null };
+  return {
+    scene: (scene.content && scene.content.reference) || scene.name || null,
+    name: scene.name || null,
+    outputMode: state.outputMode || null,
+  };
 })()`;
 
 /* Both match panels are Blocks under their own titles, and they can be moved
@@ -306,6 +327,18 @@ async function main() {
   const row = await until(() => run(op, toggleRow), 10000, 150);
   check('the Live config window shows the dock-follow switch', Boolean(opened && row), row ? `knob at ${row.left}` : 'row not found');
   check('the switch ships off', Boolean(row && row.checked === false), row ? `knob at ${row.left}` : 'no reading');
+
+  /* The display half of the promise needs the display to have something to
+     follow: quoted projection is off in a fresh profile, so it is switched on
+     here, as an operator would, and the dock-follow switch is left alone. */
+  const quotedRow = await run(op, toggleRowFor(QUOTED_PROJECT));
+  if (quotedRow && !quotedRow.checked) await run(op, clickToggleFor(QUOTED_PROJECT));
+  const quotedAfter = await run(op, toggleRowFor(QUOTED_PROJECT));
+  check(
+    'quoted projection is on, so the display has something to follow',
+    Boolean(quotedAfter && quotedAfter.checked),
+    quotedAfter ? `knob at ${quotedAfter.left}` : 'row not found',
+  );
   await run(op, closeConfig);
   await wait(300);
 
@@ -320,6 +353,22 @@ async function main() {
     'no dock sync is sent with the switch off',
     afterPassive === parkedSyncs,
     `${afterPassive} sync(s), was ${parkedSyncs}`,
+  );
+
+  /* The other half of the promise, and the one an operator would notice first:
+     the dock is the only thing this switch holds back. The same detection that
+     left the dock alone has to reach the projector. */
+  const projected = await until(async () => {
+    const state = await run(op, displayScene).catch(() => null);
+    const shown = state && (state.scene || state.name || '');
+    return shown && String(shown).includes('John 3:16') ? state : null;
+  }, 8000, 250);
+  check(
+    'the display follows the detection while the dock stays put',
+    Boolean(projected),
+    projected
+      ? `display ${projected.scene || projected.name}${projected.outputMode ? ` (${projected.outputMode})` : ''}, dock still ${await run(op, bibleShows('Psalms 117')) ? 'Psalms 117' : 'moved'}`
+      : 'the projector never took John 3:16',
   );
 
   /* Off: the operator's own click is the part that has to keep working. The
