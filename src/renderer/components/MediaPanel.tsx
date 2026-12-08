@@ -1184,7 +1184,7 @@ export function MediaPanel() {
 
             {folders.length === 0 && (
               <div style={{ padding: '0 10px 6px', fontSize: 10, color: 'var(--text-mute)' }}>
-                No folders yet — + in the sidebar adds one.
+                No folders yet + adds one
               </div>
             )}
 
