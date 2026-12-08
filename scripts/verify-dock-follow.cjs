@@ -36,7 +36,13 @@
      - switched on from a dock parked away from the match — a close match
        clicked while the switch was still off — the dock comes back to the
        current best match, chapter and verse;
-     - and from there the next quoted verse takes the dock with it.
+     - and from there the next quoted verse takes the dock with it;
+     - and both ways across a popout: a click in a popped-out Live dock moves
+       the Bible panel here, and a click in the Live dock here moves a Bible
+       panel that was popped out into a window of its own. The dock move is a
+       window event, so neither works without the relay between windows — and
+       when a dock is popped out its panel is closed in this window, which is
+       what leaves the click nowhere else to land.
 
    Run: npm run verify:dock-follow   (builds the renderer first)
 
@@ -533,6 +539,67 @@ async function main() {
     popoutRef
       ? `${popoutRef} -> ${arrived ? `verse ${arrived.verse}, on screen` : `no move; dock still ${await read(op, bibleShows('Psalms 119')) ? 'Psalms 119' : 'elsewhere'}`}`
       : 'no best match in the popout to click',
+  );
+
+  /* The reverse: this time the Bible panel is the one in another window, and
+     the click comes from the Live dock here. The same relay carries it. The
+     panel is closed in this window while it is popped out, so there is nowhere
+     else the move could be applied — a popout that lands on the verse landed
+     there through the relay. */
+  await read(op, `window.BSP.dock.closePopout('live')`).catch(() => null);
+  const liveBackHere = await until(() => read(op, `!!(${blockByTitle(BEST_MATCH)})`), 25000, 300);
+  check('the popped-out Live dock comes back into this window', Boolean(liveBackHere));
+
+  const poppedBible = liveBackHere
+    ? await read(op, `window.BSP.dock.popOut('bible')`).catch(() => null)
+    : null;
+  const bibleWindow = await until(async () => {
+    const win = BrowserWindow.getAllWindows().find(
+      (candidate) =>
+        !candidate.isDestroyed() && /dock-popout\.html\?dock=bible/.test(candidate.webContents.getURL()),
+    );
+    if (!win || win.webContents.isLoading()) return null;
+    return (await read(win, bibleDrawn).catch(() => false)) ? win : null;
+  }, 25000, 300);
+  check(
+    'a popped-out Bible dock opens in its own window',
+    Boolean(poppedBible && poppedBible.ok && bibleWindow),
+    bibleWindow ? 'popout is drawing the Bible panel' : 'no Bible popout window',
+  );
+
+  const panelLeftHere = await until(async () => !(await read(op, `Boolean(${BIBLE_PANEL})`)), 10000);
+  check(
+    'the Bible panel is no longer drawn in this window',
+    Boolean(panelLeftHere),
+    panelLeftHere ? 'only the popout shows it' : 'still drawn here, so a local move would not prove the relay',
+  );
+
+  const reverseRef = bibleWindow ? await read(op, bestMatchRef) : null;
+  const reverseTarget = parseRef(reverseRef);
+  /* Parked away from the match first, so arriving on it is a move — and parked
+     by dispatching in the popout itself, which is also how the panel is shown
+     to be listening in its own window. */
+  if (bibleWindow) {
+    await read(bibleWindow, `window.dispatchEvent(new CustomEvent('bsp:sync-bible', {
+      detail: { book: 'Psalms', chapter: 119, verse: 1, version: 'KJV' },
+    }))`);
+  }
+  const parkedInPopout = bibleWindow ? await until(() => read(bibleWindow, bibleShows('Psalms 119')), 12000) : null;
+  const clickedReverse = reverseTarget ? await read(op, clickBestMatch) : false;
+  const landedReverse =
+    bibleWindow && reverseTarget
+      ? await until(async () => {
+          if (!(await read(bibleWindow, bibleShows(reverseTarget.label)))) return null;
+          const focus = await read(bibleWindow, focusState).catch(() => null);
+          return focus && focus.verse === reverseTarget.verse && focus.inView ? focus : null;
+        }, 12000)
+      : null;
+  check(
+    "a click in this window's Live dock moves the popped-out Bible panel",
+    Boolean(parkedInPopout && clickedReverse && landedReverse),
+    reverseRef
+      ? `${reverseRef} -> ${landedReverse ? `verse ${landedReverse.verse}, on screen` : `no move; popout ${parkedInPopout ? 'still on Psalms 119' : 'never reached Psalms 119'}`}`
+      : 'no best match here to click',
   );
 
   console.log(`  info dock syncs sent: ${(await read(op, SYNC_LOG)).map(syncRef).join(', ')}`);
