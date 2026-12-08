@@ -38,7 +38,7 @@ import type { PresentationDeck, PresentationSlide, SlideElement, SlideBackground
 import { getCustomTemplates } from '../services/customTemplateStore';
 import { importSlideImage } from '../utils/import-slide-image';
 import { importSlideVideo } from '../utils/import-slide-video';
-import { measureImageSize, picturePlacement } from '../utils/slide-media-geometry';
+import { measureImageSize, measureVideoSize, picturePlacement } from '../utils/slide-media-geometry';
 import { useI18n } from '../../i18n/useI18n';
 
 export function SlideEditorModal() {
@@ -421,10 +421,10 @@ export function SlideEditorModal() {
       handleSelectElement(newElement.id);
       setActiveTool('select');
     } else if (tool === 'image') {
-      /* One button, both kinds of picture. A still becomes an element the
-         operator can move; a clip becomes the slide's own background, where it
-         plays muted and looping by itself — a slide has no transport, so a
-         video element would be a frame nobody could start. */
+      /* One button, both kinds of media. A still and a clip both become layers
+         the operator can drag, resize and fit; a clip plays muted and looping
+         where it lands, so it needs no transport of its own. The slide's own
+         background is set from the Canvas Background section instead. */
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*,video/*';
@@ -440,7 +440,18 @@ export function SlideEditorModal() {
             setImportStatus(imported.error);
             return;
           }
-          handleUpdateSlide({ background: { type: 'video', value: imported.url } });
+          /* Placed at its own shape, fitted inside the slide, exactly like a
+             still, so a portrait clip is not stretched across the board. */
+          const natural = await measureVideoSize(imported.url);
+          const newVideo: SlideElement = {
+            id: `video-${Date.now()}`,
+            type: 'video',
+            content: imported.url,
+            ...picturePlacement(natural),
+            zIndex: (activeSlideElements.length) + 1,
+          };
+          handleUpdateSlideElements([...activeSlideElements, newVideo]);
+          handleSelectElement(newVideo.id);
           setImportStatus(null);
           return;
         }

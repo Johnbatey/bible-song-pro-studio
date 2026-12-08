@@ -106,7 +106,11 @@ export interface BezierNode {
 
 export interface SlideElement {
   id: string;
-  type: 'text' | 'image' | 'shape' | 'pencil' | 'bezier';
+  /* 'video' is a clip placed on the slide like a picture: content is its
+     library URL, geometry is percent of the board, and mediaFit says how the
+     source fills that box. It plays muted and looping, like a clip
+     background, because a slide has no transport. */
+  type: 'text' | 'image' | 'video' | 'shape' | 'pencil' | 'bezier';
   /* Geometry is PERCENT of the slide, not pixels — the canvas writes these
      straight into left/top/width/height as `%`, and dragging converts pointer
      pixels back through the board size. Passing pixel values here puts the
@@ -157,10 +161,10 @@ export interface SlideElement {
   strokeOpacity?: number;
   borderWidth?: number;
   borderRadius?: number;
-  /* Pictures only: how the source fills its element box. Absent means 'cover',
-     which is how every deck built before the choice existed renders. */
+  /* Pictures and clips: how the source fills its element box. Absent means
+     'cover', which is how every deck built before the choice existed renders. */
   mediaFit?: 'contain' | 'cover' | 'fill';
-  /* Pictures only: the source's own pixel size, kept so "reset to natural
+  /* Pictures and clips: the source's own pixel size, kept so "reset to natural
      size" does not have to load the file again. */
   mediaNatural?: { w: number; h: number };
   opacity?: number;

@@ -607,8 +607,9 @@ export function SlideEditorCanvasBoard({
            deck ends up with 4:3 faces. Edge handles still adjust one axis,
            and the picture letterboxes inside the box rather than distorting. */
         const isCorner = ['br', 'bl', 'tr', 'tl'].includes(dragState.handle);
-        const mediaRatio = dragEl?.type === 'image' ? naturalRatio(dragEl.mediaNatural) : null;
-        const isShift = e.shiftKey || isCircle || (dragEl?.type === 'image' && isCorner);
+        const isMedia = dragEl?.type === 'image' || dragEl?.type === 'video';
+        const mediaRatio = isMedia ? naturalRatio(dragEl?.mediaNatural) : null;
+        const isShift = e.shiftKey || isCircle || (isMedia && isCorner);
 
         const initX = dragState.initialX;
         const initY = dragState.initialY;
@@ -1681,7 +1682,7 @@ export function SlideEditorCanvasBoard({
                       if (el.type === 'text') setEditingTextId(el.id);
                     }}
                     onContextMenu={(e) => {
-                      if (el.type !== 'image') return;
+                      if (el.type !== 'image' && el.type !== 'video') return;
                       e.preventDefault();
                       e.stopPropagation();
                       if (!isActive) {
@@ -1868,6 +1869,45 @@ export function SlideEditorCanvasBoard({
                           userSelect: 'none',
                         } as React.CSSProperties & { WebkitUserDrag?: string }}
                       />
+                    )}
+
+                    {/* Clip Element — a picture layer whose source plays.
+                        Only the slide being edited mounts a player: every
+                        other artboard draws a poster, so a deck of clips
+                        costs one decoder rather than one per slide. */}
+                    {el.type === 'video' && (
+                      isActive ? (
+                        <video
+                          src={mediaSrc(el.content)}
+                          autoPlay
+                          muted
+                          loop
+                          playsInline
+                          style={{
+                            width: '100%', height: '100%',
+                            objectFit: el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover',
+                            borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
+                            opacity: el.opacity ?? 1,
+                            boxSizing: 'border-box',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden
+                          style={{
+                            width: '100%', height: '100%',
+                            background: '#0B0B0C',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <svg width="34%" height="34%" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+                            <rect x={2} y={4} width={20} height={16} rx={2} />
+                            <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.45)" stroke="none" />
+                          </svg>
+                        </div>
+                      )
                     )}
 
                     {/* Pencil or Bezier Vector Element */}

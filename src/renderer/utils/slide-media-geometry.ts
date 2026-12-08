@@ -43,6 +43,30 @@ export function measureImageSize(url: string): Promise<NaturalSize | null> {
   });
 }
 
+/** A clip's own pixel size, read from its metadata without showing it. */
+export function measureVideoSize(url: string): Promise<NaturalSize | null> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    let settled = false;
+    const finish = (value: NaturalSize | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    video.preload = 'metadata';
+    video.muted = true;
+    video.onloadedmetadata = () => finish(
+      video.videoWidth > 0 && video.videoHeight > 0
+        ? { w: video.videoWidth, h: video.videoHeight }
+        : null,
+    );
+    video.onerror = () => finish(null);
+    /* Same rule as a still: a broken file must not hold up the import. */
+    setTimeout(() => finish(null), 4000);
+    video.src = url;
+  });
+}
+
 export interface MediaBox {
   x: number;
   y: number;

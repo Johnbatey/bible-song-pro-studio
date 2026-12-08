@@ -66,8 +66,22 @@ function nativeLayerRows(elements: SlideElement[], selectedIds: string[], t: (ke
     .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0))
     .map((el) => ({
       id: el.id,
-      label: el.type === 'pencil' ? t('slideEditor.layer.freehandDrawing') : el.type === 'bezier' ? t('slideEditor.layer.penCurve') : (el.content || '').trim().slice(0, 34) || el.type,
-      kind: el.type === 'text' ? 'text' : el.type === 'image' ? 'image' : el.type === 'pencil' ? 'pencil' : el.type === 'bezier' ? 'bezier' : 'shape',
+      label: el.type === 'pencil'
+        ? t('slideEditor.layer.freehandDrawing')
+        : el.type === 'bezier'
+        ? t('slideEditor.layer.penCurve')
+        : el.type === 'video'
+        ? 'Video'
+        : (el.content || '').trim().slice(0, 34) || el.type,
+      kind: el.type === 'text'
+        ? 'text'
+        : el.type === 'image' || el.type === 'video'
+        ? 'image'
+        : el.type === 'pencil'
+        ? 'pencil'
+        : el.type === 'bezier'
+        ? 'bezier'
+        : 'shape',
       selected: selectedIds.includes(el.id),
       locked: Boolean(el.locked),
       hidden: Boolean(el.hidden),

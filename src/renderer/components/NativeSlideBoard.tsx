@@ -140,7 +140,16 @@ function vJustify(vAlign?: SlideElement['vAlign']) {
   return 'center';
 }
 
-function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => string }) {
+function ElementBox({
+  el,
+  src,
+  videoMode,
+}: {
+  el: SlideElement;
+  src: (value?: string) => string;
+  /** Same policy as a clip background: only the board on air plays. */
+  videoMode: 'play' | 'still';
+}) {
   if (el.hidden) return null;
   const isLocked = Boolean(el.locked);
   const outer: CSSProperties = {
@@ -179,6 +188,57 @@ function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => st
             userSelect: 'none',
           } as React.CSSProperties & { WebkitUserDrag?: string }}
         />
+      </div>
+    );
+  }
+
+  if (el.type === 'video') {
+    const mediaFit = el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover';
+    const boxStyle = {
+      width: '100%',
+      height: '100%',
+      borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
+      opacity: el.opacity ?? 1,
+      boxSizing: 'border-box' as const,
+    };
+    return (
+      <div style={outer}>
+        {videoMode === 'play' ? (
+          <video
+            src={src(el.content)}
+            autoPlay
+            muted
+            loop
+            playsInline
+            style={{
+              ...boxStyle,
+              objectFit: mediaFit,
+              borderColor: el.borderColor || 'transparent',
+              borderWidth: el.borderWidth !== undefined ? `${el.borderWidth}px` : '0px',
+              borderStyle: (el.borderWidth ?? 0) > 0 ? 'solid' : 'none',
+              boxShadow: computeBoxShadow(el),
+              pointerEvents: 'none',
+            }}
+          />
+        ) : (
+          /* A grid of cards must not spin one decoder per slide, so the same
+             board in 'still' mode draws the clip's poster instead. */
+          <div
+            aria-hidden
+            style={{
+              ...boxStyle,
+              background: '#0B0B0C',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <svg width="34%" height="34%" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+              <rect x={2} y={4} width={20} height={16} rx={2} />
+              <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.5)" stroke="none" />
+            </svg>
+          </div>
+        )}
       </div>
     );
   }
@@ -427,7 +487,7 @@ export function NativeSlideBoard({
           }}
         />
       )}
-      {elements.map((el) => <ElementBox key={el.id} el={el} src={src} />)}
+      {elements.map((el) => <ElementBox key={el.id} el={el} src={src} videoMode={videoBackground} />)}
     </div>
   );
 
