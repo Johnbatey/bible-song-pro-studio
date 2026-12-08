@@ -1011,6 +1011,21 @@ export function BiblePanel() {
     }
   }, [showStrongs]);
 
+  /* The verse the panel should be sitting on is named by a reference, and the
+     chapter it belongs to may still be loading when the request arrives — the
+     row cannot be scrolled to before it exists. One scroll on a fixed timer is
+     a race the load can win on a slow chapter, which left the panel at the top
+     of the right chapter instead of on the verse; asking again until the row is
+     there lands it on the verse. */
+  function focusVerseRow(reference: string, attempt = 0) {
+    const row = verseRefs.current[reference];
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (attempt < 12) window.setTimeout(() => focusVerseRow(reference, attempt + 1), 60);
+  }
+
   /* Sync from Live Scripture: when a best match / verse is detected or displayed,
      load that book and chapter in the Bible window and focus/highlight the verse */
   useEffect(() => {
@@ -1061,10 +1076,7 @@ export function BiblePanel() {
         if (vNum != null) {
           setHighlightedVerse(vNum);
           setSelectedVerseNumbers([vNum]);
-          const targetRef = `${bookName} ${detail.chapter}:${vNum}`;
-          setTimeout(() => {
-            verseRefs.current[targetRef]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 80);
+          focusVerseRow(`${bookName} ${detail.chapter}:${vNum}`);
         }
       }
     };
@@ -2295,6 +2307,12 @@ export function BiblePanel() {
                 <div
                   key={`${verse.reference}-${verse.version}`}
                   className="row-hover"
+                  /* Which verse this row is, and whether the panel is sitting on
+                     it, stated in the DOM rather than only in the border's
+                     colour — a dock sync and a click both have to be able to
+                     ask the panel where it landed. */
+                  data-verse={verse.verse}
+                  data-highlighted={isHighlighted ? 'true' : 'false'}
                   ref={(el) => { verseRefs.current[verse.reference] = el; }}
                   onClick={(e) => handleRowClick(verse, index, e, false)}
                   onDoubleClick={(e) => handleRowClick(verse, index, e, true)}
