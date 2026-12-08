@@ -32,6 +32,7 @@
     "typecheck": "tsc --noEmit",
     "test:live-scripture": "node scripts/test-live-scripture-parser.cjs",
     "verify:live-scripture-latency": "node scripts/verify-live-scripture-latency.cjs",
+    "verify:live-play-latency": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-live-play-latency.cjs",
     "verify:local-models": "node scripts/verify-local-models.cjs",
     "verify:ai-model-cache": "node scripts/verify-ai-model-cache.cjs",
     "verify:ndi": "node scripts/verify-ndi-bundling.cjs",
