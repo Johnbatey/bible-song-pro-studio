@@ -84,6 +84,12 @@ export function LiveScripturePanel() {
     localStorage.setItem('bsp_livePrimaryWidth', String(next));
   };
 
+  /** Loads the on-device recogniser now; resolves when it is in memory. */
+  const warmLocalModel = useCallback(
+    () => window.BSP?.ai?.warmup({ engine: 'onnx' }).catch(() => null) ?? Promise.resolve(null),
+    [],
+  );
+
   const [audioDsp, setAudioDsp] = useState<AudioDspOptions>(() => {
     try {
       const saved = localStorage.getItem('bsp_audio_dsp');
@@ -133,6 +139,9 @@ export function LiveScripturePanel() {
   const sermonLanguageRef = useRef<string>('auto');
   const startLiveRef = useRef<(dspOverride?: AudioDspOptions) => Promise<void>>(() => Promise.resolve());
   const stopLiveRef = useRef<() => void>(() => {});
+  /* Play now waits for the speech model, so a second click while that wait runs
+     must not open a second microphone. */
+  const startingRef = useRef(false);
   /* The pump and the gate are built once, outside the render, and reach the
      component's own functions through refs: they outlive every render and must
      not be re-created on one. */
@@ -251,6 +260,21 @@ export function LiveScripturePanel() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /* Opening the panel opens the speech model.
+   *
+   * Play used to start the microphone and the model load together, so the first
+   * pass was a pass that carried a load: it could not answer inside the audio it
+   * was given, and the opening seconds of speech were what the bounded pump
+   * dropped to stay bounded. A load that happens here is a load that is over
+   * before anyone speaks. */
+  const localModelOnDisk = Boolean(aiStatus?.models?.find((model) => model.key === aiStatus?.modelKey)?.downloaded);
+  useEffect(() => {
+    /* Only a model already on disk. Fetching 145 MB is the operator's call, and
+       Play still starts that when they ask for it. */
+    if (engine !== 'local' || !localModelOnDisk) return;
+    warmLocalModel();
+  }, [engine, localModelOnDisk, warmLocalModel]);
 
   async function refreshInputs() {
     try {
@@ -515,7 +539,18 @@ export function LiveScripturePanel() {
     });
   }
 
+  /** Play. Guarded, because it waits for the model before the microphone opens. */
   async function startLive(dspOverride?: AudioDspOptions) {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    try {
+      await startLiveBody(dspOverride);
+    } finally {
+      startingRef.current = false;
+    }
+  }
+
+  async function startLiveBody(dspOverride?: AudioDspOptions) {
     try {
       const res = await window.BSP?.settings?.get().catch(() => null);
       if (res?.ok && res.settings) {
@@ -557,8 +592,18 @@ export function LiveScripturePanel() {
       }
       setSttStatus(started.status);
     } else {
-      // Warm the local model up front so the first utterance isn't swallowed by a download
-      window.BSP?.ai?.warmup({ engine: 'onnx' }).catch(() => {});
+      /* The microphone opens only once the recogniser is in memory. A pass that
+         has to load the model first cannot answer inside the audio it is given,
+         and the speech of the opening seconds is the thing lost when it tries. */
+      const status = await window.BSP?.ai?.status?.().catch(() => null);
+      const ready = Boolean(status?.engines?.onnx?.ready);
+      if (!ready) reportInfo('Loading the speech model — Live Scripture starts as soon as it is ready.');
+      const warmed = await warmLocalModel();
+      if (!ready) setNotice({ text: '', tone: 'info' });
+      if (warmed && warmed.ok === false) {
+        reportFault(warmed.error || 'The speech model could not be loaded.');
+        return;
+      }
     }
 
     try {

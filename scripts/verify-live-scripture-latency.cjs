@@ -154,7 +154,7 @@ function printMinutes(title, rows) {
 /* ===========================================================================
    Scenario A — the on-device pump, twelve minutes of microphone
    ========================================================================= */
-async function runAudioScenario({ label, secondMs, maxPendingChunks, minutes }) {
+async function runAudioScenario({ label, secondMs, maxPendingChunks, minutes, warmUpMs = 0, coldLoadMs = MODEL_LOAD_MS }) {
   const clock = createClock();
   const samples = [];
   let firstResultAt = null;
@@ -168,7 +168,7 @@ async function runAudioScenario({ label, secondMs, maxPendingChunks, minutes }) 
       const startedAt = clock.now();
       const audioMs = (audio.length / SAMPLE_RATE) * 1000;
       passes += 1;
-      const cold = passes === 1 ? MODEL_LOAD_MS : 0;
+      const cold = passes === 1 ? coldLoadMs : 0;
       await clock.sleep(cold + PASS_BASE_MS + secondMs * (audioMs / 1000));
       const endedAt = clock.now();
       samples.push({
@@ -187,6 +187,9 @@ async function runAudioScenario({ label, secondMs, maxPendingChunks, minutes }) 
 
   const frame = new Float32Array(FRAME_SAMPLES);
   const totalFrames = Math.round((minutes * 60 * 1000) / FRAME_MS);
+  /* A Play that waits for the model opens the microphone afterwards, so the
+     frames start late by however long that wait was. */
+  if (warmUpMs > 0) await clock.advanceTo(clock.now() + warmUpMs);
   for (let i = 0; i < totalFrames; i += 1) {
     pump.push(frame);
     await clock.advanceTo(clock.now() + FRAME_MS);
@@ -196,6 +199,8 @@ async function runAudioScenario({ label, secondMs, maxPendingChunks, minutes }) 
   return {
     label,
     minutes,
+    warmUpMs,
+    coldLoadMs,
     firstResultMs: firstResultAt,
     stats,
     samples,
@@ -273,8 +278,25 @@ async function main() {
     + `most audio waiting ${seconds(warm.stats.maxPendingSeconds * 1000)}, dropped ${seconds(warm.stats.droppedSeconds * 1000)}`,
   );
 
+  /* ------------------------------------------------- what Play waits for */
+  console.log('\nB. Play while the model still has to load: the load is awaited, the microphone opens after it');
+  const atPlay = await runAudioScenario({ label: 'cold-at-play', secondMs: WARM_SECOND_MS, maxPendingChunks: 2, minutes: 12, warmUpMs: MODEL_LOAD_MS, coldLoadMs: 0 });
+  printMinutes('result delay by minute', atPlay.oldest);
+  console.log(
+    `      first result ${seconds(atPlay.firstResultMs)}, largest pass ${seconds(atPlay.maxPassSeconds * 1000)}, `
+    + `most audio waiting ${seconds(atPlay.stats.maxPendingSeconds * 1000)}, dropped ${seconds(atPlay.stats.droppedSeconds * 1000)}`,
+  );
+
+  console.log('\nC. Play with the model warmed when the panel opened, so the recogniser is already in memory');
+  const prewarmed = await runAudioScenario({ label: 'prewarmed', secondMs: WARM_SECOND_MS, maxPendingChunks: 2, minutes: 12, warmUpMs: 0, coldLoadMs: 0 });
+  printMinutes('result delay by minute', prewarmed.oldest);
+  console.log(
+    `      first result ${seconds(prewarmed.firstResultMs)}, largest pass ${seconds(prewarmed.maxPassSeconds * 1000)}, `
+    + `most audio waiting ${seconds(prewarmed.stats.maxPendingSeconds * 1000)}, dropped ${seconds(prewarmed.stats.droppedSeconds * 1000)}`,
+  );
+
   /* ---------------------------------------------------------------- A slow */
-  console.log('\nB. On-device engine, pass slower than the microphone (1.2 s per audio second)');
+  console.log('\nD. On-device engine, pass slower than the microphone (1.2 s per audio second)');
   const slow = await runAudioScenario({ label: 'slow', secondMs: SLOW_SECOND_MS, maxPendingChunks: 2, minutes: 12 });
   printMinutes('result delay by minute', slow.oldest);
   console.log(
@@ -283,7 +305,7 @@ async function main() {
   );
 
   /* ---------------------------------------------------------------- B */
-  console.log('\nC. Cloud engine, one detection request every 150 ms (detect p50 100 ms, p95 350 ms)');
+  console.log('\nE. Cloud engine, one detection request every 150 ms (detect p50 100 ms, p95 350 ms)');
   const gate = await runDetectionScenario({ label: 'gate', gapMs: INTERIM_GAP_MS, queueDepth: 1, minutes: 10 });
   printMinutes('answer delay by minute', gate.waits);
   console.log(
@@ -300,6 +322,28 @@ async function main() {
   /* ================================================================ budgets */
   const AUDIO_CAP_SECONDS = CHUNK_SECONDS * 2 + 0.2;
 
+  console.log('\nBudget — Play to first result');
+  check(
+    'a Play that has to load the model loses no speech',
+    atPlay.stats.droppedSeconds === 0,
+    `dropped ${seconds(atPlay.stats.droppedSeconds * 1000)} while the model loaded`,
+  );
+  check(
+    'a Play that has to load the model answers inside the load plus one pass',
+    atPlay.firstResultMs <= MODEL_LOAD_MS + 4000,
+    `first result ${seconds(atPlay.firstResultMs)} against a ${seconds(MODEL_LOAD_MS + 4000)} bound`,
+  );
+  check(
+    'a Play on a warmed recogniser answers inside three seconds',
+    prewarmed.firstResultMs <= 3000,
+    `first result ${seconds(prewarmed.firstResultMs)}`,
+  );
+  check(
+    'a Play on a warmed recogniser starts without dropping the opening speech',
+    prewarmed.stats.droppedSeconds === 0 && prewarmed.stats.maxPassSeconds <= CHUNK_SECONDS + 0.1,
+    `dropped ${seconds(prewarmed.stats.droppedSeconds * 1000)}, largest pass ${seconds(prewarmed.maxPassSeconds * 1000)}`,
+  );
+
   const warmLast = warm.oldest[warm.oldest.length - 1]?.p50;
   const warmFirst = warm.oldest[0]?.p50;
   const slowLast = slow.oldest[slow.oldest.length - 1]?.p50;
@@ -307,7 +351,7 @@ async function main() {
 
   console.log('\nBudget — on-device engine');
   check(
-    'the first result lands inside the cold model load plus one pass',
+    'a pass that carries a model load still answers inside that load plus one pass',
     warm.firstResultMs <= MODEL_LOAD_MS + 4000,
     `first result ${seconds(warm.firstResultMs)} against a ${seconds(MODEL_LOAD_MS + 4000)} bound`,
   );
