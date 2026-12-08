@@ -316,9 +316,9 @@ async function main() {
   if (!parked) throw new Error('could not establish a starting chapter');
   const parkedSyncs = (await read(op, SYNC_LOG)).length;
 
-  await read(op, openConfig);
+  const opened = await read(op, openConfig);
   const row = await until(() => read(op, toggleRowFor(DOCK_FOLLOW)), 10000, 150);
-  check('the Live config window shows the dock-follow switch', Boolean(row), row ? `knob at ${row.left}` : 'row not found');
+  check('the Live config window shows the dock-follow switch', Boolean(opened && row), row ? `knob at ${row.left}` : 'row not found');
   check('the switch ships off', Boolean(row && row.checked === false), row ? `knob at ${row.left}` : 'no reading');
 
   /* The display half of the promise needs the display to have something to
@@ -335,7 +335,8 @@ async function main() {
   /* Off: a quoted verse is detected into Best Match and the dock stays put. */
   const detectedJohn = await detect(QUOTED_JOHN, bodyHas('John 3:16'));
   check('a quoted verse reaches Best Match', Boolean(detectedJohn));
-  check('the dock stays put with the switch off', Boolean(await read(op, bibleShows('Psalms 117'))), await read(op, bibleText));
+  const dockHeld = Boolean(await read(op, bibleShows('Psalms 117')));
+  check('the dock stays put with the switch off', dockHeld, await read(op, bibleText));
   const afterPassive = (await read(op, SYNC_LOG)).length;
   check(
     'no dock sync is sent with the switch off',
@@ -350,12 +351,11 @@ async function main() {
     const state = await read(op, displayScene).catch(() => null);
     return state && state.scene && state.scene.includes('John 3:16') ? state : null;
   }, 8000, 250);
-  const stillParked = await read(op, bibleShows('Psalms 117'));
   check(
     'the display follows the detection while the dock stays put',
     Boolean(projected),
     projected
-      ? `display ${projected.scene}${projected.outputMode ? ` (${projected.outputMode})` : ''}, dock still ${stillParked ? 'Psalms 117' : 'moved'}`
+      ? `display ${projected.scene}${projected.outputMode ? ` (${projected.outputMode})` : ''}, dock still ${dockHeld ? 'Psalms 117' : 'moved'}`
       : 'the projector never took John 3:16',
   );
 
