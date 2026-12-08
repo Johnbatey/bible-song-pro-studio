@@ -231,6 +231,7 @@ export function PresentationPanel() {
   const { position: barPosition, move: moveBar } = useBarPosition('bsp_slidesBarPosition');
   const [activeMenu, setActiveMenu] = useState<{ id: string; x: number; y: number; btnRect?: DOMRect } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [deckMenuPos, setDeckMenuPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [isFxPopoverOpen, setIsFxPopoverOpen] = useState(false);
   const fxButtonRef = useRef<HTMLButtonElement | null>(null);
   const { inputRef, pick: pickPptx, onInputChange, status, clearStatus } = usePptxImport();
@@ -262,6 +263,34 @@ export function PresentationPanel() {
       window.removeEventListener('scroll', handleScrollResize, true);
       window.removeEventListener('resize', handleScrollResize);
     };
+  }, [activeMenu]);
+
+  /* Measured, not guessed. The menu is mounted hidden at the deck's own button,
+     then placed against its real width and height: the old 185px estimate put
+     the last row of a taller menu — a long translation pushed the labels to two
+     lines — past the bottom of the window, where it could not be reached. */
+  useLayoutEffect(() => {
+    if (!activeMenu) {
+      setDeckMenuPos(null);
+      return;
+    }
+    const el = menuRef.current;
+    if (!el) return;
+    const margin = 8;
+    /* One cap, used both to place the menu and to size it. */
+    const maxHeight = Math.min(360, Math.round(window.innerHeight * 0.72));
+    const h = Math.min(el.offsetHeight || 0, maxHeight);
+    const w = el.offsetWidth || 175;
+    const anchorTop = activeMenu.btnRect ? activeMenu.btnRect.top : activeMenu.y;
+    const anchorBottom = activeMenu.btnRect ? activeMenu.btnRect.bottom : activeMenu.y;
+    const anchorRight = activeMenu.btnRect ? activeMenu.btnRect.right : activeMenu.x;
+    const spaceBelow = window.innerHeight - anchorBottom - margin;
+    const spaceAbove = anchorTop - margin;
+    const top = spaceBelow >= h || spaceBelow >= spaceAbove
+      ? Math.max(margin, Math.min(anchorBottom + 4, window.innerHeight - h - margin))
+      : Math.max(margin, anchorTop - h - 4);
+    const left = Math.max(margin, Math.min(anchorRight - w, window.innerWidth - w - margin));
+    setDeckMenuPos({ top, left, maxHeight });
   }, [activeMenu]);
 
   const selectedDeck = presentationDecks.find((d) => d.id === selectedDeckId) || null;
@@ -1655,30 +1684,19 @@ export function PresentationPanel() {
         const activeDeck = presentationDecks.find((d) => d.id === activeMenu.id);
         if (!activeDeck) return null;
 
+        /* First paint is a hidden pass at the anchor; the layout effect above
+           measures it and hands back the placed position. */
         const menuW = 175;
-        const menuH = 185;
-        const padding = 8;
-        let top = 0;
-        let left = 0;
-
-        if (activeMenu.btnRect) {
-          const rect = activeMenu.btnRect;
-          const spaceBelow = window.innerHeight - rect.bottom;
-          const spaceAbove = rect.top;
-
-          if (spaceBelow >= menuH + padding || spaceBelow >= spaceAbove) {
-            top = Math.min(rect.bottom + 4, window.innerHeight - menuH - padding);
-          } else {
-            top = Math.max(padding, rect.top - menuH - 4);
-          }
-          left = Math.max(padding, Math.min(rect.right - menuW, window.innerWidth - menuW - padding));
-        } else {
-          const spaceBelow = window.innerHeight - activeMenu.y;
-          top = spaceBelow >= menuH + padding
-            ? activeMenu.y + 4
-            : Math.max(padding, activeMenu.y - menuH - 4);
-          left = Math.max(padding, Math.min(activeMenu.x, window.innerWidth - menuW - padding));
-        }
+        const margin = 8;
+        const top = deckMenuPos
+          ? deckMenuPos.top
+          : (activeMenu.btnRect ? activeMenu.btnRect.bottom + 4 : activeMenu.y + 4);
+        const left = deckMenuPos
+          ? deckMenuPos.left
+          : Math.max(margin, Math.min(
+              activeMenu.btnRect ? activeMenu.btnRect.right - menuW : activeMenu.x,
+              window.innerWidth - menuW - margin,
+            ));
 
         return createPortal(
           <div
@@ -1687,6 +1705,9 @@ export function PresentationPanel() {
               position: 'fixed',
               top,
               left,
+              visibility: deckMenuPos ? 'visible' : 'hidden',
+              maxHeight: deckMenuPos ? deckMenuPos.maxHeight : Math.min(360, Math.round(window.innerHeight * 0.72)),
+              overflowY: 'auto',
               zIndex: 99999,
               background: 'var(--bg-secondary)',
               border: '1px solid var(--border-primary)',

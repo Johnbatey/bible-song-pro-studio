@@ -481,6 +481,8 @@ export function BiblePanel() {
   const [enableHoverLookup, setEnableHoverLookup] = useState(true);
   const [hoveredStrongs, setHoveredStrongs] = useState<{ entry: WordStudyEntry; x: number; y: number; verse?: BibleVerse } | null>(null);
   const [pinnedStrongs, setPinnedStrongs] = useState<{ entry: WordStudyEntry; x: number; y: number; verse?: BibleVerse } | null>(null);
+  const strongsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [strongsPopoverPos, setStrongsPopoverPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [importing, setImporting] = useState(false);
   const [pendingOverwrite, setPendingOverwrite] = useState<{
     versionId: string;
@@ -947,6 +949,30 @@ export function BiblePanel() {
     if (!activeReference) return;
     verseRefs.current[activeReference]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [activeReference, visibleVerses]);
+
+  /* Placed after it is measured. The card's own height decides whether it opens
+     downward or upward, so a lookup from a verse at the bottom of the window is
+     not cut off there — the old 480px guess both misplaced short cards and
+     pushed tall ones past the bottom edge. */
+  useLayoutEffect(() => {
+    if (!pinnedStrongs && !hoveredStrongs) {
+      setStrongsPopoverPos(null);
+      return;
+    }
+    const el = strongsPopoverRef.current;
+    if (!el) return;
+    const anchor = pinnedStrongs || hoveredStrongs!;
+    const margin = 12;
+    /* One cap, used both to place the card and to size it. */
+    const maxHeight = Math.min(600, window.innerHeight - margin * 2);
+    const h = Math.min(el.offsetHeight || 0, maxHeight);
+    const w = 360;
+    const left = Math.max(margin, Math.min(anchor.x + 12, window.innerWidth - w - margin));
+    const top = window.innerHeight - (anchor.y + 12) - margin >= h
+      ? Math.max(margin, Math.min(anchor.y + 12, window.innerHeight - h - margin))
+      : Math.max(margin, anchor.y - h - 12);
+    setStrongsPopoverPos({ top, left, maxHeight });
+  }, [pinnedStrongs, hoveredStrongs]);
 
   /* ESC key unpins / closes the pinned Lexicon lookup popover card */
   useEffect(() => {
@@ -2490,13 +2516,15 @@ export function BiblePanel() {
         const isPinned = !!pinnedStrongs;
         return (
           <div
+            ref={strongsPopoverRef}
             style={{
               position: 'fixed',
-              left: Math.min(activePopover.x + 12, window.innerWidth - 380),
-              top: Math.min(activePopover.y + 12, window.innerHeight - 480),
+              left: strongsPopoverPos ? strongsPopoverPos.left : Math.min(activePopover.x + 12, window.innerWidth - 372),
+              top: strongsPopoverPos ? strongsPopoverPos.top : activePopover.y + 12,
+              visibility: strongsPopoverPos ? 'visible' : 'hidden',
               zIndex: 9999,
               width: 360,
-              maxHeight: 'calc(100vh - 80px)',
+              maxHeight: strongsPopoverPos ? strongsPopoverPos.maxHeight : Math.min(600, window.innerHeight - 24),
               overflowY: 'auto',
               pointerEvents: isPinned ? 'auto' : 'none',
               background: 'var(--bsp-surface, rgba(20, 20, 26, 0.98))',
@@ -2922,18 +2950,25 @@ function VersionPinsPopover({
   onMove,
 }: VersionPinsPopoverProps) {
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
 
+  /* Measured, not guessed: the rows grow with the pins, so a fixed estimate
+     put the last row — and the add-translation select — past the bottom of the
+     window on a full bar. */
   const measure = useCallback(() => {
     if (!anchorRef.current) return;
     const anchor = anchorRef.current.getBoundingClientRect();
-    const estimatedHeight = 260;
-    let top = anchor.bottom + 8;
-    if (top + estimatedHeight > window.innerHeight - 12) {
-      top = Math.max(12, anchor.top - estimatedHeight - 8);
-    }
-    const left = Math.max(12, Math.min(anchor.right - PIN_POPOVER_WIDTH, window.innerWidth - PIN_POPOVER_WIDTH - 12));
-    setPos({ top, left });
+    const margin = 12;
+    const maxHeight = Math.min(520, window.innerHeight - margin * 2);
+    const h = Math.min(popoverRef.current?.offsetHeight || maxHeight, maxHeight);
+    const left = Math.max(margin, Math.min(anchor.right - PIN_POPOVER_WIDTH, window.innerWidth - PIN_POPOVER_WIDTH - margin));
+    const spaceBelow = window.innerHeight - anchor.bottom - margin;
+    const top = spaceBelow >= h
+      ? Math.min(anchor.bottom + 8, window.innerHeight - h - margin)
+      : Math.max(margin, anchor.top - h - 8);
+    setPos((prev) => (prev && prev.top === top && prev.left === left && prev.maxHeight === maxHeight
+      ? prev
+      : { top, left, maxHeight }));
   }, [anchorRef]);
 
   useLayoutEffect(() => {
@@ -2965,7 +3000,10 @@ function VersionPinsPopover({
     };
   }, [isOpen, onClose, anchorRef]);
 
-  if (!isOpen || !pos) return null;
+  if (!isOpen) return null;
+  /* First paint is a hidden pass below the anchor; the layout effect measures
+     it and hands back the placed position. */
+  const placement = pos ?? { top: 0, left: 0, maxHeight: Math.min(520, window.innerHeight - 24) };
 
   const available = versions.filter((version) => !pinned.some((chosen) => chosen.id === version.id));
   const slotButton = (label: string, glyph: string, disabled: boolean, onClick: () => void) => (
@@ -3004,9 +3042,12 @@ function VersionPinsPopover({
       aria-label="Fast versions"
       style={{
         position: 'fixed',
-        top: pos.top,
-        left: pos.left,
+        top: placement.top,
+        left: placement.left,
+        visibility: pos ? 'visible' : 'hidden',
         width: PIN_POPOVER_WIDTH,
+        maxHeight: placement.maxHeight,
+        overflowY: 'auto',
         zIndex: 100006,
         background: 'var(--bsp-surface, var(--bg-elevated))',
         border: '1px solid var(--border-primary)',
