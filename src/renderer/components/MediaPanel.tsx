@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../stores/appStore';
 import { useMediaLibrary } from '../hooks/useMediaLibrary';
@@ -69,6 +69,8 @@ export function MediaPanel() {
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState<{ item: MediaItem; x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [mutedMediaIds, setMutedMediaIds] = useState<Record<string, boolean>>({});
   const [hoveredMediaId, setHoveredMediaId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -318,6 +320,24 @@ export function MediaPanel() {
     refresh();
     notify(`${item.name} → ${where}`);
   };
+
+  /* Placed after it is measured, so a menu opened near the bottom of the window
+     is pulled up to fit instead of hanging past the edge — where its own list
+     could not even be scrolled to the end. */
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const el = menuRef.current;
+    const margin = 8;
+    /* One cap, used both to place the menu and to size it. Raising the cap
+       after measuring made the menu taller than the height it had been placed
+       against, so it grew back past the bottom edge. */
+    const maxHeight = Math.min(560, Math.round(window.innerHeight * 0.72));
+    const h = Math.min(el.offsetHeight || 0, maxHeight);
+    const w = el.offsetWidth || 230;
+    const left = Math.max(margin, Math.min(menu.x, window.innerWidth - w - margin));
+    const top = Math.max(margin, Math.min(menu.y, window.innerHeight - h - margin));
+    setMenuPos({ left, top, maxHeight });
+  }, [menu]);
 
   /* One menu at a time, and any click or Escape anywhere closes it. */
   useEffect(() => {
@@ -761,6 +781,7 @@ export function MediaPanel() {
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  setMenuPos(null);
                   setMenu({ item, x: e.clientX, y: e.clientY });
                 }}
               >
@@ -876,19 +897,52 @@ export function MediaPanel() {
                     />
                   ) : (
                     <>
-                      <video
-                        src={absoluteUrl(item)}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
-                        onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          objectFit: getMediaFit(item) === 'fill' ? 'fill' : getMediaFit(item) === 'cover' ? 'cover' : 'contain',
-                        }}
-                      />
+                      {/* A clip tile shows a poster until the pointer asks for
+                          the picture. Every clip used to mount its own player
+                          on mount, so a library of sixty clips kept sixty
+                          decoders and metadata fetches alive while the operator
+                          only ever looked at stills. One player follows the
+                          pointer; the rest are drawings. */}
+                      {hoveredMediaId === item.id ? (
+                        <video
+                          src={absoluteUrl(item)}
+                          muted
+                          playsInline
+                          autoPlay
+                          loop
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: getMediaFit(item) === 'fill' ? 'fill' : getMediaFit(item) === 'cover' ? 'cover' : 'contain',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            background: '#0B0B0C',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <svg
+                            width="26"
+                            height="26"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="rgba(255,255,255,0.42)"
+                            strokeWidth={1.3}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <rect x={2} y={4} width={20} height={16} rx={2} />
+                            <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.42)" stroke="none" />
+                          </svg>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -985,17 +1039,23 @@ export function MediaPanel() {
         {menu && (
           <div
             role="menu"
+            ref={menuRef}
             onClick={(e) => e.stopPropagation()}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
             style={{
               position: 'fixed',
-              left: Math.min(menu.x, window.innerWidth - 240),
-              top: Math.min(menu.y, window.innerHeight - 340),
+              left: menuPos ? menuPos.left : menu.x,
+              top: menuPos ? menuPos.top : menu.y,
+              visibility: menuPos ? 'visible' : 'hidden',
               zIndex: 1000,
               width: 230,
               /* The folder list makes this menu taller than the page on a
-                 loaded library, so it scrolls rather than running off. */
-              maxHeight: 'min(72vh, 560px)',
+                 loaded library, so it scrolls rather than running off — and
+                 the height it is clamped against is the height it actually
+                 has, not a guess: a 560px menu placed as if it were 340px ran
+                 off the bottom of the window, where the end of its list could
+                 not be scrolled to at all. */
+              maxHeight: menuPos ? menuPos.maxHeight : 'min(72vh, 560px)',
               overflowY: 'auto',
               maxWidth: 250,
               padding: 5,
