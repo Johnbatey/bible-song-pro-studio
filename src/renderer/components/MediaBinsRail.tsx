@@ -530,6 +530,9 @@ export function MediaBinsRail({
               +
             </button>
           </div>
+          {/* Wrapped, not clipped: at 152px the pointer-only line fitted but
+              adding the keyboard route would have ended in an ellipsis, and a
+              hint that ends in "…" is a hint nobody finishes reading. */}
           <div
             style={{
               paddingLeft: 6,
@@ -537,12 +540,10 @@ export function MediaBinsRail({
               fontSize: 9,
               lineHeight: 1.35,
               color: 'var(--text-mute)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
+              whiteSpace: 'normal',
             }}
           >
-            Right-click: rename or remove
+            Right-click or ⇧F10 to rename or remove
           </div>
         </div>
       </div>
