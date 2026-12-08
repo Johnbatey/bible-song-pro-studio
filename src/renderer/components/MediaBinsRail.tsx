@@ -361,8 +361,16 @@ export function MediaBinsRail({
           }}
         >
           {folders.length === 0 && (
-            <div style={{ padding: '2px 6px 4px', fontSize: 10, lineHeight: 1.5, color: 'var(--text-mute)' }}>
-              No folders yet — + adds one
+            <div
+              style={{
+                padding: '2px 6px 4px',
+                fontSize: 10,
+                lineHeight: 1.5,
+                color: 'var(--text-mute)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              No folders yet + adds one
             </div>
           )}
 
@@ -487,12 +495,10 @@ export function MediaBinsRail({
         )}
 
         {/* Pinned. Whatever the list does above it, the way to add a bin is at
-            the foot of the rail and always in the same place — and since the
-            rows carry no buttons, the line underneath says where their actions
-            went. A new operator should not have to guess.
-
-            The hint sits in the footer rather than over the list so it costs
-            no rows and stays out of the way once it has been read. */}
+            the foot of the rail and always in the same place. The rows carry no
+            buttons, so where their actions went rides on the "Folders" label
+            as a tooltip: it costs no rows and stays out of the way until a
+            pointer stops on it. A new operator should not have to guess. */}
         <div
           style={{
             marginTop: 6,
@@ -503,12 +509,14 @@ export function MediaBinsRail({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 6 }}>
             <span
+              title="Right-click or ⇧F10 to rename or remove"
               style={{
                 fontSize: 10,
                 fontWeight: 700,
                 letterSpacing: 'var(--ls-caps)',
                 textTransform: 'uppercase',
                 color: 'var(--text-dim)',
+                cursor: 'help',
               }}
             >
               Folders
@@ -529,21 +537,6 @@ export function MediaBinsRail({
             >
               +
             </button>
-          </div>
-          {/* Wrapped, not clipped: at 152px the pointer-only line fitted but
-              adding the keyboard route would have ended in an ellipsis, and a
-              hint that ends in "…" is a hint nobody finishes reading. */}
-          <div
-            style={{
-              paddingLeft: 6,
-              paddingTop: 1,
-              fontSize: 9,
-              lineHeight: 1.35,
-              color: 'var(--text-mute)',
-              whiteSpace: 'normal',
-            }}
-          >
-            Right-click or ⇧F10 to rename or remove
           </div>
         </div>
       </div>
