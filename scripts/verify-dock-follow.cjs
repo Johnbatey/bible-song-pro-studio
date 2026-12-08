@@ -33,7 +33,10 @@
        still clicked and held to its verse: that is the detector's ranking, not
        a dock-follow failure;
      - a spoken reference still moves it with the switch off;
-     - switched on, the next quoted verse takes the dock with it.
+     - switched on from a dock parked away from the match — a close match
+       clicked while the switch was still off — the dock comes back to the
+       current best match, chapter and verse;
+     - and from there the next quoted verse takes the dock with it.
 
    Run: npm run verify:dock-follow   (builds the renderer first)
 
@@ -84,6 +87,7 @@ const read = (win, script) => win.webContents.executeJavaScript(script);
    and would never reach detection twice. */
 const QUOTED_JOHN = 'For God so loved the world that he gave his only begotten Son that whosoever believeth in him should not perish but have everlasting life';
 const SPOKEN_ROMANS = 'turn with me to Romans chapter eight verse twenty eight';
+const QUOTED_ROMANS = 'And we know that all things work together for good to them that love God to them who are the called according to his purpose';
 const QUOTED_ISAIAH = 'but they that wait upon the Lord shall renew their strength they shall mount up with wings as eagles';
 
 const DOCK_FOLLOW = 'Follow detections in Bible dock';
@@ -418,6 +422,54 @@ async function main() {
   const atRomans = await detect(SPOKEN_ROMANS, bibleShows('Romans 8'));
   check('a spoken reference still moves the dock with the switch off', Boolean(atRomans), await read(op, bibleText));
 
+  /* The same chapter quoted, so the match panels rank Romans 8:28 a second time
+     and offer its neighbours — and, with the switch off, leave the dock on
+     Romans 8 where the spoken reference put it. A direct citation ranks only
+     the verse itself, which leaves nothing to click away to. */
+  const quotedRomans = await detect(QUOTED_ROMANS, bodyHas('Romans 8:28'));
+  check(
+    'a quoted Romans verse is detected while the dock stays on Romans 8',
+    Boolean(quotedRomans) && Boolean(await read(op, bibleShows('Romans 8'))),
+    await read(op, bibleText),
+  );
+
+  /* Before the switch is turned on, the dock has to be somewhere else, or
+     "switching it on takes the dock to the current best match" cannot fail: it
+     is already there from the spoken reference. A close match is clicked for
+     that — an operator's move, with the switch still off — and the best match
+     is read off the panel, so the target is whatever is actually on screen
+     rather than a reference hard-coded here. */
+  const bestAtToggle = parseRef(await read(op, bestMatchRef));
+  if (!bestAtToggle) throw new Error('the panel is showing no best match for the dock to come back to');
+  const neighbours = (await read(op, closeMatchRefs)).map(parseRef).filter(Boolean);
+  const detour = neighbours.find((ref) => ref.label !== bestAtToggle.label) || neighbours[0] || null;
+  let detourHow;
+  if (detour) {
+    const clickedDetour = await read(op, clickCloseMatch(detour.ref));
+    detourHow = `${clickedDetour ? 'clicked' : 'could not click'} ${detour.ref}`;
+  } else {
+    await read(op, `window.dispatchEvent(new CustomEvent('bsp:sync-bible', {
+      detail: { book: 'Psalms', chapter: 119, verse: 1, version: 'KJV' },
+    }))`);
+    detourHow = 'no close match offered, so parked on Psalms 119';
+  }
+
+  /* Away means the chapter changed — or, when every neighbour sits in the same
+     chapter, that the panel's focus moved to another verse. */
+  const offBest = Boolean(
+    await until(async () => {
+      if (!(await read(op, bibleShows(bestAtToggle.label)))) return true;
+      const focus = await read(op, focusState).catch(() => null);
+      return Boolean(focus && focus.verse !== bestAtToggle.verse);
+    }, 8000),
+  );
+  check(
+    'the dock is away from the current best match before the switch is turned on',
+    offBest,
+    `${detourHow}; ${offBest ? 'dock moved off' : 'dock still on'} ${bestAtToggle.ref}`,
+  );
+  if (!offBest) throw new Error(`the dock never left ${bestAtToggle.ref}, so the switch could not be shown to bring it back`);
+
   /* On: a quoted verse takes the dock with it, on its own. */
   await read(op, openConfig);
   await until(() => read(op, toggleRowFor(DOCK_FOLLOW)), 10000, 150);
@@ -428,10 +480,17 @@ async function main() {
     dockFollowOn ? `knob at ${dockFollowOn.left}` : 'row not found or did not turn on',
   );
   await read(op, closeConfig);
+  const backOnBest = await until(async () => {
+    if (!(await read(op, bibleShows(bestAtToggle.label)))) return null;
+    const focus = await read(op, focusState).catch(() => null);
+    return focus && focus.verse === bestAtToggle.verse ? focus : null;
+  }, 8000);
   check(
     'switching it on takes the dock to the current best match',
-    Boolean(await until(() => read(op, bibleShows('Romans 8')), 8000)),
-    await read(op, bibleText),
+    Boolean(backOnBest),
+    backOnBest
+      ? `${bestAtToggle.ref}, dock on ${bestAtToggle.label}, verse ${backOnBest.verse}`
+      : `${bestAtToggle.ref} not reached; ${await read(op, bibleText)}`,
   );
 
   const detectedIsaiah = await detect(QUOTED_ISAIAH, bodyHas('Isaiah 40:31'));
