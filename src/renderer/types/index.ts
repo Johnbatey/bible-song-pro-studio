@@ -774,7 +774,12 @@ export interface LiveScriptureState {
   autoProject: boolean;
   autoVersionSwitch: boolean;
   autoProjectQuoted: boolean;
-  syncBibleOnDetection?: boolean;
+  /**
+   * Whether Bible-dock focus follows AI detection on its own. Off by default:
+   * the dock stays on the verse the operator put it on, and only moves when
+   * they click a detected verse (a spoken direct reference still follows).
+   */
+  bibleFollowsDetection?: boolean;
   allowParaphrase?: boolean;
   requestedVersion: string | null;
   meter: AudioMeterState;

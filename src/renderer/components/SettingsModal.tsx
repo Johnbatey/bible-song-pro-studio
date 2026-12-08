@@ -1095,19 +1095,8 @@ export function SettingsModal() {
                   <AppleToggle checked={wordStudy} onChange={setWordStudy} />
                 </div>
 
-                {/* 4. Sync live scripture with Bible panel */}
-                <div style={modalStyles.formRow}>
-                  <div>
-                    <div style={modalStyles.rowTitle}>{t('settings.scripture.syncBibleTitle')}</div>
-                    <div style={modalStyles.rowSub}>{t('settings.scripture.syncBibleSub')}</div>
-                  </div>
-                  <AppleToggle
-                    checked={live.syncBibleOnDetection ?? true}
-                    onChange={(checked) => setLive({ syncBibleOnDetection: checked })}
-                  />
-                </div>
-
-                {/* 5. Auto project direct references */}
+                {/* 4. Auto project direct references (the Bible dock's own
+                    follow-detection switch lives in Live Scripture → Config) */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Auto project direct references</div>
@@ -1119,7 +1108,7 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {/* 6. Project quoted matches */}
+                {/* 5. Project quoted matches */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Project quoted matches</div>
@@ -1131,7 +1120,7 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {/* 7. Auto Version Switch */}
+                {/* 6. Auto Version Switch */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Auto Version Switch</div>
@@ -1143,7 +1132,7 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {/* 8. Paraphrase & Semantic Matching */}
+                {/* 7. Paraphrase & Semantic Matching */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Paraphrase & Semantic Matching</div>

@@ -127,8 +127,6 @@ export const pt: MessageCatalog = {
   'settings.scripture.manual': 'Manual',
   'settings.scripture.wordStudyTitle': 'Estudo de palavras em línguas originais',
   'settings.scripture.wordStudySub': 'Detetar raízes gregas/hebraicas no sermão e mostrar significado no ecrã',
-  'settings.scripture.syncBibleTitle': 'Sincronizar com o painel da Bíblia',
-  'settings.scripture.syncBibleSub': 'Carregar automaticamente o capítulo do livro e focar o versículo na janela da Bíblia ao ser detetado ou projetado',
 
   'settings.songs.packsTitle': 'Pacotes de cânticos',
   'settings.songs.packsSub': 'Explorar e adicionar pacotes de cânticos à biblioteca',

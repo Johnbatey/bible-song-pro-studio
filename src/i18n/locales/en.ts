@@ -127,8 +127,6 @@ export const en: MessageCatalog = {
   'settings.scripture.manual': 'Manual',
   'settings.scripture.wordStudyTitle': 'Original Languages word study',
   'settings.scripture.wordStudySub': 'Detect Greek/Hebrew root words in the sermon and show meaning on screen',
-  'settings.scripture.syncBibleTitle': 'Sync live scripture with Bible panel',
-  'settings.scripture.syncBibleSub': 'Automatically load the book chapter and focus the verse in the Bible window when detected or displayed',
 
   'settings.songs.packsTitle': 'Song packs',
   'settings.songs.packsSub': 'Browse and add song packs to your library',

@@ -136,8 +136,6 @@ export type MessageKey =
   | 'settings.scripture.manual'
   | 'settings.scripture.wordStudyTitle'
   | 'settings.scripture.wordStudySub'
-  | 'settings.scripture.syncBibleTitle'
-  | 'settings.scripture.syncBibleSub'
   /* Settings → Songs */
   | 'settings.songs.packsTitle'
   | 'settings.songs.packsSub'

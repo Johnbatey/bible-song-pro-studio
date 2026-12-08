@@ -1112,7 +1112,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     autoProject: true,
     autoVersionSwitch: true,
     autoProjectQuoted: false,
-    syncBibleOnDetection: true,
+    bibleFollowsDetection: false,
     allowParaphrase: true,
     requestedVersion: null,
     meter: {
@@ -1377,7 +1377,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       autoProject: state.liveScripture.autoProject,
       autoVersionSwitch: state.liveScripture.autoVersionSwitch,
       autoProjectQuoted: state.liveScripture.autoProjectQuoted,
-      syncBibleOnDetection: state.liveScripture.syncBibleOnDetection ?? true,
+      bibleFollowsDetection: state.liveScripture.bibleFollowsDetection === true,
     },
     uiLocale: state.uiLocale,
     typingFont: state.typingFont,
@@ -1498,7 +1498,7 @@ interface PersistedState {
   syncTranscriptWithLive?: boolean;
   liveScripturePrefs: Pick<
     LiveScriptureState,
-    'detectionMode' | 'provider' | 'selectedInputId' | 'autoProject' | 'autoVersionSwitch' | 'autoProjectQuoted' | 'syncBibleOnDetection'
+    'detectionMode' | 'provider' | 'selectedInputId' | 'autoProject' | 'autoVersionSwitch' | 'autoProjectQuoted' | 'bibleFollowsDetection'
   >;
   uiLocale?: UiLocale;
   typingFont?: string;

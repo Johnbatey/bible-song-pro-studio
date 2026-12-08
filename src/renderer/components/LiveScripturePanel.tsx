@@ -446,11 +446,17 @@ export function LiveScripturePanel() {
       const shouldProject = (matchClass === 'direct' && prefs.autoProject && effectiveDetections[0].confidence >= 0.90) ||
                             (matchClass === 'quoted' && prefs.autoProjectQuoted && isFinal && effectiveDetections[0].confidence >= 0.85);
 
+      /* Bible-dock focus stays the operator's call unless they opt in: with this
+         off, a paraphrase or a quoted match leaves the dock on the verse already
+         in focus, and only a spoken reference moves it. The display is untouched
+         — autoProject / autoProjectQuoted above still govern that. */
+      const followBible = prefs.bibleFollowsDetection === true || matchClass === 'direct';
+
       const key = `${detectionVersion}|${topHit.reference}`;
       if (shouldProject && (lastProjectedRef.current.key !== key || now - lastProjectedRef.current.at > 3500)) {
         lastProjectedRef.current = { key, at: now };
-        sendHit(topHit, { goLive: true, confidence: effectiveDetections[0].confidence, sourceMode: mode });
-      } else if (prefs.syncBibleOnDetection !== false && effectiveDetections[0].confidence >= 0.80) {
+        sendHit(topHit, { goLive: true, confidence: effectiveDetections[0].confidence, sourceMode: mode, followBible });
+      } else if (followBible && effectiveDetections[0].confidence >= 0.80) {
         syncToBiblePanel(topHit, false);
       }
     }
@@ -632,7 +638,7 @@ export function LiveScripturePanel() {
   startLiveRef.current = startLive;
   stopLiveRef.current = stopLive;
 
-  function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string } = {}) {
+  function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string; followBible?: boolean } = {}) {
     const scene: Scene = {
       id: `live-${Date.now()}`,
       name: `Live ${hit.reference}`,
@@ -658,7 +664,9 @@ export function LiveScripturePanel() {
     // Auto-project means Program/Audience, including in Studio mode. Without `direct`
     // the shared projector intentionally stages the scene in Preview only.
     projectScene(scene, { direct: options.goLive === true });
-    syncToBiblePanel(hit, true);
+    /* A click, a spoken command or a version switch always takes the dock with
+       it; an automatic detection only does when the operator opted in. */
+    if (options.followBible !== false) syncToBiblePanel(hit, true);
     window.BSP?.session?.addEntry({
       type: 'verse', reference: hit.reference, book: hit.book, chapter: hit.chapter, verse: hit.verse,
       text: hit.text, version: hit.version, mode: options.sourceMode || live.detectionMode, source: 'detection',
@@ -674,6 +682,16 @@ export function LiveScripturePanel() {
     }
   }
 
+  function setBibleFollowsDetection(enabled: boolean) {
+    setLive({ bibleFollowsDetection: enabled });
+    if (!enabled) {
+      reportInfo('Bible dock will stay put — click a detected verse to move it.');
+      return;
+    }
+    if (live.bestHit) syncToBiblePanel(live.bestHit, true);
+    reportInfo('Bible dock will now follow detected verses automatically.');
+  }
+
   function setQuotedAutoProject(enabled: boolean) {
     setLive({ autoProjectQuoted: enabled });
     const detection = rankedDetections[0];
@@ -683,8 +701,6 @@ export function LiveScripturePanel() {
   }
 
   function syncToBiblePanel(hit: { book?: string; chapter?: number; verse?: number; version?: string }, force = false) {
-    const prefs = useAppStore.getState().liveScripture;
-    if (prefs.syncBibleOnDetection === false) return;
     if (!hit?.book || !hit?.chapter) return;
     const key = `${hit.version || ''}|${hit.book}|${hit.chapter}|${hit.verse || ''}`;
     const now = performance.now();
@@ -1600,7 +1616,7 @@ export function LiveScripturePanel() {
               </div>
 
               {/* Row 7: Paraphrase & Semantic Matching */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 0', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 0', borderBottom: '1px solid var(--border-primary)', gap: 16 }}>
                 <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>Paraphrase & Semantic Matching</div>
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2, lineHeight: 1.4 }}>
@@ -1613,6 +1629,20 @@ export function LiveScripturePanel() {
                     setLive({ allowParaphrase: val });
                     reportInfo(val ? 'Paraphrase detection enabled.' : 'Paraphrase detection disabled (verbatim & citations only).');
                   }}
+                />
+              </div>
+
+              {/* Row 8: Follow detections in the Bible dock */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 0', gap: 16 }}>
+                <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>Follow detections in Bible dock</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2, lineHeight: 1.4 }}>
+                    Move the Bible dock to each detected verse. Off keeps the dock where you put it — click a best or close match to jump there; spoken references still follow.
+                  </div>
+                </div>
+                <AppleToggle
+                  checked={live.bibleFollowsDetection === true}
+                  onChange={(val) => setBibleFollowsDetection(val)}
                 />
               </div>
             </div>
