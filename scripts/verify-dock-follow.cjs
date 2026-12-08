@@ -23,8 +23,10 @@
      - a quoted verse is detected but the dock does not move, and no dock sync
        is sent;
      - with the switch still off, clicking the best match and then a close
-       match takes the dock to each — the operator's own click is the part that
-       has to keep working, so it is clicked here rather than assumed. The
+       match lands the dock on each: the chapter the verse belongs to, the row
+       for that verse highlighted, and that row scrolled into view — the
+       operator's own click is the part that has to keep working, so it is
+       clicked here rather than assumed. The
        close match is preferred from another chapter, so the jump is visible,
        but a detection whose only neighbours sit in its own chapter is still
        clicked and held to its verse: that is the detector's ranking, not a
@@ -101,6 +103,27 @@ const bibleText = `(() => {
   const input = document.querySelector('[data-bible-search]');
   const root = input && input.closest('.blk-col');
   return root ? (root.innerText || '').slice(0, 240).replace(/\\n+/g, ' | ') : 'no bible panel';
+})()`;
+
+/* The verse the panel is sitting on, as the panel itself states it: the
+   highlighted row's number, and whether that row is inside the scroller rather
+   than below it. A click that only gets the chapter right is the failure this
+   reads — the operator wants the verse they clicked, in front of them. */
+const focusState = `(() => {
+  const input = document.querySelector('[data-bible-search]');
+  const root = input && input.closest('.blk-col');
+  if (!root) return null;
+  const lit = Array.from(root.querySelectorAll('[data-verse]')).find((el) => el.getAttribute('data-highlighted') === 'true');
+  if (!lit) return null;
+  let scroller = lit.parentElement;
+  while (scroller && scroller.scrollHeight <= scroller.clientHeight + 2) scroller = scroller.parentElement;
+  const row = lit.getBoundingClientRect();
+  const view = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+  return {
+    verse: Number(lit.getAttribute('data-verse')),
+    inView: row.top >= view.top - 2 && row.bottom <= view.bottom + 2,
+    text: (lit.innerText || '').slice(0, 32).replace(/\\n+/g, ' '),
+  };
 })()`;
 
 const bodyHas = (needle) => `(document.body.innerText || '').includes(${JSON.stringify(needle)})`;
@@ -198,7 +221,9 @@ const lastSync = `(() => {
    last space before the numbers, and the panel's label is book and chapter. */
 const parseRef = (ref) => {
   const match = /^(.*?)\s(\d+):(\d+)$/.exec(typeof ref === 'string' ? ref.trim() : '');
-  return match ? { ref: match[0], label: `${match[1]} ${match[2]}` } : null;
+  return match
+    ? { ref: match[0], label: `${match[1]} ${match[2]}`, verse: Number(match[3]) }
+    : null;
 };
 
 const transcript = (text) => ({ type: 'transcript', text, isFinal: true });
@@ -214,6 +239,26 @@ async function main() {
     return null;
   }, 90000, 300);
   if (!op) throw new Error('the operator window never exposed the bridge');
+
+  /* The panel keeps its old row highlighted until the new chapter's verses
+     arrive, so "a verse is highlighted" is not yet "the verse I clicked": the
+     wait is for that verse, in view, and the reading is kept for the report. */
+  async function waitForVerse(target) {
+    const deadline = Date.now() + 8000;
+    let last = null;
+    while (Date.now() < deadline) {
+      last = await run(op, focusState).catch(() => null);
+      if (last && last.verse === target.verse && last.inView) return last;
+      await wait(200);
+    }
+    return last;
+  }
+
+  const chapterOf = (target) => `(() => {
+    const input = document.querySelector('[data-bible-search]');
+    const root = input && input.closest('.blk-col');
+    return Boolean(root && (root.innerText || '').includes(${JSON.stringify(target.label)}));
+  })()`;
 
   /* A fresh profile opens on the welcome canvas; this is the chip an operator
      presses for the shipped arrangement. */
@@ -283,12 +328,21 @@ async function main() {
   const bestRef = await run(op, bestMatchRef);
   const bestTarget = parseRef(bestRef);
   const clickedBest = bestTarget ? await run(op, clickBestMatch) : false;
-  const atBest = clickedBest ? await until(() => run(op, bibleShows(bestTarget.label)), 8000, 200) : false;
+  const focusBest = bestTarget ? await waitForVerse(bestTarget) : null;
   const bestSync = await run(op, lastSync);
+  const bestChapter = bestTarget ? await run(op, chapterOf(bestTarget)) : false;
   check(
-    'clicking the best match moves the dock to it with the switch off',
-    Boolean(bestTarget && clickedBest && atBest && bestSync === bestRef),
-    `${bestRef || 'no best match'} -> dock ${bestSync}`,
+    'clicking the best match lands the dock on that verse with the switch off',
+    Boolean(
+      bestTarget &&
+        clickedBest &&
+        bestSync === bestRef &&
+        bestChapter &&
+        focusBest &&
+        focusBest.verse === bestTarget.verse &&
+        focusBest.inView,
+    ),
+    `${bestRef || 'no best match'} -> ${bestTarget ? bestTarget.label : '?'}, verse ${focusBest ? focusBest.verse : 'none'}${focusBest && focusBest.inView ? ', on screen' : ', off screen'}`,
   );
 
   const closeRefs = (await run(op, closeMatchRefs)) || [];
@@ -308,12 +362,20 @@ async function main() {
     console.log('  info the candidate index offered no close match, so only the best match was clicked');
   } else {
     const clickedClose = await run(op, clickCloseMatch(closeTarget.ref));
-    const atClose = clickedClose ? await until(() => run(op, bibleShows(closeTarget.label)), 8000, 200) : false;
+    const focusClose = await waitForVerse(closeTarget);
     const closeSync = await run(op, lastSync);
+    const closeChapter = await run(op, chapterOf(closeTarget));
     check(
-      'clicking a close match moves the dock to it with the switch off',
-      Boolean(clickedClose && atClose && closeSync === closeTarget.ref),
-      `${closeTarget.ref}${sharedChapter ? ' (same chapter as the best match)' : ''} -> dock ${closeSync}; offered ${candidates.map((ref) => ref.ref).join(', ')}`,
+      'clicking a close match lands the dock on that verse with the switch off',
+      Boolean(
+        clickedClose &&
+          closeSync === closeTarget.ref &&
+          closeChapter &&
+          focusClose &&
+          focusClose.verse === closeTarget.verse &&
+          focusClose.inView,
+      ),
+      `${closeTarget.ref}${sharedChapter ? ' (same chapter as the best match)' : ''} -> ${closeTarget.label}, verse ${focusClose ? focusClose.verse : 'none'}${focusClose && focusClose.inView ? ', on screen' : ', off screen'}; offered ${candidates.map((ref) => ref.ref).join(', ')}`,
     );
   }
 
