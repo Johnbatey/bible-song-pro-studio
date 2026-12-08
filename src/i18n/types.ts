@@ -826,6 +826,7 @@ export type MessageKey =
   | 'slideEditor.sidebar.aspectRatio'
   | 'slideEditor.sidebar.lockAspect'
   | 'slideEditor.sidebar.canvasBackground'
+  | 'slideEditor.sidebar.fitMode'
   | 'slideEditor.sidebar.backgroundOff'
   | 'slideEditor.sidebar.backgroundOn'
   | 'slideEditor.sidebar.bgColor'

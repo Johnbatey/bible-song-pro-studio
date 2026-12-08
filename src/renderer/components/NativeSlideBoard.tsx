@@ -360,6 +360,11 @@ export function NativeSlideBoard({
   const scale = (width ?? NATIVE_BOARD_W) / NATIVE_BOARD_W;
   const isImage = background?.type === 'image' && background.value;
   const isVideo = background?.type === 'video' && background.value;
+  /* One fill for both kinds, read off the slide. A clip and a picture used to
+     be painted 'cover' with no way out, so a portrait source lost its sides
+     to the 16:9 board and there was nothing the operator could do about it. */
+  const bgFit: 'cover' | 'contain' | 'fill' =
+    background?.fit === 'contain' ? 'contain' : background?.fit === 'fill' ? 'fill' : 'cover';
 
   const board = (
     <div
@@ -379,7 +384,7 @@ export function NativeSlideBoard({
         <img
           src={src(background!.value)}
           alt=""
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFit }}
         />
       )}
       {isVideo && videoBackground === 'play' && (
@@ -389,7 +394,7 @@ export function NativeSlideBoard({
           muted
           loop
           playsInline
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFit }}
         />
       )}
       {isVideo && videoBackground === 'still' && (

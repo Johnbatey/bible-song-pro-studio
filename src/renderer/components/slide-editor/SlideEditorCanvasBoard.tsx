@@ -1413,6 +1413,14 @@ export function SlideEditorCanvasBoard({
           const isBeingDragged = artboardDrag?.slideIndex === curIdx && artboardDrag.isDragging;
           const curBgValue = curSlide.background?.value || '#18181b';
           const curBgType = curSlide.background?.type || 'color';
+          /* The same fill the projected board uses, so the artboard is the
+             picture of the slide and not a second opinion about it. */
+          const curBgFit: 'cover' | 'contain' | 'fill' =
+            curSlide.background?.fit === 'contain'
+              ? 'contain'
+              : curSlide.background?.fit === 'fill'
+              ? 'fill'
+              : 'cover';
           const curElements = isActive ? elements : slideElementsFor(curSlide);
 
           return (
@@ -1482,7 +1490,7 @@ export function SlideEditorCanvasBoard({
                       playsInline
                       style={{
                         position: 'absolute', inset: 0, width: '100%', height: '100%',
-                        objectFit: 'cover', pointerEvents: 'none',
+                        objectFit: curBgFit, pointerEvents: 'none',
                       }}
                     />
                   ) : (
@@ -1507,7 +1515,7 @@ export function SlideEditorCanvasBoard({
                     alt=""
                     style={{
                       position: 'absolute', inset: 0, width: '100%', height: '100%',
-                      objectFit: 'cover', pointerEvents: 'none',
+                      objectFit: curBgFit, pointerEvents: 'none',
                     }}
                   />
                 )

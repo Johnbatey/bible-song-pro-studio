@@ -823,6 +823,7 @@ export const es: MessageCatalog = {
   'slideEditor.sidebar.aspectRatio': "Aspect Ratio",
   'slideEditor.sidebar.lockAspect': "Lock aspect ratio",
   'slideEditor.sidebar.canvasBackground': "Canvas Background",
+  'slideEditor.sidebar.fitMode': "Modo de ajuste",
   'slideEditor.sidebar.backgroundOff': "Background: OFF",
   'slideEditor.sidebar.backgroundOn': "Background: ON",
   'slideEditor.sidebar.bgColor': "color",

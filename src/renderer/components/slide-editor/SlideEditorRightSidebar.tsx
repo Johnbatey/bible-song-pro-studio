@@ -8,7 +8,7 @@ import { SlideTextPanel } from '../SlideTextPanel';
 import { CustomDropdown } from '../CustomDropdown';
 import { slideElementsFor } from '../NativeSlideBoard';
 import type { ParsedShape } from '../../slide-engine/parser/slide-parser';
-import type { PresentationSlide, SlideElement } from '../../types';
+import type { PresentationSlide, SlideElement, SlideBackground } from '../../types';
 import { useAppStore } from '../../stores/appStore';
 import { parseBackgroundInfo, gradientCss } from '../../utils/background';
 import { fetchInstalledSystemFonts, type FontOptionItem } from '../../utils/system-fonts';
@@ -793,12 +793,18 @@ export function SlideEditorRightSidebar({
   const defaultThemeBgColor = uiThemeMode !== 'light' ? '#ffffff' : '#18181b';
   const bgType = slide.background?.type || 'color';
   const bgValue = slide.background?.value || defaultThemeBgColor;
+  const currentBgFit: 'cover' | 'contain' | 'fill' =
+    slide.background?.fit === 'contain' ? 'contain' : slide.background?.fit === 'fill' ? 'fill' : 'cover';
 
   // Canvas background memory tracking (restores settings when turning back on or switching modes)
   const lastColorRef = useRef<string>(bgType === 'color' && bgValue !== 'transparent' ? bgValue : defaultThemeBgColor);
   const lastGradientRef = useRef<string>(bgType === 'gradient' ? bgValue : 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)');
   const lastImageRef = useRef<string>(bgType === 'image' ? bgValue : '');
   const lastVideoRef = useRef<string>(bgType === 'video' ? bgValue : '');
+  /* Each media kind remembers its own fill, the way the Media panel does, so
+     a stretch set on a clip is not carried onto the picture that replaces it. */
+  const lastImageFitRef = useRef<'cover' | 'contain' | 'fill'>(bgType === 'image' ? currentBgFit : 'cover');
+  const lastVideoFitRef = useRef<'cover' | 'contain' | 'fill'>(bgType === 'video' ? currentBgFit : 'cover');
   const lastNonAlphaModeRef = useRef<'color' | 'gradient' | 'image' | 'video'>(
     bgType === 'gradient' ? 'gradient' : bgType === 'image' ? 'image' : bgType === 'video' ? 'video' : 'color',
   );
@@ -813,11 +819,13 @@ export function SlideEditorRightSidebar({
     } else if (bgType === 'image') {
       lastImageRef.current = bgValue;
       lastNonAlphaModeRef.current = 'image';
+      if (slide.background?.fit) lastImageFitRef.current = currentBgFit;
     } else if (bgType === 'video') {
       lastVideoRef.current = bgValue;
       lastNonAlphaModeRef.current = 'video';
+      if (slide.background?.fit) lastVideoFitRef.current = currentBgFit;
     }
-  }, [bgType, bgValue]);
+  }, [bgType, bgValue, slide.background?.fit, currentBgFit]);
 
   // Shape and vector fill & border color memory tracking
   const lastFillColorMap = useRef<Record<string, string>>({});
@@ -1124,7 +1132,7 @@ export function SlideEditorRightSidebar({
       window.alert(imported.error);
       return;
     }
-    onUpdateSlide({ background: { type: 'image', value: imported.url } });
+    onUpdateSlide({ background: { type: 'image', value: imported.url, fit: lastImageFitRef.current } });
   };
 
   /* A clip is not resized — it is filed in the media library as it is and the
@@ -1139,7 +1147,7 @@ export function SlideEditorRightSidebar({
       return;
     }
     lastVideoRef.current = imported.url;
-    onUpdateSlide({ background: { type: 'video', value: imported.url } });
+    onUpdateSlide({ background: { type: 'video', value: imported.url, fit: lastVideoFitRef.current } });
   };
 
   const bgInfo = parseBackgroundInfo(bgValue, undefined);
@@ -1243,9 +1251,9 @@ export function SlideEditorRightSidebar({
                           if (mode === 'gradient') {
                             onUpdateSlide({ background: { type: 'gradient', value: lastGradientRef.current || 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)' } });
                           } else if (mode === 'image') {
-                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '' } });
+                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '', fit: lastImageFitRef.current } });
                           } else if (mode === 'video') {
-                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '' } });
+                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '', fit: lastVideoFitRef.current } });
                           } else {
                             onUpdateSlide({ background: { type: 'color', value: lastColorRef.current || '#18181b' } });
                           }
@@ -1268,9 +1276,9 @@ export function SlideEditorRightSidebar({
                           } else if (type === 'gradient') {
                             onUpdateSlide({ background: { type: 'gradient', value: lastGradientRef.current || 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)' } });
                           } else if (type === 'image') {
-                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '' } });
+                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '', fit: lastImageFitRef.current } });
                           } else if (type === 'video') {
-                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '' } });
+                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '', fit: lastVideoFitRef.current } });
                           }
                         }}
                         className={`studio-segmented-tab ${
@@ -1285,6 +1293,41 @@ export function SlideEditorRightSidebar({
                       </button>
                     ))}
                   </div>
+
+                  {/* Fill for a picture or clip background. The board paints
+                      'cover' when no choice is stored, so a clip that filled
+                      the frame before this control existed looks unchanged. */}
+                  {(bgType === 'image' || bgType === 'video') && bgValue !== 'transparent' && (
+                    <div className="studio-field-box">
+                      <span className="studio-slider-name">{t('slideEditor.sidebar.fitMode')}</span>
+                      <div className="studio-segmented-pill">
+                        {(['cover', 'contain', 'fill'] as const).map((fit) => {
+                          const on = currentBgFit === fit;
+                          return (
+                            <button
+                              key={fit}
+                              type="button"
+                              onClick={() => {
+                                if (bgType === 'image') lastImageFitRef.current = fit;
+                                if (bgType === 'video') lastVideoFitRef.current = fit;
+                                onUpdateSlide({
+                                  background: { ...(slide.background as SlideBackground), fit },
+                                });
+                              }}
+                              className={`studio-segmented-tab ${on ? 'active' : ''}`}
+                              style={{ fontSize: 11 }}
+                            >
+                              {fit === 'contain'
+                                ? t('theme.fit.contain')
+                                : fit === 'fill'
+                                ? t('theme.fit.stretch')
+                                : t('theme.fit.cover')}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Solid Color Picker with Selectable/Copyable Hex */}
                   {bgType === 'color' && bgValue !== 'transparent' && (

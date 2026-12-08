@@ -179,6 +179,11 @@ export interface StandbyMedia {
 export interface SlideBackground {
   type: 'color' | 'gradient' | 'image' | 'video' | 'transparent';
   value: string;
+  /* Pictures and clips only: how the source fills the board. Absent is
+     'cover', which is how every slide built before the choice existed
+     renders. Read by the editor canvas, the projected board and every
+     thumbnail, so the three cannot disagree. */
+  fit?: 'cover' | 'contain' | 'fill';
   overlayColor?: string;
   overlayOpacity?: number;
 }
