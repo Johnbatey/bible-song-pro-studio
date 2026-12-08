@@ -840,6 +840,10 @@ export function SongsPanel() {
               <div
                 key={song.id}
                 ref={(el) => { songItemRefs.current[song.id] = el; }}
+                /* What a sync landed on, stated by the row rather than read off
+                   its colours — the same way a Bible row says where the dock is. */
+                data-song-id={song.id}
+                data-selected={isSelected ? 'true' : 'false'}
                 draggable={!isSelectMode}
                 onDragStart={(e) => {
                   if (isSelectMode) return;

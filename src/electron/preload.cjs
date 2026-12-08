@@ -364,6 +364,19 @@ contextBridge.exposeInMainWorld('BSP', {
     closePopout: (id) => ipcRenderer.invoke('dock:closePopout', { id }),
     focusPopout: (id) => ipcRenderer.invoke('dock:focusPopout', { id }),
     listPopouts: () => ipcRenderer.invoke('dock:listPopouts'),
+    /* bsp:sync-song is a window event as well, so a Queue or Songs dock in a
+       window of its own could not move the panel in another. Same hop as the
+       Bible's — see utils/song-sync.ts and hooks/useSongSyncBridge.ts. */
+    relaySongSync: (detail) => {
+      if (detail && (detail.songId || detail.songTitle || detail.text)) {
+        ipcRenderer.send('song:sync', detail);
+      }
+    },
+    onSongSync: (cb) => {
+      const handler = (_event, detail) => cb(detail);
+      ipcRenderer.on('song:sync-remote', handler);
+      return () => ipcRenderer.removeListener('song:sync-remote', handler);
+    },
     onPopoutsChanged: (cb) => {
       const handler = (_, ids) => cb(ids);
       ipcRenderer.on('dock:popouts', handler);

@@ -3171,6 +3171,19 @@ app.whenReady().then(async () => {
     }
   });
 
+  /* bsp:sync-song is the same story: a Queue click takes the Songs panel with
+     it, and once either dock is in a window of its own the click stops at the
+     boundary. Relayed the way the Bible move is. */
+  ipcMain.on('song:sync', (event, detail) => {
+    if (!detail || typeof detail !== 'object') return;
+    if (!detail.songId && !detail.songTitle && !detail.text) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('song:sync-remote', detail);
+      }
+    }
+  });
+
   /* And the saved arrangements, whenever one is added, renamed, deleted or
      switched to. Only id and name travel — the layout tree is the renderer's
      business and would be dead weight on this side. */

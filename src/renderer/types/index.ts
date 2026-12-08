@@ -1189,6 +1189,10 @@ declare global {
         focusPopout: (id: string) => Promise<{ ok: boolean }>;
         listPopouts: () => Promise<string[]>;
         onPopoutsChanged: (cb: (ids: string[]) => void) => () => void;
+        /** Hands a song move to the other windows; the panel's own event is per window. */
+        relaySongSync: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void;
+        /** A song move asked for in another window, to be dispatched here. */
+        onSongSync: (cb: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void) => () => void;
       };
       /** Keep the native app menu in the same UI locale as the renderer. */
       i18n?: {

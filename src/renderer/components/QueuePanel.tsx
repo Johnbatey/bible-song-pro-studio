@@ -7,6 +7,7 @@ import type { QueueItem, Song, Scene } from '../types';
 import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE } from '../utils/fxDefaults';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
 import { requestBibleSync } from '../utils/bible-sync';
+import { requestSongSync } from '../utils/song-sync';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
 
@@ -28,17 +29,15 @@ function syncQueueItemToPanel(item: QueueItem) {
   } else if (item.type === 'song' || item.scene?.type === 'song') {
     const rawSongId = item.songId || (item.scene?.id?.startsWith('song-') ? item.scene.id.split('-')[1] : undefined);
     const songTitle = item.scene?.name?.split(' - ')[0] || item.reference?.split(' · ')[0] || '';
-    window.dispatchEvent(
-      new CustomEvent('bsp:sync-song', {
-        detail: {
-          songId: rawSongId,
-          slideId: item.slideId,
-          linesPerSlide: item.linesPerSlide,
-          songTitle,
-          text: item.text,
-        },
-      })
-    );
+    /* Through the shared request, so a Queue or Songs dock in a window of its
+       own still moves the panel — the event alone stops at the boundary. */
+    requestSongSync({
+      songId: rawSongId,
+      slideId: item.slideId,
+      linesPerSlide: item.linesPerSlide,
+      songTitle,
+      text: item.text,
+    });
   } else if (item.type === 'ticker' || item.type === 'nursery' || item.type === 'slide' || item.alertConfig) {
     window.dispatchEvent(
       new CustomEvent('bsp:sync-message', {
