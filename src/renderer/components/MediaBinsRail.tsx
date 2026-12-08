@@ -487,46 +487,63 @@ export function MediaBinsRail({
         )}
 
         {/* Pinned. Whatever the list does above it, the way to add a bin is at
-            the foot of the rail and always in the same place. */}
+            the foot of the rail and always in the same place — and since the
+            rows carry no buttons, the line underneath says where their actions
+            went. A new operator should not have to guess.
+
+            The hint sits in the footer rather than over the list so it costs
+            no rows and stays out of the way once it has been read. */}
         <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
             marginTop: 6,
             paddingTop: 6,
-            paddingLeft: 6,
             borderTop: '1px solid var(--border-primary)',
             flexShrink: 0,
           }}
         >
-          <span
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 6 }}>
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: 'var(--ls-caps)',
+                textTransform: 'uppercase',
+                color: 'var(--text-dim)',
+              }}
+            >
+              Folders
+            </span>
+            <button
+              type="button"
+              title="New folder"
+              onClick={() => setNewFolderName((draft) => (draft === null ? '' : null))}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-dim)',
+                cursor: 'pointer',
+                fontSize: 14,
+                lineHeight: 1,
+                padding: '0 3px',
+              }}
+            >
+              +
+            </button>
+          </div>
+          <div
             style={{
-              fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: 'var(--ls-caps)',
-              textTransform: 'uppercase',
-              color: 'var(--text-dim)',
+              paddingLeft: 6,
+              paddingTop: 1,
+              fontSize: 9,
+              lineHeight: 1.35,
+              color: 'var(--text-mute)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
           >
-            Folders
-          </span>
-          <button
-            type="button"
-            title="New folder"
-            onClick={() => setNewFolderName((draft) => (draft === null ? '' : null))}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-dim)',
-              cursor: 'pointer',
-              fontSize: 14,
-              lineHeight: 1,
-              padding: '0 3px',
-            }}
-          >
-            +
-          </button>
+            Right-click: rename or remove
+          </div>
         </div>
       </div>
 
