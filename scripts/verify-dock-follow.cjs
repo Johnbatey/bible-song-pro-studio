@@ -42,7 +42,10 @@
        panel that was popped out into a window of its own. The dock move is a
        window event, so neither works without the relay between windows — and
        when a dock is popped out its panel is closed in this window, which is
-       what leaves the click nowhere else to land.
+       what leaves the click nowhere else to land;
+     - and the same for songs, which had the same leak: a Queue click takes the
+       Songs panel with it, so a popped-out Queue has to move the Songs panel
+       here, and a popped-out Songs panel has to follow a click made here.
 
    Run: npm run verify:dock-follow   (builds the renderer first)
 
@@ -64,6 +67,41 @@ if (!fs.existsSync(path.join(ROOT, 'dist/index.html'))) {
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-dock-follow-'));
 app.setPath('userData', profile);
+
+/* Two songs in the library before the app opens, because the song half of this
+   needs a Queue item it can click and a panel that can be parked elsewhere
+   first. They go in through the profile's own saved state — the file the real
+   store loads — rather than through a fake bridge, so everything after this is
+   the shipped code path. */
+const SEED_SING = 'seed-amazing-grace';
+const SEED_OTHER = 'seed-how-great';
+fs.writeFileSync(
+  path.join(profile, 'app-state.json'),
+  JSON.stringify({
+    state: {
+      songs: [
+        {
+          id: SEED_SING,
+          title: 'Amazing Grace (seed)',
+          artist: 'John Newton',
+          key: 'G',
+          slides: [{ id: 'seed-ag-1', label: 'Verse 1', text: 'Amazing grace how sweet the sound\nThat saved a wretch like me' }],
+          categories: ['Seed'],
+        },
+        {
+          id: SEED_OTHER,
+          title: 'How Great Thou Art (seed)',
+          artist: 'Carl Boberg',
+          key: 'Bb',
+          slides: [{ id: 'seed-hg-1', label: 'Verse 1', text: 'O Lord my God when I in awesome wonder\nConsider all the worlds Thy hands have made' }],
+          categories: ['Seed'],
+        },
+      ],
+    },
+    version: 3,
+  }),
+  'utf8',
+);
 
 require(path.join(ROOT, 'src/electron/main.cjs'));
 
@@ -100,6 +138,7 @@ const DOCK_FOLLOW = 'Follow detections in Bible dock';
 const QUOTED_PROJECT = 'Project quoted matches';
 const BEST_MATCH = 'Best Match';
 const CANDIDATE_INDEX = 'Candidate Index';
+const QUEUE = 'Queue';
 
 /* The Bible panel is found by its own search box, and its block title is the
    chapter label ("Psalms 117"), so the panel's text is the dock's position.
@@ -216,8 +255,105 @@ const clickCloseMatch = (reference) => `(() => {
   return true;
 })()`;
 
+/* A song's row is where the Songs panel says which song it is on, and it says
+   it in attributes rather than in its highlight colour — the same bargain the
+   Bible rows make. */
+const songRowElement = (id) => `(() => Array.from(document.querySelectorAll('[data-song-id]'))
+  .find((el) => el.getAttribute('data-song-id') === ${JSON.stringify(id)}) || null)()`;
+
+const songsSelected = `(() => Array.from(document.querySelectorAll('[data-song-id]'))
+  .filter((el) => el.getAttribute('data-selected') === 'true')
+  .map((el) => el.getAttribute('data-song-id')))()`;
+
+const songsDrawn = `document.querySelectorAll('[data-song-id]').length`;
+
+const clickSongRow = (id) => `(() => {
+  const row = ${songRowElement(id)};
+  if (!row) return false;
+  row.click();
+  return true;
+})()`;
+
+/* The drag a Songs row starts is the one the Queue accepts: its own handler
+   fills a real DataTransfer with the item it would carry, so the queue entry is
+   the app's, not a shape written here. The handle is kept on the page because
+   the drop happens after the Queue tab has been brought to the front. */
+const startSongDrag = (id) => `(() => {
+  const row = ${songRowElement(id)};
+  if (!row) return null;
+  const data = new DataTransfer();
+  window.__bspSongDrag = data;
+  row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: data }));
+  return data.getData('application/bsp-queue-item') || null;
+})()`;
+
+/* The Queue panel draws no block title — its header is tools only — so it is
+   found by the one button only it has, and its rows by the attribute they
+   carry. The panel is the outer block, whatever it is titled. */
+const QUEUE_PANEL = `(() => {
+  const button = Array.from(document.querySelectorAll('.blk button'))
+    .find((el) => (el.getAttribute('title') || '') === 'Service Setlists & Schedules');
+  return button ? button.closest('.blk') : null;
+})()`;
+
+const queueRows = `Array.from(document.querySelectorAll('[data-queue-row]'))`;
+
+const queueDropArea = `(() => {
+  const block = ${QUEUE_PANEL};
+  if (!block) return null;
+  return Array.from(block.querySelectorAll('div')).find((el) =>
+    (el.style.borderStyle || '').includes('dashed') || (el.style.border || '').includes('dashed')) || null;
+})()`;
+
+/* The carry is a string, so the same item can be dropped in whichever window
+   is showing a Queue — the one that made it or a popped-out one, which starts
+   empty because the queue is that window's own state. */
+const dropSongInto = (json) => `(() => {
+  const target = ${queueDropArea};
+  if (!target) return false;
+  const data = new DataTransfer();
+  data.setData('application/bsp-queue-item', ${JSON.stringify(json)});
+  target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+  target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data }));
+  return true;
+})()`;
+
+/* A queue row is taken by pressing it — the row's own pointer handler projects
+   the item and, with it, asks the Songs panel to show the song. The target is
+   the deepest element holding the reference that is not inside a button, so the
+   press is the one an operator makes on the row rather than on a control. */
+const clickQueueRow = (needle) => `(() => {
+  const row = ${queueRows}.find((el) => (el.textContent || '').includes(${JSON.stringify(needle)}));
+  if (!row) return false;
+  row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }));
+  window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+  return true;
+})()`;
+
+const queueHas = (needle) => `${queueRows}.some((el) => (el.textContent || '').includes(${JSON.stringify(needle)}))`;
+
+const queueDrawn = `Boolean(${QUEUE_PANEL})`;
+
+/* A branch that is tabbed behind another dock is in the layout and nowhere on
+   screen, so its panel is not drawn until its tab is taken. The press goes to
+   the tab's own element (`.dock-tab`, inside dockview's wrapper): the handler
+   that activates the panel lives on it, and an event dispatched on the wrapper
+   above it never reaches that handler. */
+const activateDock = (title) => `(() => {
+  const tab = Array.from(document.querySelectorAll('.dock-tab, .dv-tab'))
+    .find((el) => (el.textContent || '').trim() === ${JSON.stringify(title)});
+  if (!tab) return false;
+  tab.click();
+  return true;
+})()`;
+
+/* Escape with nothing in focus clears the program, which is what makes a queue
+   row pressable a second time: a row already on air is taken down, not sent. */
+const clearProgram = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`;
+
 /* Every dock sync the panel has sent, in order. */
 const SYNC_LOG = `(window.__bspSyncs || [])`;
+const SONG_SYNC_LOG = `(window.__bspSongSyncs || [])`;
 
 /* What the projector is showing, as main retains it for the display window and
    the browser output: the scene sent through display:sendState. Reading it is
@@ -308,7 +444,9 @@ async function main() {
      stayed because nothing was sent or in spite of a sync. */
   await read(op, `(() => {
     window.__bspSyncs = [];
+    window.__bspSongSyncs = [];
     window.addEventListener('bsp:sync-bible', (event) => window.__bspSyncs.push(event.detail));
+    window.addEventListener('bsp:sync-song', (event) => window.__bspSongSyncs.push(event.detail));
     return true;
   })()`);
 
@@ -602,7 +740,141 @@ async function main() {
       : 'no best match here to click',
   );
 
+  /* ---------------------------------------------------------------------
+     The song half. A Queue press takes the Songs panel with it, and that move
+     was a window event too, so it had the same leak: with either dock in a
+     window of its own, the panel that would answer was somewhere else.
+     --------------------------------------------------------------------- */
+  const songsTabbed = await read(op, activateDock('Songs'));
+  const seededSongs = await until(() => read(op, songsDrawn), 20000);
+  check(
+    'the Songs dock lists the library',
+    Boolean(songsTabbed && Number(seededSongs) >= 2),
+    `${seededSongs} song row(s)`,
+  );
+
+  const draggedJson = await read(op, startSongDrag(SEED_OTHER));
+  const carried = draggedJson ? JSON.parse(draggedJson) : null;
+  const queueTitle = carried?.reference || carried?.scene?.name || null;
+  if (!carried || !queueTitle) throw new Error('the Songs row carried nothing to queue, so there is no song to click');
+
+  await read(op, activateDock(QUEUE));
+  const queueTabbed = await until(() => read(op, queueDrawn), 15000);
+  const dropped = queueTabbed ? await read(op, dropSongInto(draggedJson)) : false;
+  const queued = await until(() => read(op, queueHas(queueTitle)), 15000);
+  const queueText = await read(op, `(() => {
+    const block = ${QUEUE_PANEL};
+    return block ? (block.innerText || '').slice(0, 220).replace(/\\n+/g, ' | ') : 'no queue panel';
+  })()`);
+  check(
+    'a song dragged out of the library lands in the Queue',
+    Boolean(dropped && queued),
+    `${dropped ? 'drop accepted' : 'no drop area found'} for ${queueTitle} — ${queueText}`,
+  );
+  if (!queued) throw new Error(`the Queue never took ${queueTitle}, so there is nothing to press`);
+
+  /* Parked on the other song, so the Queue's move is a move. */
+  await read(op, activateDock('Songs'));
+  const parkedOnSing = await until(async () => {
+    if (!(await read(op, songRowElement(SEED_SING)))) return null;
+    await read(op, clickSongRow(SEED_SING));
+    const selected = await read(op, songsSelected).catch(() => []);
+    return selected.length === 1 && selected[0] === SEED_SING ? selected : null;
+  }, 12000, 250);
+  check(
+    'the Songs panel is on another song before the Queue is pressed',
+    Boolean(parkedOnSing),
+    parkedOnSing ? `on ${SEED_SING}` : 'could not park it there',
+  );
+
+  const poppedQueue = await read(op, `window.BSP.dock.popOut('queue')`).catch(() => null);
+  const queueWindow = await until(async () => {
+    const win = BrowserWindow.getAllWindows().find(
+      (candidate) =>
+        !candidate.isDestroyed() && /dock-popout\.html\?dock=queue/.test(candidate.webContents.getURL()),
+    );
+    if (!win || win.webContents.isLoading()) return null;
+    return (await read(win, queueDrawn).catch(() => false)) ? win : null;
+  }, 25000, 300);
+  check(
+    'a popped-out Queue opens in its own window',
+    Boolean(poppedQueue && poppedQueue.ok && queueWindow),
+    queueWindow ? 'popout is drawing the Queue' : 'no Queue popout window',
+  );
+
+  const droppedThere = queueWindow ? await read(queueWindow, dropSongInto(draggedJson)) : false;
+  const queuedThere = await until(() => read(queueWindow, queueHas(queueTitle)).catch(() => false), 15000);
+  check(
+    'the popped-out Queue takes the song it is given',
+    Boolean(droppedThere && queuedThere),
+    droppedThere ? `${queueTitle} is on the popout's queue` : 'the popout has no drop area',
+  );
+
+  const pressedInQueue = queueWindow ? await read(queueWindow, clickQueueRow(queueTitle)) : false;
+  const songsFollowed = await until(async () => {
+    const selected = await read(op, songsSelected).catch(() => []);
+    return selected.includes(SEED_OTHER) ? selected : null;
+  }, 12000);
+  const songsStillOn = songsFollowed ? null : await read(op, songsSelected).catch(() => []);
+  check(
+    'a click in a popped-out Queue moves the Songs panel in this window',
+    Boolean(pressedInQueue && songsFollowed),
+    pressedInQueue
+      ? `${queueTitle} -> ${songsFollowed ? `Songs on ${SEED_OTHER}` : `no move; Songs on ${songsStillOn.join(', ') || 'nothing'}`}`
+      : `no queue row to press for ${queueTitle}`,
+  );
+
+  /* And back the other way: the Songs panel is the one in another window, and
+     the queue press is made here. */
+  await read(op, `window.BSP.dock.closePopout('queue')`).catch(() => null);
+  await read(op, activateDock(QUEUE));
+  const queueBackHere = await until(() => read(op, queueDrawn), 25000, 300);
+  check('the popped-out Queue comes back into this window', Boolean(queueBackHere));
+
+  const poppedSongs = await read(op, `window.BSP.dock.popOut('songs')`).catch(() => null);
+  const songsWindow = await until(async () => {
+    const win = BrowserWindow.getAllWindows().find(
+      (candidate) =>
+        !candidate.isDestroyed() && /dock-popout\.html\?dock=songs/.test(candidate.webContents.getURL()),
+    );
+    if (!win || win.webContents.isLoading()) return null;
+    return (await read(win, songsDrawn).catch(() => 0)) >= 2 ? win : null;
+  }, 25000, 300);
+  check(
+    'a popped-out Songs dock opens in its own window',
+    Boolean(poppedSongs && poppedSongs.ok && songsWindow),
+    songsWindow ? 'popout is drawing the library' : 'no Songs popout window',
+  );
+
+  const songsLeftHere = await until(async () => (await read(op, songsDrawn).catch(() => 0)) === 0, 10000);
+  check(
+    'the Songs panel is no longer drawn in this window',
+    Boolean(songsLeftHere),
+    songsLeftHere ? 'only the popout shows it' : 'still drawn here, so a local move would not prove the relay',
+  );
+
+  const nothingInPopout = songsWindow ? await read(songsWindow, songsSelected).catch(() => []) : [];
+  /* A row already on air is taken down rather than sent again, so the press
+     below needs the program clear — Escape with nothing in focus, as an
+     operator would. */
+  await read(op, clearProgram);
+  await read(op, activateDock(QUEUE));
+  const queueAgain = await until(() => read(op, queueDrawn), 15000);
+  const pressedHere = queueAgain ? await read(op, clickQueueRow(queueTitle)) : false;
+  const followedInPopout = await until(async () => {
+    const selected = await read(songsWindow, songsSelected).catch(() => []);
+    return selected.includes(SEED_OTHER) ? selected : null;
+  }, 12000);
+  check(
+    "a click in this window's Queue moves the popped-out Songs panel",
+    Boolean(pressedHere && !nothingInPopout.includes(SEED_OTHER) && followedInPopout),
+    pressedHere
+      ? `${queueTitle} -> ${followedInPopout ? `Songs popout on ${SEED_OTHER}` : `no move; popout Songs on ${nothingInPopout.join(', ') || 'nothing'}`}`
+      : `no queue row to press for ${queueTitle}`,
+  );
+
   console.log(`  info dock syncs sent: ${(await read(op, SYNC_LOG)).map(syncRef).join(', ')}`);
+  console.log(`  info song syncs sent: ${(await read(op, SONG_SYNC_LOG)).map((detail) => `${detail.songTitle || detail.songId || '?'}`).join(', ') || 'none'}`);
 
   if (failures.length) {
     console.log(`dock-follow: ${failures.length} failed`);
