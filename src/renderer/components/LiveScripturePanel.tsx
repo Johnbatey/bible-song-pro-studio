@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHandle, type AudioDspOptions } from '../services/audio-capture';
+import { createLiveAudioPump } from '../services/live-audio-pump';
+import { createDetectionGate } from '../services/detection-gate';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
 import { requestBibleSync } from '../utils/bible-sync';
 import { WordStudyCard } from './WordStudyCard';
@@ -118,9 +120,6 @@ export function LiveScripturePanel() {
     retainedDetections: [],
     retainedAt: 0,
   });
-  const localBufferRef = useRef<Float32Array[]>([]);
-  const localSamplesRef = useRef(0);
-  const localBusyRef = useRef(false);
   const finalTranscriptRef = useRef('');
   const interimTranscriptRef = useRef('');
   const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,6 +133,36 @@ export function LiveScripturePanel() {
   const sermonLanguageRef = useRef<string>('auto');
   const startLiveRef = useRef<(dspOverride?: AudioDspOptions) => Promise<void>>(() => Promise.resolve());
   const stopLiveRef = useRef<() => void>(() => {});
+  /* The pump and the gate are built once, outside the render, and reach the
+     component's own functions through refs: they outlive every render and must
+     not be re-created on one. */
+  const handleTranscriptRef = useRef<(text: string, isFinal: boolean) => void>(() => {});
+  const detectFromTextRef = useRef<(text: string, isFinal: boolean) => Promise<void>>(async () => {});
+  const pumpRef = useRef<ReturnType<typeof createLiveAudioPump> | null>(null);
+  if (!pumpRef.current) {
+    pumpRef.current = createLiveAudioPump({
+      sampleRate: STT_SAMPLE_RATE,
+      chunkSeconds: LOCAL_CHUNK_SECONDS,
+      run: async (audio) => {
+        try {
+          const result = await window.BSP?.ai?.transcribe({
+            audioData: audio,
+            language: sermonLanguageRef.current,
+          });
+          if (result?.ok && result.text?.trim()) handleTranscriptRef.current(result.text.trim(), true);
+          else if (result && !result.ok) reportFault(result.error || 'Local transcription failed');
+        } catch (err) {
+          reportFault(err instanceof Error ? err.message : String(err));
+        }
+      },
+    });
+  }
+  const detectionGateRef = useRef<ReturnType<typeof createDetectionGate> | null>(null);
+  if (!detectionGateRef.current) {
+    detectionGateRef.current = createDetectionGate({
+      run: (text, isFinal) => detectFromTextRef.current(text, isFinal),
+    });
+  }
 
   useEffect(() => {
     refreshInputs();
@@ -271,6 +300,7 @@ export function LiveScripturePanel() {
       : `${finalTranscriptRef.current.split(/\s+/).slice(-6).join(' ')} ${interimTranscriptRef.current}`.trim();
     scheduleDetection(activeUtterance, isFinal);
   }
+  handleTranscriptRef.current = handleTranscript;
 
   function scheduleDetection(activeText: string, isFinal: boolean) {
     if (detectTimerRef.current) clearTimeout(detectTimerRef.current);
@@ -280,7 +310,10 @@ export function LiveScripturePanel() {
     const rollingText = words.slice(-DETECT_WINDOW_WORDS).join(' ');
     if (!rollingText || (!isFinal && rollingText.split(/\s+/).length < 2)) return;
     // Direct references in interim streams are evaluated with minimal delay (60ms)
-    detectTimerRef.current = setTimeout(() => detectFromText(rollingText, isFinal), isFinal ? 0 : DETECT_DEBOUNCE_MS);
+    detectTimerRef.current = setTimeout(
+      () => detectionGateRef.current?.request(rollingText, isFinal),
+      isFinal ? 0 : DETECT_DEBOUNCE_MS,
+    );
   }
 
   async function detectFromText(text: string, isFinal: boolean) {
@@ -463,38 +496,12 @@ export function LiveScripturePanel() {
     }
   }
 
-  /** Local engine: batch ~1.5s of audio, then run one Whisper/Moonshine pass over it. */
-  async function flushLocalBuffer() {
-    if (localBusyRef.current || localBufferRef.current.length === 0) return;
-    localBusyRef.current = true;
-    const chunks = localBufferRef.current;
-    const total = localSamplesRef.current;
-    localBufferRef.current = [];
-    localSamplesRef.current = 0;
-
-    const merged = new Float32Array(total);
-    let offset = 0;
-    chunks.forEach((chunk) => { merged.set(chunk, offset); offset += chunk.length; });
-
-    try {
-      const result = await window.BSP?.ai?.transcribe({
-        audioData: merged,
-        language: sermonLanguageRef.current,
-      });
-      if (result?.ok && result.text?.trim()) handleTranscript(result.text.trim(), true);
-      else if (result && !result.ok) reportFault(result.error || 'Local transcription failed');
-    } catch (err) {
-      reportFault(err instanceof Error ? err.message : String(err));
-    } finally {
-      localBusyRef.current = false;
-    }
-  }
+  detectFromTextRef.current = detectFromText;
 
   function teardownCapture() {
     captureRef.current?.stop();
     captureRef.current = null;
-    localBufferRef.current = [];
-    localSamplesRef.current = 0;
+    pumpRef.current?.reset();
     setLive({
       meter: {
         level: 0,
@@ -582,9 +589,7 @@ export function LiveScripturePanel() {
           if (engineRef.current === 'deepgram') {
             window.BSP?.stt?.sendAudio(toPcm16Buffer(frames));
           } else {
-            localBufferRef.current.push(frames);
-            localSamplesRef.current += frames.length;
-            if (localSamplesRef.current >= STT_SAMPLE_RATE * LOCAL_CHUNK_SECONDS) flushLocalBuffer();
+            pumpRef.current?.push(frames);
           }
         },
         onError: (err) => reportFault(err.message),
