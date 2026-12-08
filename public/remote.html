@@ -829,9 +829,15 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   function saveCrewToken(value) {
     try { localStorage.setItem(CREW_TOKEN, value); } catch { /* storage off */ }
   }
-  /* What this page presents. The invite is the fallback for the load that came
-     from the barcode; the cookie the server set covers the page either way. */
-  let CREDENTIAL = storedCrewToken() || TOKEN;
+  /* What this page presents. A token in the link is the newest thing the
+     operator has — a code just scanned, or the desk's own launch link — so it
+     is what this load presents; the credential kept from an earlier pairing
+     answers only a load that arrived without one. The other way round, a phone
+     whose credential the desk has revoked kept presenting that dead key and
+     every request answered 401, so a freshly scanned code could not get it
+     back: the page stayed locked with no way forward but clearing site data.
+     The cookie the server set covers the page either way. */
+  let CREDENTIAL = TOKEN || storedCrewToken();
   const API_BASE = window.location.origin;
 
   const $ = (id) => document.getElementById(id);
