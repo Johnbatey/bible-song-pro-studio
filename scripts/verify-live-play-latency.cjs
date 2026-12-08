@@ -112,7 +112,7 @@ const passes = [];
 const control = [];
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, fn) => {
-  if (channel === 'ai:warmup' || channel === 'ai:dispose') {
+  if (channel === 'ai:warmup' || channel === 'ai:dispose' || channel === 'ai:setLocalModel' || channel === 'ai:setEngine') {
     return handle(channel, async (event, payload) => {
       const entry = { channel, at: Date.now(), payload: payload || null };
       const result = await fn(event, payload);
@@ -237,6 +237,14 @@ const CLICK_STOP = `(() => {
   if (!button) return false;
   button.click();
   return true;
+})()`;
+
+/* The panel sets isActive once startAudioCapture has resolved, so this is the
+   moment the microphone is really open. On a cold Play the model load happens
+   before it, and the verse must not be spoken into a closed microphone. */
+const MIC_LIVE = `(() => {
+  const s = window.__BSP_TEST__.store.getState().liveScripture;
+  return Boolean(s.isActive) && Boolean(s.meter && s.meter.isMonitoring);
 })()`;
 
 /** Waits for the probe to record a first detected verse, and returns the probe. */
@@ -364,12 +372,15 @@ async function main() {
   /* ------------------------------------------------------------- warm Play */
   await read(op, CLEAR_PANEL);
   await read(op, PROBE);
+  const warmClickedAt = Date.now();
   const clicked = await read(op, CLICK_PLAY);
   check('Play is clicked', Boolean(clicked));
   if (!clicked) throw new Error('no Play button');
 
-  /* The verse starts just after the microphone opens, so the first pass hears
-     speech rather than the silence of the click itself. */
+  /* The verse starts when the microphone is open, so the first pass hears
+     speech rather than the silence between the click and the capture. */
+  const micOpenWarm = await until(() => read(op, MIC_LIVE), 45000);
+  console.log(`      microphone opened ${micOpenWarm ? `${Date.now() - warmClickedAt} ms after the click` : 'never'}`);
   const speaking = spawn('afplay', [spokenWav], { stdio: 'ignore' });
   if (FAKE) speaking.kill();
 
@@ -423,15 +434,50 @@ async function main() {
     await read(op, `window.BSP.ai.dispose({ engine: 'onnx' }).catch(() => null)`);
     const unloaded = await until(async () => !(await read(op, `window.BSP.ai.status().then((s) => Boolean(s && s.engines && s.engines.onnx && s.engines.onnx.ready)).catch(() => true)`)), 15000);
     check('the model can be disposed, so the next Play has to load it', Boolean(unloaded));
+    await read(op, `(() => {
+      window.__aiTransitions = [];
+      let last = '';
+      window.__aiWatch = window.setInterval(() => {
+        window.BSP.ai.status().then((s) => {
+          const onnx = s && s.engines && s.engines.onnx;
+          if (!onnx) return;
+          const now = onnx.warmupState + '/ready=' + onnx.ready + '/' + onnx.modelKey;
+          if (now !== last) {
+            last = now;
+            window.__aiTransitions.push({ at: Math.round(performance.now()), state: now });
+          }
+        }).catch(() => {});
+      }, 100);
+      return true;
+    })()`);
     await read(op, CLEAR_PANEL);
     await wait(250);
     await read(op, PROBE);
+    const coldClickedAt = Date.now();
     const clickedCold = await read(op, CLICK_PLAY);
     check('Play is clicked again', Boolean(clickedCold));
+    /* Play has to load the model here, so the verse waits for the microphone. */
+    const micOpenCold = await until(() => read(op, MIC_LIVE), 45000);
+    const coldMicMs = Date.now() - coldClickedAt;
+    console.log(`      microphone opened ${micOpenCold ? `${coldMicMs} ms after the cold click` : 'never'}`);
     const speakingCold = spawn('afplay', [spokenWav], { stdio: 'ignore' });
     if (FAKE) speakingCold.kill();
     coldProbe = await waitForResult(op, 60000);
     cold = report('cold Play', coldProbe);
+    if (coldProbe) coldProbe.micOpenMs = micOpenCold ? coldMicMs : null;
+    check(
+      'the cold Play really had to load the model',
+      Boolean(coldProbe && coldProbe.readyAtClick === false),
+      coldProbe ? (coldProbe.readyAtClick ? 'it was already loaded, so this was not a cold Play' : 'not loaded at the click') : 'no probe',
+    );
+    /* The regression found on this machine: after a dispose the warm-up
+       answered "already warm" over an empty pipeline, and every pass failed. */
+    check(
+      'a verse is heard after a cold Play',
+      Boolean(cold && cold.hit !== null),
+      cold ? `first detected verse at ${cold.hit} ms${coldProbe && coldProbe.micOpenMs ? `, microphone at ${coldProbe.micOpenMs} ms` : ''}` : 'no probe',
+    );
+    console.log(`      recogniser state changes: ${await read(op, `(() => { window.clearInterval(window.__aiWatch); return JSON.stringify(window.__aiTransitions || []); })()`)}`);
   }
 
   await read(op, CLICK_STOP).catch(() => {});
