@@ -304,11 +304,22 @@ async function refocusSearch(win) {
   return info;
 }
 
+/* An Electron main process does not leave on process.exit() alone: the app it
+   keeps alive outlives the call and the file carries on to the line after it.
+   That is how a run with checks to report still printed "all checks passed"
+   and exited 0, so the failures were only ever visible in the output. app.exit()
+   is the way out, as verify-crew-voice's finish() is. */
+function finish(code) {
+  try { app.exit(code); } catch { /* not running under Electron */ }
+  process.exit(code);
+}
+
 (async () => {
   const port = await findPort();
   if (!port) {
     console.error('Remote books FAILED: no server on 8942-8949 accepted this process\'s token.');
-    process.exit(1);
+    finish(1);
+    return;
   }
   console.log(`phone chips against the app's own server on port ${port}`);
 
@@ -508,11 +519,12 @@ async function refocusSearch(win) {
   fs.rmSync(userData, { recursive: true, force: true });
   if (failures.length) {
     console.error(`remote-books: ${failures.length} check(s) failed`);
-    process.exit(1);
+    finish(1);
+    return;
   }
   console.log('remote-books: all checks passed');
-  process.exit(0);
+  finish(0);
 })().catch((err) => {
   console.error('remote-books FAILED:', err?.message || err);
-  process.exit(1);
+  finish(1);
 });
