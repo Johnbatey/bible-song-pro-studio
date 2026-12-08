@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/useI18n';
 import type { QueueItem, Song, Scene } from '../types';
 import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE } from '../utils/fxDefaults';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
+import { requestBibleSync } from '../utils/bible-sync';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
 
@@ -22,11 +23,7 @@ function syncQueueItemToPanel(item: QueueItem) {
       const chapter = parseInt(match[2], 10);
       const verse = parseInt(match[3], 10);
       const version = item.scene?.content?.version || (item.reference.match(/\(([A-Z0-9_-]+)\)/)?.[1]);
-      window.dispatchEvent(
-        new CustomEvent('bsp:sync-bible', {
-          detail: { book, chapter, verse, version },
-        })
-      );
+      requestBibleSync({ book, chapter, verse, version });
     }
   } else if (item.type === 'song' || item.scene?.type === 'song') {
     const rawSongId = item.songId || (item.scene?.id?.startsWith('song-') ? item.scene.id.split('-')[1] : undefined);

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHandle, type AudioDspOptions } from '../services/audio-capture';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
+import { requestBibleSync } from '../utils/bible-sync';
 import { WordStudyCard } from './WordStudyCard';
 import { type, fontWeight, numeric } from '../styles/type';
 import { Block } from './Block';
@@ -708,16 +709,9 @@ export function LiveScripturePanel() {
       return;
     }
     lastSyncedRef.current = { key, at: now };
-    window.dispatchEvent(
-      new CustomEvent('bsp:sync-bible', {
-        detail: {
-          book: hit.book,
-          chapter: hit.chapter,
-          verse: hit.verse,
-          version: hit.version,
-        },
-      })
-    );
+    /* Through the shared request, so a dock in its own window still moves the
+       panel — the event alone stops at the window boundary. */
+    requestBibleSync({ book: hit.book, chapter: hit.chapter, verse: hit.verse, version: hit.version });
   }
 
   function extractVerses(res: unknown): Array<{ book: string; chapter: number; verse: number; text: string; version?: string; reference?: string }> {

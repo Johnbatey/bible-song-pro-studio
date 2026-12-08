@@ -124,6 +124,17 @@ contextBridge.exposeInMainWorld('BSP', {
     importFile: (payload) => ipcRenderer.invoke('bible:importFile', payload),
     deleteVersion: (payload) => ipcRenderer.invoke('bible:deleteVersion', payload),
     updateVersion: (payload) => ipcRenderer.invoke('bible:updateVersion', payload),
+    /* The dock move is a window event, so it stops at the window that asked.
+       These two are the hop that carries it to the windows showing another
+       dock — see utils/bible-sync.ts and hooks/useBibleSyncBridge.ts. */
+    relaySync: (detail) => {
+      if (detail && detail.book && detail.chapter) ipcRenderer.send('bible:sync', detail);
+    },
+    onSync: (cb) => {
+      const handler = (_event, detail) => cb(detail);
+      ipcRenderer.on('bible:sync-remote', handler);
+      return () => ipcRenderer.removeListener('bible:sync-remote', handler);
+    },
   },
 
   verse: {

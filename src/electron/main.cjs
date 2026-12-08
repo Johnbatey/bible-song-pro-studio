@@ -3157,6 +3157,20 @@ app.whenReady().then(async () => {
     }
   });
 
+  /* bsp:sync-bible is a window event, so a Live or Queue dock popped out into
+     its own window could not move the Bible panel in another one — the click
+     went nowhere. The window that asked relays the same detail here and it is
+     handed to every other window, which dispatches the event locally; the
+     panel does not care which window asked. */
+  ipcMain.on('bible:sync', (event, detail) => {
+    if (!detail || typeof detail.book !== 'string' || !detail.chapter) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('bible:sync-remote', detail);
+      }
+    }
+  });
+
   /* And the saved arrangements, whenever one is added, renamed, deleted or
      switched to. Only id and name travel — the layout tree is the renderer's
      business and would be dead weight on this side. */

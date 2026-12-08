@@ -18,6 +18,7 @@ import { useBroadcastSync } from './hooks/useBroadcastSync';
 import { useStageSync } from './hooks/useStageSync';
 import { useOutputNotices } from './hooks/useOutputNotices';
 import { useStoreSync } from './hooks/useStoreSync';
+import { useBibleSyncBridge } from './hooks/useBibleSyncBridge';
 import { refreshMediaLibrary } from './hooks/useMediaLibrary';
 /* Flattening for the browser display lives in its own module: it is pure, it
    is the only description of what that page shows, and a check can call it
@@ -345,6 +346,8 @@ export function App() {
   // Tells the desk when a monitor unplug takes an output down, and when it returns.
   useOutputNotices();
   useStoreSync();
+  // Carries a dock move asked for in a popped-out window into this one's panel.
+  useBibleSyncBridge();
 
   useEffect(() => {
     if (!window.BSP?.display?.sendState) return;

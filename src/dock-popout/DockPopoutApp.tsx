@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DOCKS, DOCK_COMPONENTS, getDockTitle, type DockId } from '../renderer/components/dock/docks';
 import { useAppStore } from '../renderer/stores/appStore';
 import { useStoreSync } from '../renderer/hooks/useStoreSync';
+import { useBibleSyncBridge } from '../renderer/hooks/useBibleSyncBridge';
 import { createPortal } from 'react-dom';
 
 function dockIdFromUrl(): DockId | null {
@@ -16,6 +17,8 @@ export function DockPopoutApp() {
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
   const burgerBtnRef = useRef<HTMLButtonElement | null>(null);
   useStoreSync();
+  // A Bible panel can live in a popped-out dock too, so this window listens.
+  useBibleSyncBridge();
 
   useEffect(() => {
     const mode = uiThemeMode || 'dark';

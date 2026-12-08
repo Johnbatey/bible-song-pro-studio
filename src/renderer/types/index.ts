@@ -1003,6 +1003,10 @@ declare global {
         deleteVersion: (payload: { versionId: string } | string) => Promise<{ ok: boolean; error?: string; versionId?: string; removedUserCopyOnly?: boolean }>;
         /** Label only: the id every saved scene resolves through is untouched. */
         updateVersion: (payload: { versionId: string; name?: string; abbreviation?: string }) => Promise<{ ok: boolean; versions?: BibleVersion[]; error?: string }>;
+        /** Hands a dock move to the other windows; the panel's own event is per window. */
+        relaySync: (detail: { book?: string; chapter?: number; verse?: number; version?: string }) => void;
+        /** A dock move asked for in another window, to be dispatched here. */
+        onSync: (cb: (detail: { book?: string; chapter?: number; verse?: number; version?: string }) => void) => () => void;
       };
 
       verse: {
