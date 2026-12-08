@@ -437,6 +437,14 @@ export interface ProgramSurfaceState {
 interface ProgramSurfaceProps {
   state: ProgramSurfaceState;
   preview?: boolean;
+  /**
+   * This surface is the one the room hears. Exactly one surface may be, or the
+   * same clip arrives through two speakers a few milliseconds apart and reads
+   * as a doubled, hollow sound. The audience window owns it when it is open;
+   * otherwise the operator's Program pane does. Preview panes, thumbnails and
+   * theme previews never do.
+   */
+  audioOwner?: boolean;
   assetBaseUrl?: string;
   className?: string;
   isExternalDisplay?: boolean;
@@ -1005,8 +1013,13 @@ function useTickerPass(alert: Alert | null | undefined) {
  * every tick even though only the wrapper's transform had changed. Callers must
  * pass a stable `state` object for this to bite.
  */
-export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
+export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, audioOwner = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  /* What this surface's audio should be, as decided by ownership. The play
+     fallback mutes only to get past an autoplay block, then reads this to put
+     the element back to what the rule said — a fallback that lasted would
+     silence the one surface that is supposed to be heard. */
+  const shouldMuteRef = useRef(true);
   const [videoLoadError, setVideoLoadError] = useState(false);
   /* The logo screen holds the display: it paints the standby screen and none
      of the scene that was sent while it is up. Dropping the flattened scene
@@ -1104,11 +1117,13 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     if (!el) return;
     if (!transport || transport.playing) {
       void el.play().catch(() => {
-        // Fallback to muted playback if browser policies block unmuted autoplay
-        if (!el.muted) {
-          el.muted = true;
-          void el.play().catch(() => {});
-        }
+        // Fallback to muted playback if browser policies block unmuted autoplay,
+        // then restore what ownership asked for once it is running.
+        if (el.muted) return;
+        el.muted = true;
+        void el.play()
+          .then(() => { el.muted = shouldMuteRef.current; })
+          .catch(() => {});
       });
     } else {
       el.pause();
@@ -1132,15 +1147,28 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    el.muted = Boolean(
-      state.scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)
-    );
-    attachAudioOutputSink(el, preview ? state.settings?.audioCueDeviceId : state.settings?.audioOutputDeviceId);
+    /* A surface that is not the room's output is silent, whatever the scene
+       says: the clip is already being heard through the surface that is. The
+       one exception is a preview with its own cue device, which is a separate
+       output on purpose — the booth listening on headphones while the room
+       hears the programme. */
+    const sceneMuted = state.scene?.background?.muted;
+    const cueOwner = preview && Boolean(state.settings?.audioCueDeviceId);
+    /* Ownership decides first. A transport asked to unmute must not turn a copy
+       into a second audible element: only the owner consults the mute setting,
+       and every other copy is silent regardless of what that setting says. */
+    const shouldMute = Boolean((audioOwner || cueOwner) ? (sceneMuted ?? transport?.muted ?? false) : true);
+    shouldMuteRef.current = shouldMute;
+    el.muted = shouldMute;
+    if (!el.muted) {
+      attachAudioOutputSink(el, preview ? state.settings?.audioCueDeviceId : state.settings?.audioOutputDeviceId);
+    }
     const masterVol = (state.settings?.audioMasterVolume ?? 100) / 100;
     const transportVol = transport?.volume !== undefined ? transport.volume : 1.0;
     el.volume = Math.max(0, Math.min(1, masterVol * transportVol));
   }, [
     preview,
+    audioOwner,
     state.scene?.background?.muted,
     transport?.muted,
     transport?.volume,
@@ -1448,7 +1476,7 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
           <iframe
             key={`program-clip-${liveClip}`}
             className="program-surface-video"
-            src={youTubeEmbedSrc(visibleYouTubeId, Boolean(preview || transport?.muted || state.scene?.background?.muted))}
+            src={youTubeEmbedSrc(visibleYouTubeId, Boolean(!audioOwner || transport?.muted || state.scene?.background?.muted))}
             title="Motion Background Video"
             allow="autoplay; encrypted-media"
             style={{

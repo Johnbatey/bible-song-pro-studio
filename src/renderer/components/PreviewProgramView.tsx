@@ -84,18 +84,43 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
      zoom or pan tick — those only move the wrapper's transform. */
   const previewTransport = useAppStore((s) =>
     s.display.videoTransport.target === 'preview' ? s.display.videoTransport : null);
+  /* The programme's transport, when a clip is on air. */
+  const programTransport = useAppStore((s) =>
+    s.display.videoTransport.target === 'program' ? s.display.videoTransport : null);
+  /* With the audience window open, that window is what the room hears. These
+     panes are then silent copies of it. */
+  const isExternalDisplayActive = useAppStore((s) => s.display.isExternalDisplayActive);
   /* Preview deliberately does NOT carry blackout: it shows what is cued, and
      blackout is a statement about what is on air. It does follow the standby
      preference, so the two panes agree about the idle card. */
   const showStandbyBrand = useAppStore((s) => s.showStandbyBrand);
   const standbyMedia = useAppStore((s) => s.standbyMedia);
+  /* One clip, one playhead. When the cued pane is showing the same clip that is
+     on air, it follows the programme's transport instead of starting a copy of
+     its own: scrubbing in the media dock then moves the picture in both panes,
+     rather than one pane seeking while the other carries on from its own
+     playhead. Two playheads over one clip is what reads as a "double video". */
+  /* Compared by the clip's own file name, not by the stored path: the same clip
+     can be written once with a pinned origin and once without, and two strings
+     that name one file must still count as one clip. */
+  const clipKey = (scene: Scene | null | undefined) => {
+    const bg = scene?.background;
+    if (!bg || bg.type !== 'video' || !bg.mediaUrl) return null;
+    return bg.mediaUrl.split('/').pop() || null;
+  };
+  const previewClipUrl = clipKey(previewScene);
+  const programClipUrl = clipKey(currentScene);
+  const sharedClipTransport =
+    programTransport && programClipUrl && previewClipUrl === programClipUrl ? programTransport : null;
+
   const previewSurfaceState = useMemo(
     () => ({
-      scene: previewScene, outputMode, theme: activeTheme, videoTransport: previewTransport,
+      scene: previewScene, outputMode, theme: activeTheme,
+      videoTransport: previewTransport ?? sharedClipTransport,
       showStandbyBrand, standbyMedia,
       bgVideoLoop: resolveBgVideoLoop(previewScene?.background, activeTheme),
     }),
-    [previewScene, outputMode, activeTheme, previewTransport, showStandbyBrand, standbyMedia],
+    [previewScene, outputMode, activeTheme, previewTransport, sharedClipTransport, showStandbyBrand, standbyMedia],
   );
   /* Shared with the stage display's program pane — both are claims about what
      the congregation is seeing, so neither derives it privately. */
@@ -456,6 +481,9 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
                 <ProgramSurface
                   className="program-pane-surface"
                   preview={false}
+                  /* Exactly one owner: the audience window when it is open,
+                     otherwise this pane. */
+                  audioOwner={!isExternalDisplayActive}
                   state={programSurfaceState}
                   onFitApplied={reportProgramFit}
                   assetBaseUrl={assetBaseUrl}
