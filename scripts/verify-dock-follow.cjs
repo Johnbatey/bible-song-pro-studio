@@ -22,6 +22,9 @@
      - the switch ships off;
      - a quoted verse is detected but the dock does not move, and no dock sync
        is sent;
+     - with the switch still off, clicking the best match and then a close
+       match takes the dock to each — the operator's own click is the part that
+       has to keep working, so it is clicked here rather than assumed;
      - a spoken reference still moves it with the switch off;
      - switched on, the next quoted verse takes the dock with it.
 
@@ -139,6 +142,61 @@ const clickToggle = `(() => {
   return true;
 })()`;
 
+/* Both match panels are Blocks under their own titles, and they can be moved
+   and resized, so the title is what finds them — never a position. */
+const blockByTitle = (title) => `Array.from(document.querySelectorAll('.blk')).find((el) => {
+  const label = el.querySelector('.blk__title');
+  return label && (label.textContent || '').trim() === ${JSON.stringify(title)};
+})`;
+
+const BEST_MATCH = 'Best Match';
+const CANDIDATE_INDEX = 'Candidate Index';
+
+const bestMatchRef = `(() => {
+  const block = ${blockByTitle(BEST_MATCH)};
+  const strong = block && block.querySelector('button strong');
+  return strong ? (strong.textContent || '').trim() : null;
+})()`;
+
+const closeMatchRefs = `(() => {
+  const block = ${blockByTitle(CANDIDATE_INDEX)};
+  if (!block) return [];
+  return Array.from(block.querySelectorAll('button strong')).map((el) => (el.textContent || '').trim());
+})()`;
+
+const clickBestMatch = `(() => {
+  const block = ${blockByTitle(BEST_MATCH)};
+  const btn = block && block.querySelector('button');
+  if (!btn) return false;
+  btn.click();
+  return true;
+})()`;
+
+const clickCloseMatch = (ref) => `(() => {
+  const block = ${blockByTitle(CANDIDATE_INDEX)};
+  if (!block) return false;
+  const btn = Array.from(block.querySelectorAll('button')).find((el) => {
+    const strong = el.querySelector('strong');
+    return strong && (strong.textContent || '').trim() === ${JSON.stringify(ref)};
+  });
+  if (!btn) return false;
+  btn.click();
+  return true;
+})()`;
+
+const lastSync = `(() => {
+  const all = window.__bspSyncs || [];
+  const detail = all[all.length - 1];
+  return detail ? detail.book + ' ' + detail.chapter + ':' + detail.verse : null;
+})()`;
+
+/* "1 John 4:9" is a book with a space in it, so the chapter is what follows the
+   last space before the numbers, and the panel's label is book and chapter. */
+const parseRef = (ref) => {
+  const match = /^(.*?)\s(\d+):(\d+)$/.exec(typeof ref === 'string' ? ref.trim() : '');
+  return match ? { ref: match[0], label: `${match[1]} ${match[2]}` } : null;
+};
+
 const transcript = (text) => ({ type: 'transcript', text, isFinal: true });
 
 async function main() {
@@ -213,6 +271,39 @@ async function main() {
     'no dock sync is sent with the switch off',
     afterPassive === parkedSyncs,
     `${afterPassive} sync(s), was ${parkedSyncs}`,
+  );
+
+  /* Off: the operator's own click is the part that has to keep working. The
+     references are read off the panels, so the click lands on what an operator
+     would see, and the dock's own sync event has to name the verse clicked. */
+  const bestRef = await run(op, bestMatchRef);
+  const bestTarget = parseRef(bestRef);
+  const clickedBest = bestTarget ? await run(op, clickBestMatch) : false;
+  const atBest = clickedBest ? await until(() => run(op, bibleShows(bestTarget.label)), 8000, 200) : false;
+  const bestSync = await run(op, lastSync);
+  check(
+    'clicking the best match moves the dock to it with the switch off',
+    Boolean(bestTarget && clickedBest && atBest && bestSync === bestRef),
+    `${bestRef || 'no best match'} -> dock ${bestSync}`,
+  );
+
+  const closeRefs = (await run(op, closeMatchRefs)) || [];
+  const elsewhere = closeRefs
+    .map(parseRef)
+    .filter((ref) => ref && ref.label !== (bestTarget && bestTarget.label));
+  const closeTarget = elsewhere[0] || null;
+  check(
+    'the candidate index offers a close match in another chapter',
+    Boolean(closeTarget),
+    closeRefs.join(', ') || 'no close matches',
+  );
+  const clickedClose = closeTarget ? await run(op, clickCloseMatch(closeTarget.ref)) : false;
+  const atClose = clickedClose ? await until(() => run(op, bibleShows(closeTarget.label)), 8000, 200) : false;
+  const closeSync = await run(op, lastSync);
+  check(
+    'clicking a close match moves the dock to it with the switch off',
+    Boolean(closeTarget && clickedClose && atClose && closeSync === closeTarget.ref),
+    `${closeTarget ? closeTarget.ref : 'no target'} -> dock ${closeSync}; ${await run(op, bibleText)}`,
   );
 
   /* Off: a spoken reference is the exception and still follows. */
