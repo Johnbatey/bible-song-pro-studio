@@ -390,7 +390,17 @@ async function main() {
 
   /** Sends a transcript and waits for the panel to show the result detection produces. */
   async function detect(text, expect) {
+    /* Two windows, because a quoted verse is a guess and the wall shows it
+       only once the next window agrees. The live path asks every 2 s, and its
+       rolling window grows by a word or two, so the second look is the same
+       words with one more after them rather than an identical repeat, which
+       the panel drops as a duplicate. */
     op.webContents.send('stt:event', { type: 'transcript', text, isFinal: true });
+    /* The second window has to arrive after the first look has been answered.
+       Two transcripts in one tick are one look: the panel starts the newer
+       detection and drops the older result. */
+    await wait(400);
+    op.webContents.send('stt:event', { type: 'transcript', text: `${text}.`, isFinal: true });
     return until(() => read(op, expect), 20000, 250);
   }
 
