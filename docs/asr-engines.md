@@ -418,6 +418,19 @@ three takes, so no score above is a tuned score and no take had to be held back.
 The only change the recordings produced was the measurement itself and the
 checked-in clip.
 
+### After the address rules (`fix(live)`, 9 December 2026)
+
+The replay was run again on the same three takes after two rules were fixed in
+`live-scripture-parser.cjs`: a bare number after a book names the chapter, and a
+literal book outranks a sound-alike guess. Transcripts are untouched by a parser
+rule, so the word error rates are the same to the digit (Moonshine 12.8 % pass,
+55.2 % live; Parakeet 8.2 % / 59.4 %), the verse hits are the same (88.9 / 88.9
+and 91.7 / 91.7 pass, 94.4 / 97.2 and 77.8 / 83.3 live), and the misses are the
+same (2 and 8). What changed is the wrong verses projected: fires fell from
+**30 to 28** for Moonshine Base and from **19 to 14** for Parakeet, with no new
+miss. `tests/fixtures/asr-real/results.json` is that run; the latencies in it are
+from a busier machine and are not comparable with the table above.
+
 ## What could not be verified
 
 * The three takes are outside the repo, so a fresh clone has one 12 s clip and

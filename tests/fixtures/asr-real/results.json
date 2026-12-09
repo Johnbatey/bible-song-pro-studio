@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-09T14:24:20.238Z",
+  "at": "2026-12-09T16:39:21.150Z",
   "denoised": false,
   "audioDir": "/Users/explorer02/Music/Audio Hijack/Test Recordings BSP",
   "matcher": "bm25+embeddings",
@@ -33,18 +33,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 183.7,
-      "loadMs": 2656,
+      "loadMs": 2724,
       "werPass": 0.09280154191306152,
       "werLive": 0.5214614103217045,
       "firstVerseMs": 8000,
-      "chunkMeanMs": 164.86140755434784,
-      "chunkWorstMs": 313.729748,
-      "rtf": 0.08246645806106136,
+      "chunkMeanMs": 168.9327824347826,
+      "chunkWorstMs": 305.671078,
+      "rtf": 0.08452862848081842,
       "top1": 0.9166666666666666,
       "top5": 1,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 237.69784680722896,
+      "detectionMs": 222.48480256626505,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -283,15 +283,6 @@
           "nextVerse": "Romans 8:28"
         },
         {
-          "at": 106,
-          "fired": "Esther 6:7",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "them who are A code according to his purpose Oppos. A Philippians 4 says, Vasti seeks and seven.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Philippians 4:6-7"
-        },
-        {
           "at": 138,
           "fired": "Genesis 30:28",
           "confidence": 0.88,
@@ -429,18 +420,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 183.7,
-      "loadMs": 3684,
+      "loadMs": 3678,
       "werPass": 0.08724378177196805,
       "werLive": 0.5545111154731251,
       "firstVerseMs": 8000,
-      "chunkMeanMs": 388.45600210869554,
-      "chunkWorstMs": 613.491117,
-      "rtf": 0.19469609703420715,
+      "chunkMeanMs": 294.9117228369565,
+      "chunkWorstMs": 343.56801,
+      "rtf": 0.1477037094184783,
       "top1": 0.75,
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 480.6549690322582,
+      "detectionMs": 307.33911,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -634,15 +625,6 @@
           "nextVerse": "Psalms 23:1"
         },
         {
-          "at": 14,
-          "fired": "2 Timothy 2:2",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "Take one. Bible Song Pro Studio My shepherd, I shall not. Make it me to Two.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 23:2-3"
-        },
-        {
           "at": 40,
           "fired": "Job 38:17",
           "confidence": 0.92,
@@ -653,9 +635,9 @@
         },
         {
           "at": 42,
-          "fired": "Isaiah 40:1",
-          "confidence": 1,
-          "mode": "spoken-reference",
+          "fired": "Job 38:17",
+          "confidence": 0.92,
+          "mode": "verbatim",
           "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
@@ -763,7 +745,7 @@
             50
           ],
           "top1": [
-            "Isaiah 41",
+            "Isaiah 43:5",
             "Isaiah 41:10"
           ]
         },
@@ -834,18 +816,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 188,
-      "loadMs": 3201,
+      "loadMs": 4837,
       "werPass": 0.11871042651067161,
       "werLive": 0.5750998400201831,
       "firstVerseMs": 12000,
-      "chunkMeanMs": 259.66701520212774,
-      "chunkWorstMs": 458.674748,
-      "rtf": 0.12984207434757147,
+      "chunkMeanMs": 285.6735837340425,
+      "chunkWorstMs": 557.050389,
+      "rtf": 0.14284228591328174,
       "top1": 0.9166666666666666,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 331.0335167011495,
+      "detectionMs": 331.67647083908054,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1019,7 +1001,7 @@
           "matches": 11,
           "werPass": 0.1667,
           "werLive": 0.6667,
-          "top1": 182,
+          "top1": 178,
           "top5": true,
           "passAnswer": "Psalms 46:1",
           "passTop1": true,
@@ -1055,24 +1037,6 @@
           "heard": "ever believe it in a new Him should not perish but I've ever lost it 1999. A. 199",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:17"
-        },
-        {
-          "at": 96,
-          "fired": "Philippians 4:6",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "are called according to And it's purpose. He kiev a look at Philip 4 vs 6 and 1.",
-          "kind": "lead-in-reference",
-          "nextVerse": "Philippians 4:6-7"
-        },
-        {
-          "at": 98,
-          "fired": "Philippians 4:6",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "purpose. He kiev a look at Philip 4 vs 6 and 1. I said, oh, hey, dude, that",
-          "kind": "lead-in-reference",
-          "nextVerse": "Philippians 4:6-7"
         },
         {
           "at": 124,
@@ -1142,9 +1106,7 @@
         {
           "reference": "Psalms 23:1",
           "at": 6,
-          "answers": [
-            "1 Timothy 1:2 at 10.0 s"
-          ]
+          "answers": []
         }
       ],
       "jumps": [
@@ -1222,9 +1184,11 @@
           "verse": "Psalms 46:1",
           "at": [
             178,
+            180,
             182
           ],
           "top1": [
+            "Psalms 46:1",
             "Psalms 62:8",
             "Psalms 46:1"
           ]
@@ -1237,18 +1201,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 188,
-      "loadMs": 5689,
+      "loadMs": 4203,
       "werPass": 0.08885160545699762,
       "werLive": 0.6079852652340397,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 546.9801368297874,
-      "chunkWorstMs": 989.90531,
-      "rtf": 0.2735144774442296,
+      "chunkMeanMs": 391.7387581382977,
+      "chunkWorstMs": 644.969808,
+      "rtf": 0.1958942348804535,
       "top1": 0.75,
       "top5": 0.75,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 506.60827567999996,
+      "detectionMs": 341.87478052,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1302,7 +1266,7 @@
           "matches": 22,
           "werPass": 0,
           "werLive": 0.64,
-          "top1": 46,
+          "top1": 40,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -1392,7 +1356,7 @@
           "matches": 24,
           "werPass": 0.1852,
           "werLive": 0.6296,
-          "top1": 144,
+          "top1": 140,
           "top5": true,
           "passAnswer": "Proverbs 3:6",
           "passTop1": true,
@@ -1470,11 +1434,11 @@
         },
         {
           "at": 138,
-          "fired": "Isaiah 5:6",
+          "fired": "Proverbs 3:5-6",
           "confidence": 1,
           "mode": "spoken-reference",
           "heard": "¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse Vas is five and six.",
-          "kind": "lead-in-wrong",
+          "kind": "lead-in-reference",
           "nextVerse": "Proverbs 3:5-6"
         },
         {
@@ -1502,9 +1466,9 @@
           "reference": "Matthew 11:28",
           "at": 126,
           "answers": [
-            "Matthew 11 at 128.0 s",
-            "Matthew 11 at 130.0 s",
-            "Matthew 11 at 134.0 s"
+            "Philippians 4:7 at 128.0 s",
+            "Philippians 4:7 at 130.0 s",
+            "1 Corinthians 16:23 at 134.0 s"
           ]
         }
       ],
@@ -1532,17 +1496,6 @@
           ]
         },
         {
-          "verse": "Isaiah 41:10",
-          "at": [
-            40,
-            46
-          ],
-          "top1": [
-            "Psalms 23:4",
-            "Isaiah 41:10"
-          ]
-        },
-        {
           "verse": "Philippians 4:6-7",
           "at": [
             102,
@@ -1554,13 +1507,24 @@
           ]
         },
         {
+          "verse": "Matthew 11:28",
+          "at": [
+            128,
+            134
+          ],
+          "top1": [
+            "Philippians 4:7",
+            "1 Corinthians 16:23"
+          ]
+        },
+        {
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
             144
           ],
           "top1": [
-            "Proverbs 3",
+            "Proverbs 3:5-6",
             "Proverbs 3:5"
           ]
         }
@@ -1572,18 +1536,18 @@
       "microphone": "Rode microphone",
       "engine": "moonshine-base",
       "seconds": 181.5,
-      "loadMs": 3300,
+      "loadMs": 3859,
       "werPass": 0.17170592774146698,
       "werLive": 0.5607297384441993,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 195.85881645054945,
-      "chunkWorstMs": 350.71425,
-      "rtf": 0.09800849472860133,
+      "chunkMeanMs": 324.6289634065934,
+      "chunkWorstMs": 1740.957411,
+      "rtf": 0.16317844845350232,
       "top1": 1,
       "top5": 1,
       "passTop1": 0.8333333333333334,
       "passTop5": 0.8333333333333334,
-      "detectionMs": 320.73875584337355,
+      "detectionMs": 459.4080428313254,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1637,7 +1601,7 @@
           "matches": 23,
           "werPass": 0.12,
           "werLive": 1.2,
-          "top1": 44,
+          "top1": 48,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -1768,15 +1732,6 @@
       ],
       "falseDetections": [
         {
-          "at": 40,
-          "fired": "Isaiah 13:15",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "who is Me thy lord and i start Have they comfort me? Turn with me to Isaiah 13:15",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Isaiah 41:10"
-        },
-        {
           "at": 42,
           "fired": "Isaiah 41:10",
           "confidence": 0.98,
@@ -1800,15 +1755,6 @@
           "confidence": 0.88,
           "mode": "quoted-verse-phrase",
           "heard": "will keep the i will keep the i will keep the And I'll do the last one. E-F-D.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:16"
         },
@@ -1840,6 +1786,15 @@
           "nextVerse": "Romans 8:28"
         },
         {
+          "at": 104,
+          "fired": "Philippians 4:15",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "that love God To them who are the code According to his purpose. Philippians 4 verse 15. Philippians",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
           "at": 124,
           "fired": "Psalms 116:15",
           "confidence": 0.88,
@@ -1851,8 +1806,8 @@
         {
           "at": 126,
           "fired": "Matthew 11:28",
-          "confidence": 0.98,
-          "mode": "direct",
+          "confidence": 1,
+          "mode": "spoken-reference",
           "heard": "heart. Our minds through crises. Yes, the Lord is the Lord. Matthew chapter 11 verse 28. Matthew chapter",
           "kind": "lead-in-reference",
           "nextVerse": "Matthew 11:28"
@@ -1877,9 +1832,9 @@
         },
         {
           "at": 158,
-          "fired": "1 Peter 1:7",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
+          "fired": "2 Timothy 1",
+          "confidence": 0.9,
+          "mode": "direct",
           "heard": "way, It's acknowledge in. And he shall direct Die parts. 2 Timothy chapter 1. The one verse seven.",
           "kind": "lead-in-wrong",
           "nextVerse": "2 Timothy 1:7"
@@ -1923,7 +1878,7 @@
         {
           "verse": "Isaiah 41:10",
           "at": [
-            44,
+            48,
             52,
             54
           ],
@@ -2032,18 +1987,18 @@
       "microphone": "Rode microphone",
       "engine": "parakeet",
       "seconds": 181.5,
-      "loadMs": 3696,
+      "loadMs": 24787,
       "werPass": 0.0711537144319007,
       "werLive": 0.6209006115072291,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 334.3014897472527,
-      "chunkWorstMs": 387.021264,
-      "rtf": 0.16771313600568138,
+      "chunkMeanMs": 742.5146104615384,
+      "chunkWorstMs": 4286.755906,
+      "rtf": 0.37200593894127987,
       "top1": 0.8333333333333334,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 335.1944690312499,
+      "detectionMs": 573.18047246875,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -2112,7 +2067,7 @@
           "matches": 25,
           "werPass": 0.04,
           "werLive": 0.72,
-          "top1": 80,
+          "top1": 66,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -2246,24 +2201,6 @@
           "nextVerse": "Isaiah 41:10"
         },
         {
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "at": 78,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:17"
-        },
-        {
           "at": 126,
           "fired": "Matthew 11:28",
           "confidence": 1,
@@ -2280,24 +2217,6 @@
           "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
           "kind": "lead-in-reference",
           "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "at": 158,
-          "fired": "2 Timothy 1:7",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "and six. Trust in the law? Acknowledge him. And E Shadows Oh. Uh Second Timothy Chapter one seven.",
-          "kind": "lead-in-reference",
-          "nextVerse": "2 Timothy 1:7"
-        },
-        {
-          "at": 168,
-          "fired": "Psalms 40:6",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "Timothy Chapter one seven. God has not given us the spirit of Mind One more. Psalm forty six.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 46:1"
         },
         {
           "at": 176,
@@ -2379,17 +2298,6 @@
           ]
         },
         {
-          "verse": "John 3:16",
-          "at": [
-            66,
-            80
-          ],
-          "top1": [
-            "John 3",
-            "John 3:16"
-          ]
-        },
-        {
           "verse": "John 3:17",
           "at": [
             82,
@@ -2441,12 +2349,12 @@
       "top5": 0.9722222222222222,
       "passTop1": 0.8888888888888888,
       "passTop5": 0.8888888888888888,
-      "chunkMeanMs": 206.79574640234168,
-      "chunkWorstMs": 458.674748,
-      "rtf": 0.10343900904574473,
+      "chunkMeanMs": 259.74510985847286,
+      "chunkWorstMs": 1740.957411,
+      "rtf": 0.13018312094920084,
       "firstVerseMs": 10000,
-      "loadMs": 3052.3333333333335,
-      "detectionMs": 296.4900397839173,
+      "loadMs": 3806.6666666666665,
+      "detectionMs": 337.856438745557,
       "falseDetections": [
         {
           "take": "Take A",
@@ -2507,16 +2415,6 @@
           "heard": "condemn But at the World Tour we here Might be see Eve. Romans chapter 3. 8 verse 28.",
           "kind": "lead-in-wrong",
           "nextVerse": "Romans 8:28"
-        },
-        {
-          "take": "Take A",
-          "at": 106,
-          "fired": "Esther 6:7",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "them who are A code according to his purpose Oppos. A Philippians 4 says, Vasti seeks and seven.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Philippians 4:6-7"
         },
         {
           "take": "Take A",
@@ -2630,16 +2528,6 @@
         },
         {
           "take": "Take C",
-          "at": 40,
-          "fired": "Isaiah 13:15",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "who is Me thy lord and i start Have they comfort me? Turn with me to Isaiah 13:15",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take C",
           "at": 56,
           "fired": "Psalms 119:115",
           "confidence": 0.88,
@@ -2655,16 +2543,6 @@
           "confidence": 0.88,
           "mode": "quoted-verse-phrase",
           "heard": "will keep the i will keep the i will keep the And I'll do the last one. E-F-D.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "take": "Take C",
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:16"
         },
@@ -2700,6 +2578,16 @@
         },
         {
           "take": "Take C",
+          "at": 104,
+          "fired": "Philippians 4:15",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "that love God To them who are the code According to his purpose. Philippians 4 verse 15. Philippians",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "take": "Take C",
           "at": 124,
           "fired": "Psalms 116:15",
           "confidence": 0.88,
@@ -2731,9 +2619,9 @@
         {
           "take": "Take C",
           "at": 158,
-          "fired": "1 Peter 1:7",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
+          "fired": "2 Timothy 1",
+          "confidence": 0.9,
+          "mode": "direct",
           "heard": "way, It's acknowledge in. And he shall direct Die parts. 2 Timothy chapter 1. The one verse seven.",
           "kind": "lead-in-wrong",
           "nextVerse": "2 Timothy 1:7"
@@ -2750,26 +2638,6 @@
         }
       ],
       "leadInReferences": [
-        {
-          "take": "Take B",
-          "at": 96,
-          "fired": "Philippians 4:6",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "are called according to And it's purpose. He kiev a look at Philip 4 vs 6 and 1.",
-          "kind": "lead-in-reference",
-          "nextVerse": "Philippians 4:6-7"
-        },
-        {
-          "take": "Take B",
-          "at": 98,
-          "fired": "Philippians 4:6",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "purpose. He kiev a look at Philip 4 vs 6 and 1. I said, oh, hey, dude, that",
-          "kind": "lead-in-reference",
-          "nextVerse": "Philippians 4:6-7"
-        },
         {
           "take": "Take B",
           "at": 176,
@@ -2794,8 +2662,8 @@
           "take": "Take C",
           "at": 126,
           "fired": "Matthew 11:28",
-          "confidence": 0.98,
-          "mode": "direct",
+          "confidence": 1,
+          "mode": "spoken-reference",
           "heard": "heart. Our minds through crises. Yes, the Lord is the Lord. Matthew chapter 11 verse 28. Matthew chapter",
           "kind": "lead-in-reference",
           "nextVerse": "Matthew 11:28"
@@ -2815,9 +2683,7 @@
           "take": "Take B",
           "reference": "Psalms 23:1",
           "at": 6,
-          "answers": [
-            "1 Timothy 1:2 at 10.0 s"
-          ]
+          "answers": []
         }
       ],
       "jumps": [
@@ -3010,9 +2876,11 @@
           "verse": "Psalms 46:1",
           "at": [
             178,
+            180,
             182
           ],
           "top1": [
+            "Psalms 46:1",
             "Psalms 62:8",
             "Psalms 46:1"
           ]
@@ -3047,7 +2915,7 @@
           "take": "Take C",
           "verse": "Isaiah 41:10",
           "at": [
-            44,
+            48,
             52,
             54
           ],
@@ -3167,12 +3035,12 @@
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "chunkMeanMs": 423.24587622857854,
-      "chunkWorstMs": 989.90531,
-      "rtf": 0.2119745701613727,
+      "chunkMeanMs": 476.38836381226423,
+      "chunkWorstMs": 4286.755906,
+      "rtf": 0.2385346277467372,
       "firstVerseMs": 9333.333333333334,
-      "loadMs": 4356.333333333333,
-      "detectionMs": 440.8192379145027,
+      "loadMs": 10889.333333333334,
+      "detectionMs": 407.46478766291665,
       "falseDetections": [
         {
           "take": "Take A",
@@ -3183,16 +3051,6 @@
           "heard": "Take one. Bible Song Pro Studio",
           "kind": "lead-in-wrong",
           "nextVerse": "Psalms 23:1"
-        },
-        {
-          "take": "Take A",
-          "at": 14,
-          "fired": "2 Timothy 2:2",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "Take one. Bible Song Pro Studio My shepherd, I shall not. Make it me to Two.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 23:2-3"
         },
         {
           "take": "Take A",
@@ -3207,9 +3065,9 @@
         {
           "take": "Take A",
           "at": 42,
-          "fired": "Isaiah 40:1",
-          "confidence": 1,
-          "mode": "spoken-reference",
+          "fired": "Job 38:17",
+          "confidence": 0.92,
+          "mode": "verbatim",
           "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
@@ -3275,16 +3133,6 @@
           "nextVerse": "Proverbs 3:5-6"
         },
         {
-          "take": "Take B",
-          "at": 138,
-          "fired": "Isaiah 5:6",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse Vas is five and six.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
           "take": "Take C",
           "at": 40,
           "fired": "Psalms 84:6",
@@ -3303,36 +3151,6 @@
           "heard": "the shell. For Down. Thy Lord and I star. Turn with me to Isaiah. Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take C",
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "take": "Take C",
-          "at": 78,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:17"
-        },
-        {
-          "take": "Take C",
-          "at": 168,
-          "fired": "Psalms 40:6",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "Timothy Chapter one seven. God has not given us the spirit of Mind One more. Psalm forty six.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 46:1"
         },
         {
           "take": "Take C",
@@ -3408,6 +3226,16 @@
         },
         {
           "take": "Take B",
+          "at": 138,
+          "fired": "Proverbs 3:5-6",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse Vas is five and six.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take B",
           "at": 176,
           "fired": "Psalms 46:1",
           "confidence": 1,
@@ -3435,16 +3263,6 @@
           "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
           "kind": "lead-in-reference",
           "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "take": "Take C",
-          "at": 158,
-          "fired": "2 Timothy 1:7",
-          "confidence": 1,
-          "mode": "spoken-reference",
-          "heard": "and six. Trust in the law? Acknowledge him. And E Shadows Oh. Uh Second Timothy Chapter one seven.",
-          "kind": "lead-in-reference",
-          "nextVerse": "2 Timothy 1:7"
         }
       ],
       "misses": [
@@ -3495,9 +3313,9 @@
           "reference": "Matthew 11:28",
           "at": 126,
           "answers": [
-            "Matthew 11 at 128.0 s",
-            "Matthew 11 at 130.0 s",
-            "Matthew 11 at 134.0 s"
+            "Philippians 4:7 at 128.0 s",
+            "Philippians 4:7 at 130.0 s",
+            "1 Corinthians 16:23 at 134.0 s"
           ]
         },
         {
@@ -3539,7 +3357,7 @@
             50
           ],
           "top1": [
-            "Isaiah 41",
+            "Isaiah 43:5",
             "Isaiah 41:10"
           ]
         },
@@ -3633,18 +3451,6 @@
         },
         {
           "take": "Take B",
-          "verse": "Isaiah 41:10",
-          "at": [
-            40,
-            46
-          ],
-          "top1": [
-            "Psalms 23:4",
-            "Isaiah 41:10"
-          ]
-        },
-        {
-          "take": "Take B",
           "verse": "Philippians 4:6-7",
           "at": [
             102,
@@ -3657,13 +3463,25 @@
         },
         {
           "take": "Take B",
+          "verse": "Matthew 11:28",
+          "at": [
+            128,
+            134
+          ],
+          "top1": [
+            "Philippians 4:7",
+            "1 Corinthians 16:23"
+          ]
+        },
+        {
+          "take": "Take B",
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
             144
           ],
           "top1": [
-            "Proverbs 3",
+            "Proverbs 3:5-6",
             "Proverbs 3:5"
           ]
         },
@@ -3701,18 +3519,6 @@
           "top1": [
             "Isaiah 41",
             "Isaiah 41:10"
-          ]
-        },
-        {
-          "take": "Take C",
-          "verse": "John 3:16",
-          "at": [
-            66,
-            80
-          ],
-          "top1": [
-            "John 3",
-            "John 3:16"
           ]
         },
         {
