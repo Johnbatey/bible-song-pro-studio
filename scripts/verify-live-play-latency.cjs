@@ -14,24 +14,29 @@
 
    Two ways to speak to it:
 
-     (default)    the real microphone. The verse is spoken aloud with `say`
-                  and played through the speakers, so the microphone has to
-                  hear it. Turn the volume up; echo cancellation and noise
-                  suppression are off by default in this app.
-     --fake-device  Chromium's capture device replaced by a WAV file, for a
-                  machine with no microphone or a muted one. The audio still
-                  travels the real worklet, the real IPC and the real model.
+     (default)     a checked-in speech fixture. tests/fixtures/live-verse.wav
+                   is played into the panel at the exact point a microphone
+                   arrives — navigator.mediaDevices.getUserMedia — as a looping
+                   MediaStream, so the audio travels the real capture worklet,
+                   the real IPC and the real model with no person, no
+                   microphone and no network. No clock is simulated.
+     --microphone  the real microphone. The verse is spoken aloud with `say`
+                   (macOS) and played through the speakers, so the microphone
+                   has to hear it. Turn the volume up; echo cancellation and
+                   noise suppression are off by default in this app.
 
    The profile is a temporary one, and the model cache is a symlink to the
    operator's own so nothing is downloaded and nothing of theirs is touched.
 
-   Run: npm run verify:live-play-latency     (needs a build in dist/)
-        npm run verify:live-play-latency -- --fake-device
+   Run: npm run verify:live-play-latency     (needs a build in dist/, and the
+                  on-device model on disk; it says so and exits when either is
+                  missing)
+        npm run verify:live-play-latency -- --microphone
         BSP_PLAY_COLD=1 npm run verify:live-play-latency   (also time a Play
                   that has to load the model, after disposing it)
 
-   Not part of verify:all: it needs a microphone and a downloaded model, and
-   a runner without ears would fail it for the wrong reason.
+   Not part of verify:all: it needs a real model file on disk (about 300 MB),
+   which a runner that never ran the app does not have.
    ========================================================================= */
 'use strict';
 
@@ -43,9 +48,18 @@ const { app, BrowserWindow, systemPreferences, ipcMain } = require('electron');
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(ROOT, 'artifacts', 'live-play-latency');
-const FAKE = process.argv.includes('--fake-device');
+/* The fixture is the default, so this check runs unattended and gives the same
+   answer every time. `--microphone` is for a person proving the device path. */
+const FAKE = !process.argv.includes('--microphone');
 const COLD = process.env.BSP_PLAY_COLD === '1';
 const SPOKEN = 'Turn with me to John chapter three verse sixteen';
+const FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'live-verse.wav');
+
+if (FAKE && !fs.existsSync(FIXTURE)) {
+  console.error(`live-play-latency: the speech fixture is missing — ${path.relative(ROOT, FIXTURE)}`);
+  console.error('  (it is checked in; restore it, or run with --microphone to use a real device)');
+  process.exit(1);
+}
 
 if (!fs.existsSync(path.join(ROOT, 'dist/index.html'))) {
   console.error('live-play-latency: dist/index.html is missing — run npm run build:renderer first');
@@ -70,21 +84,23 @@ if (missing.length > 0) {
   process.exit(1);
 }
 
-/* A verse said aloud, rendered to audio. The file is what the microphone hears
-   on a real run and what the capture device plays on a fake one. */
+/* The audio the capture device plays. The fixture on the default run; a verse
+   said aloud with `say` on the microphone run, where a person is listening.
+   Both are plain 16-bit PCM, which is what Chromium's capture device reads. */
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-play-latency-'));
-const spokenAiff = path.join(workDir, 'verse.aiff');
-const spokenWav = path.join(workDir, 'verse.wav');
-execFileSync('say', ['-v', 'Samantha', '-o', spokenAiff, SPOKEN]);
-/* 16-bit PCM at the device rate: what Chromium's fake capture device plays, and
-   what `afplay` sends to the speakers for the real microphone to hear. */
-execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@48000', '-c', '1', spokenAiff, spokenWav]);
-/* A plain canonical WAV beside it: afconvert writes extra chunks that another
-   reader may not skip, and the capture device wants nothing but samples. */
-try {
-  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', spokenAiff, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', spokenWav + '.plain.wav']);
-} catch (_) { /* afconvert's file stands */ }
-const playableWav = fs.existsSync(spokenWav + '.plain.wav') ? spokenWav + '.plain.wav' : spokenWav;
+let playableWav = FIXTURE;
+if (!FAKE) {
+  const spokenAiff = path.join(workDir, 'verse.aiff');
+  const spokenWav = path.join(workDir, 'verse.wav');
+  execFileSync('say', ['-v', 'Samantha', '-o', spokenAiff, SPOKEN]);
+  execFileSync('afconvert', ['-f', 'WAVE', '-d', 'LEI16@48000', '-c', '1', spokenAiff, spokenWav]);
+  /* A plain canonical WAV beside it: afconvert writes extra chunks that another
+     reader may not skip. */
+  try {
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', spokenAiff, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', spokenWav + '.plain.wav']);
+  } catch (_) { /* afconvert's file stands */ }
+  playableWav = fs.existsSync(spokenWav + '.plain.wav') ? spokenWav + '.plain.wav' : spokenWav;
+}
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'bsp-play-profile-'));
 app.setPath('userData', profile);
@@ -99,11 +115,30 @@ fs.writeFileSync(
   'utf8',
 );
 
-if (FAKE) {
-  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
-  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
-  app.commandLine.appendSwitch('use-file-for-fake-audio-capture', playableWav);
-}
+/* What the panel's microphone becomes on a fixture run: the WAV decoded once,
+   looped, and handed out as a MediaStream from getUserMedia. The app's own
+   startAudioCapture then treats it as a microphone, which is the point — the
+   capture worklet, the pump, the IPC and the model are all the real ones. */
+const installFixtureMic = (base64) => `(async () => {
+  if (window.__bspFixtureMic) return 'already installed';
+  const binary = atob(${JSON.stringify(base64)});
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const context = new AudioContext();
+  await context.resume().catch(() => {});
+  const buffer = await context.decodeAudioData(bytes.buffer.slice(0));
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  const destination = context.createMediaStreamDestination();
+  source.connect(destination);
+  source.start();
+  const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = async (constraints) =>
+    constraints && constraints.audio ? destination.stream : original(constraints);
+  window.__bspFixtureMic = { context, source, stream: destination.stream };
+  return 'installed, ' + buffer.duration.toFixed(2) + ' s, context ' + context.state;
+})()`;
 
 /* Every transcription pass the panel asks for, with the audio it carried and
    how long the real model took. This is the device-side number the simulated
@@ -218,7 +253,7 @@ const PROBE = `(() => {
 /* The panel keeps its last verse on screen after Stop, so a second measurement
    would read the first one's result at once. The slots are emptied first. */
 const CLEAR_PANEL = `(() => {
-  window.__BSP_TEST__.store.getState().setLiveScripture({ transcript: '', bestHit: null, suggestions: [] });
+  window.__BSP_TEST__.store.getState().setLiveScripture({ transcript: '', bestHit: null, suggestions: [], detections: [], detectionsAreFinal: false });
   return true;
 })()`;
 
@@ -286,10 +321,14 @@ function report(label, probe) {
 async function main() {
   fs.mkdirSync(OUT, { recursive: true });
 
-  const micStatus = systemPreferences.getMediaAccessStatus
-    ? systemPreferences.getMediaAccessStatus('microphone')
-    : 'unknown';
-  console.log(`live-play-latency: capture device ${FAKE ? 'Chromium fake device (verse WAV)' : 'real microphone (MacBook Pro Microphone if default)'}, mic permission ${micStatus}`);
+  const micStatus = FAKE
+    ? 'not used'
+    : (systemPreferences.getMediaAccessStatus ? systemPreferences.getMediaAccessStatus('microphone') : 'unknown');
+  console.log(
+    `live-play-latency: capture device ${
+      FAKE ? `Chromium fake device, playing ${path.relative(ROOT, FIXTURE)} (looped)` : 'real microphone (MacBook Pro Microphone if default)'
+    }, mic permission ${micStatus}`,
+  );
 
   const op = await operatorReady();
   if (!op) throw new Error('the operator window never exposed the bridge');
@@ -311,7 +350,8 @@ async function main() {
      model. The Config button is the Live Scripture toolbar's own, so it is what
      says the right panel is the one that drew. */
   const liveTab = await until(() => read(op, `(() => {
-    const tab = Array.from(document.querySelectorAll('.dv-tab')).find((el) => (el.textContent || '').trim() === 'Live');
+    const label = (el) => ((el.querySelector('.dock-tab__title') || el).textContent || '').trim();
+    const tab = Array.from(document.querySelectorAll('.dock-tab')).find((el) => label(el) === 'Live');
     if (!tab) return false;
     tab.click();
     return true;
@@ -369,6 +409,13 @@ async function main() {
   })()`);
   console.log(`      input device: ${input && input.chosen} (available: ${input ? input.inputs.join(' | ') : 'none'})`);
 
+  /* The fixture becomes the microphone here, before Play is pressed. */
+  if (FAKE) {
+    const installed = await read(op, installFixtureMic(fs.readFileSync(playableWav).toString('base64'))).catch((err) => `failed: ${err.message}`);
+    check('the speech fixture is feeding the panel as its microphone', /installed/.test(String(installed)), String(installed));
+    if (!/installed/.test(String(installed))) throw new Error(`the fixture microphone was not installed: ${installed}`);
+  }
+
   /* ------------------------------------------------------------- warm Play */
   await read(op, CLEAR_PANEL);
   await read(op, PROBE);
@@ -381,8 +428,9 @@ async function main() {
      speech rather than the silence between the click and the capture. */
   const micOpenWarm = await until(() => read(op, MIC_LIVE), 45000);
   console.log(`      microphone opened ${micOpenWarm ? `${Date.now() - warmClickedAt} ms after the click` : 'never'}`);
-  const speaking = spawn('afplay', [spokenWav], { stdio: 'ignore' });
-  if (FAKE) speaking.kill();
+  /* Only a person's run needs the file played out loud; the fake device is
+     already streaming it. */
+  if (!FAKE) spawn('afplay', [playableWav], { stdio: 'ignore' });
 
   console.log(`      panel settings: ${await read(op, `window.BSP.settings.get().then((r) => JSON.stringify({ engine: r && r.settings && r.settings.sttEngine, model: r && r.settings && r.settings.sttLocalModel })).catch(() => 'unreadable')`)}`);
 
@@ -460,8 +508,7 @@ async function main() {
     const micOpenCold = await until(() => read(op, MIC_LIVE), 45000);
     const coldMicMs = Date.now() - coldClickedAt;
     console.log(`      microphone opened ${micOpenCold ? `${coldMicMs} ms after the cold click` : 'never'}`);
-    const speakingCold = spawn('afplay', [spokenWav], { stdio: 'ignore' });
-    if (FAKE) speakingCold.kill();
+    if (!FAKE) spawn('afplay', [playableWav], { stdio: 'ignore' });
     coldProbe = await waitForResult(op, 60000);
     cold = report('cold Play', coldProbe);
     if (coldProbe) coldProbe.micOpenMs = micOpenCold ? coldMicMs : null;
