@@ -19,6 +19,9 @@ function takeSnapshot() {
     scenes: state.scenes,
     presentationDecks: state.presentationDecks,
     songs: state.songs,
+    /* The service queue is running state, like the scene on Program: a popped
+       out Queue used to start empty and every drop stayed in that window. */
+    queue: state.queue,
     themes: state.themes,
     activeTheme: state.activeTheme,
     verseHistory: state.verseHistory,
@@ -40,6 +43,7 @@ function applySnapshot(snapshot: ReturnType<typeof takeSnapshot>) {
     scenes: snapshot.scenes,
     presentationDecks: snapshot.presentationDecks,
     songs: snapshot.songs,
+    queue: snapshot.queue,
     themes: snapshot.themes,
     activeTheme: snapshot.activeTheme,
     verseHistory: snapshot.verseHistory,

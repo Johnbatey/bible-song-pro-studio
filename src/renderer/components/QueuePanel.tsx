@@ -76,12 +76,21 @@ export function QueuePanel() {
   // Installed Bibles cache for translation matching
   const [installedBibles, setInstalledBibles] = useState<{ id: string; name: string; abbreviation?: string }[]>([]);
 
+  /* Read again whenever the window is focused: a translation imported from
+     Settings, or from the other window's Bible dock, used to leave every row
+     saying "missing" and the version menu saying "none installed" until the
+     dock was reopened. */
   useEffect(() => {
-    window.BSP?.bible?.getVersions?.().then((versions: any) => {
-      if (Array.isArray(versions) && versions.length > 0) {
-        setInstalledBibles(versions);
-      }
-    }).catch(() => {});
+    const loadInstalledBibles = () => {
+      window.BSP?.bible?.getVersions?.().then((versions: any) => {
+        if (Array.isArray(versions) && versions.length > 0) {
+          setInstalledBibles(versions);
+        }
+      }).catch(() => {});
+    };
+    loadInstalledBibles();
+    window.addEventListener('focus', loadInstalledBibles);
+    return () => window.removeEventListener('focus', loadInstalledBibles);
   }, []);
 
   // Context Menu State
@@ -151,6 +160,16 @@ export function QueuePanel() {
   } | null>(null);
 
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  /* Stops the listeners a row drag puts on the window. Nothing removed them
+     when the drag was interrupted — the window losing focus mid-drag is the
+     normal case for an always-on-top popout — so they outlived the drag and
+     the next pointerup reordered the queue from rects taken before it. */
+  const dragListenersRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    dragListenersRef.current?.();
+    dragListenersRef.current = null;
+  }, []);
 
   // Helper to check if a bible translation is installed
   const isBibleVersionInstalled = (versionStr?: string) => {
@@ -244,11 +263,16 @@ export function QueuePanel() {
     ? currentScene?.id
     : previewScene?.id;
 
-  /* A long queue scrolls the running item out of sight as it advances. */
+  /* A long queue scrolls the running item out of sight as it advances. The row
+     is found by the item, not the scene: the same verse can be in the queue
+     twice, and scrolling to the scene's key always went to the last copy. */
   useEffect(() => {
     if (!activeSceneId) return;
-    rowRefs.current[activeSceneId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [activeSceneId, queue.length]);
+    const running = queue.filter((item) => item.scene?.id === activeSceneId);
+    const row = running[running.length - 1];
+    if (!row) return;
+    rowRefs.current[row.id]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [activeSceneId, queue]);
 
   const handleSaveSetlist = (name: string) => {
     const cleanName = name.trim() || `Service Setlist ${new Date().toLocaleDateString()}`;
@@ -1106,9 +1130,10 @@ export function QueuePanel() {
                 }
               };
 
+              let stopDragListeners: (() => void) | null = null;
+
               const handlePointerUp = () => {
-                window.removeEventListener('pointermove', handlePointerMove);
-                window.removeEventListener('pointerup', handlePointerUp);
+                stopDragListeners?.();
 
                 const info = dragInfoRef.current;
                 dragInfoRef.current = null;
@@ -1134,8 +1159,18 @@ export function QueuePanel() {
                 }
               };
 
+              const stop = () => {
+                window.removeEventListener('pointermove', handlePointerMove);
+                window.removeEventListener('pointerup', handlePointerUp);
+                window.removeEventListener('pointercancel', handlePointerUp);
+                if (dragListenersRef.current === stop) dragListenersRef.current = null;
+              };
+              stopDragListeners = stop;
+              dragListenersRef.current?.();
+              dragListenersRef.current = stopDragListeners;
               window.addEventListener('pointermove', handlePointerMove, { passive: false });
               window.addEventListener('pointerup', handlePointerUp);
+              window.addEventListener('pointercancel', handlePointerUp);
             };
 
             const itemBibleVersion = item.type === 'bible'
@@ -1148,7 +1183,7 @@ export function QueuePanel() {
                 {externalDropIndex === index && renderDropIndicator()}
                 <div
                   data-queue-row
-                  ref={(el) => { rowRefs.current[item.scene.id] = el; }}
+                  ref={(el) => { rowRefs.current[item.id] = el; }}
                   onPointerDown={handlePointerDown}
                   onMouseEnter={() => setHoveredItemId(item.id)}
                   onMouseLeave={() => setHoveredItemId(null)}
