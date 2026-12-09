@@ -2489,23 +2489,100 @@ function resizableOutputBounds(bounds) {
  * timer is only for a transition that never reports itself. Not full screen —
  * the usual case, and all the stage's close ever is — hides at once.
  */
-function hideOutputWindow(win) {
-  if (!win || win.isDestroyed()) return;
-  if (!win.isFullScreen()) {
-    win.hide();
-    broadcastAudienceState();
-    return;
+/*
+ * Hiding a full-screen window has to wait for macOS to leave full screen: a
+ * hide during that transition is undone when it lands. The wait is remembered
+ * on the window so that a reopen can take it back — an operator who closes and
+ * opens again has made one decision, not two, and the close they took back
+ * must not hide the window they just asked for.
+ */
+const OUTPUT_REVEAL_SETTLE_MS = 2000;
+
+function cancelOutputHide(win) {
+  if (!win) return;
+  win.__hideWanted = false;
+  if (win.__hideTimer) { clearTimeout(win.__hideTimer); win.__hideTimer = null; }
+  if (win.__hideAfterLeave) {
+    win.removeListener('leave-full-screen', win.__hideAfterLeave);
+    win.__hideAfterLeave = null;
   }
+  /* A show that is still waiting for the window to leave full screen belongs
+     to the open that asked for it, and must not fire after a later close. */
+  if (win.__revealTimer) { clearTimeout(win.__revealTimer); win.__revealTimer = null; }
+  if (win.__revealAfterLeave) {
+    win.removeListener('leave-full-screen', win.__revealAfterLeave);
+    win.__revealAfterLeave = null;
+  }
+}
+
+function hideOutputWindow(win, broadcast = broadcastAudienceState) {
+  if (!win || win.isDestroyed()) return;
+  cancelOutputHide(win);
+  win.__hideWanted = true;
   const hideNow = () => {
+    /* A reopen since this was armed has taken it back. */
+    if (!win.__hideWanted) return;
+    win.__hideWanted = false;
     if (!win.isDestroyed()) win.hide();
     /* After the hide, not before: a full-screen window is still on screen
        until the transition lands, and the button should say what is true. */
-    broadcastAudienceState();
+    broadcast();
   };
-  win.once('leave-full-screen', hideNow);
+  if (!win.isFullScreen()) {
+    hideNow();
+    return;
+  }
+  win.__leavingFullScreen = true;
+  win.__hideAfterLeave = () => { win.__hideAfterLeave = null; hideNow(); };
+  win.once('leave-full-screen', win.__hideAfterLeave);
   win.setFullScreen(false);
-  setTimeout(hideNow, 4000);
+  win.__hideTimer = setTimeout(() => { win.__hideTimer = null; hideNow(); }, 4000);
 }
+
+/**
+ * Put the output back on the screen, and make sure the show is the last word.
+ *
+ * A window that is still leaving full screen cannot be shown: macOS discards
+ * the show and finishes the transition, and then the close's deferred hide
+ * runs — which is how a second open came back with no picture and a button that
+ * said off. So the show waits for the transition to land (with a settle, since
+ * the event is not guaranteed on every platform), the pending hide is
+ * cancelled first, and the state is pushed once the window is really up.
+ */
+function revealWindowWhenReady(win, reveal) {
+  if (!win || win.isDestroyed()) return;
+  cancelOutputHide(win);
+  let shown = false;
+  const show = () => {
+    if (shown) return;
+    shown = true;
+    if (win.__revealTimer) { clearTimeout(win.__revealTimer); win.__revealTimer = null; }
+    if (win.__revealAfterLeave) {
+      win.removeListener('leave-full-screen', win.__revealAfterLeave);
+      win.__revealAfterLeave = null;
+    }
+    if (win.isDestroyed()) return;
+    /* Closed again since this was asked for: the close is the later word. */
+    if (win.__hideWanted) return;
+    reveal();
+  };
+  if (!win.__leavingFullScreen) {
+    show();
+    return;
+  }
+  win.__revealAfterLeave = show;
+  win.once('leave-full-screen', show);
+  win.__revealTimer = setTimeout(show, OUTPUT_REVEAL_SETTLE_MS);
+}
+
+function revealOutputWindow(win) {
+  revealWindowWhenReady(win, () => {
+    win.show();
+    broadcastDisplayState();
+    broadcastAudienceState();
+  });
+}
+
 
 let stageDisplayWindow = null;
 
@@ -2542,8 +2619,7 @@ function createDisplayWindow(targetOrBounds, options = {}) {
         displayWindow.setBounds(explicitBounds || resizableOutputBounds(targetDisplay.bounds));
       }
       if (options.show !== false) {
-        displayWindow.show();
-        broadcastDisplayState();
+        revealOutputWindow(displayWindow);
       } else {
         hideOutputWindow(displayWindow);
       }
@@ -2582,6 +2658,9 @@ function createDisplayWindow(targetOrBounds, options = {}) {
   });
 
   displayWindow.__isFrameless = isFullScreen;
+  displayWindow.__leavingFullScreen = false;
+  displayWindow.on('leave-full-screen', () => { displayWindow.__leavingFullScreen = false; });
+  displayWindow.on('enter-full-screen', () => { displayWindow.__leavingFullScreen = false; });
 
   if (isFullScreen) {
     displayWindow.setBounds(targetDisplay.bounds);
@@ -3316,7 +3395,11 @@ app.whenReady().then(async () => {
        it rather than for another button press. */
     audienceFollow.placed(activeDisplayId);
     createDisplayWindow(target, { show: true });
-    broadcastAudienceState();
+    /* A window that is still leaving full screen cannot be shown yet, and the
+       reveal broadcasts when it really is up. Broadcasting here would say off
+       for the window the operator has just asked for, and then be contradicted
+       a second later. */
+    if (audienceIsOpen()) broadcastAudienceState();
     return { ok: true, displayId: activeDisplayId, label: getDisplayPayload().find((d) => d.id === activeDisplayId)?.label || '' };
   });
   ipcMain.handle('display:toggleFullScreen', () => {
