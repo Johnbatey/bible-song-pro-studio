@@ -193,11 +193,235 @@ stays as a small-download option, not as a recommendation.
 * **MLX Whisper** is deleted. It returned the text it was given, unchanged, as
 a transcript.
 
+## Real speech: the first recording of a service
+
+Every number above came from a computer voice. On 9 December 2026 the owner
+recorded the fixed script three times, in a room, with the noise left in. These
+are the first numbers on a human voice.
+
+**The audio.** Three unedited takes, 182–188 s each, 44.1 kHz stereo MP3, all
+clipped at full scale in places (26 to 208 of every ~360 half-second frames).
+The file names say which microphone made each one, and nothing in the recording
+confirms it; the labels are guesses marked as such in the manifest. A noise-floor
+measurement agrees with them — Take C's quietest frames sit 10 to 24 dB lower
+than the other two and it clips a fifth as often, which is what an external
+microphone at a saner gain looks like. The script is twelve King James verses
+read in a fixed order after spoken lead-ins ("Turn with me to Isaiah chapter
+forty-one, verse ten"), and lead-ins are in the audio on purpose, to test that
+the app does not fire on them. The takes are **not** in this repo: 12 MB of
+MP3 is not a fixture. One 12 s clip from Take A is — `tests/fixtures/asr-real/`
+holds it with the manifest, and `scripts/verify-real-speech.cjs` replays it.
+
+**How it was measured.** `npm run bench:asr:real` (`scripts/asr-real-bench.cjs`)
+replays each take the way the Live panel hears it: 2.0 s passes, the 18-word
+rolling window, one detection per changed window, run one at a time, with
+`verse-detection-service.cjs` and the embedding rerank wired the way
+`main.cjs` wires `verse:detect`. Then, for a like-for-like WER, it also runs one
+pass over each verse's own audio slice, cut at a silence boundary. Verses are
+put on the clock by aligning the take's clearer transcript against the written
+verses, and both engines are scored on those same spans.
+
+Two definitions matter. **pass** means one transcript per verse, one answer —
+the shape of the synthetic bench. **live** means at least one correct answer
+while the verse was being read, which is what an operator experiences. A verse
+read as a range (Philippians 4:6-7) counts either verse as correct, because the
+app answers it one verse at a time as the reader goes.
+
+**Per take** (one run, 36 verse events per engine):
+
+| Take | Engine | WER pass | WER live | pass top-1 / top-5 | live top-1 / top-5 | First verse | Pass mean / worst | RTF |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A (Mac) | Moonshine Base | 9.3 % | 52.1 % | 91.7 % / 91.7 % | 91.7 % / 100 % | 8.0 s | 165 / 314 ms | 0.08 |
+| A (Mac) | Parakeet | 8.7 % | 55.5 % | 91.7 % / 91.7 % | 75.0 % / 83.3 % | 8.0 s | 388 / 613 ms | 0.19 |
+| B (Mac) | Moonshine Base | 11.9 % | 57.5 % | 91.7 % / 91.7 % | 91.7 % / 91.7 % | 12.0 s | 260 / 459 ms | 0.13 |
+| B (Mac) | Parakeet | 8.9 % | 60.8 % | 91.7 % / 91.7 % | 75.0 % / 75.0 % | 10.0 s | 547 / 990 ms | 0.27 |
+| C (Rode) | Moonshine Base | 17.2 % | 56.1 % | 83.3 % / 83.3 % | 100 % / 100 % | 10.0 s | 196 / 351 ms | 0.10 |
+| C (Rode) | Parakeet | 7.1 % | 62.1 % | 91.7 % / 91.7 % | 83.3 % / 91.7 % | 10.0 s | 334 / 387 ms | 0.17 |
+
+**Combined over the three takes:**
+
+| Engine | WER pass | WER live | pass top-1 / top-5 | live top-1 / top-5 | Model load | First verse | Pass mean / worst | RTF | Verse detect |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Moonshine Base (default) | **12.8 %** | 55.2 % | **88.9 % / 88.9 %** | 94.4 % / 97.2 % | 3 052 ms | 10.0 s | 207 / 459 ms | 0.10 | 296 ms |
+| Parakeet TDT v3 | **8.2 %** | 59.4 % | **91.7 % / 91.7 %** | 77.8 % / 83.3 % | 4 356 ms | 9.3 s | 423 / 990 ms | 0.21 | 441 ms |
+
+### Against the synthesised numbers
+
+| | Synthetic (checked-in clips) | Real speech, verse pass | Real speech, live |
+| --- | --- | --- | --- |
+| Moonshine Base WER | 5.3 % | 12.8 % (**2.4× worse**) | 55.2 % |
+| Parakeet WER | 3.6 % | 8.2 % (**2.3× worse**) | 59.4 % |
+| Verse top-1 (default) | 81.1 % | 88.9 % | 94.4 % |
+| Verse top-5 (default) | 94.6 % | 88.9 % | 97.2 % |
+| Verse top-1 (Parakeet) | 81.1 % | 91.7 % | 77.8 % |
+| Verse top-5 (Parakeet) | 94.6 % | 91.7 % | 83.3 % |
+
+**Word error rate did worse on real speech, and by a lot: 2.4× for the default
+engine, 2.3× for Parakeet.** That is the number that transferred worst, and it
+is the expected direction: a computer voice has no room, no breathing and no
+clipped peaks.
+
+**Verse accuracy did not do worse on a verse-length pass.** 88.9 % and 91.7 %
+top-1 are *above* the 81.1 % the synthetic set gave, and top-5 is slightly
+below. That is not a fair win and it should not be read as one: the twelve
+verses here are long, distinctive readings, while the synthetic clips are short
+quotes cut off mid-sentence with a sermon tail attached. The honest statement is
+that on the material a real service actually contains, the matcher is not the
+problem — the recogniser is.
+
+**On the live path verse accuracy did worse for Parakeet: 77.8 % against
+81.1 %.** Moonshine's 94.4 % live is the same effect as the pass figure:
+twelve known verses, read in full, with many chances to answer.
+
+### What only real speech showed
+
+**Firing on a lead-in.** The app answers a spoken reference as it is spoken, on
+purpose: "Turn with me to Isaiah chapter forty-one" is a direct citation and it
+navigates. 13 fires are that and are not faults — B 38 s and C 42 s (Isaiah
+41:10), C 126 s and A 130 s (Matthew 11:28), C 136 s (Proverbs 3:5-6), A 154 s
+and C 158 s (2 Timothy 1:7), B 96–100 s (Philippians 4:6), B 176 s (Psalm 46:1).
+That leaves **49 fires outside a verse that named something else**: 12 of them
+the chapter about to be read ("John 3" at A 60 s, C 62 s, C 64 s, C 78 s;
+"Romans 3" at A 92 s and C 92 s; "Proverbs 11" at C 134 s and C 136 s; "Isaiah
+41" at C 42 s; "Matthew 11" at B 136 s), and **37 a different verse**. Times are
+the take letter and the second:
+
+| Fired | Engine | Where |
+| --- | --- | --- |
+| Isaiah 40:11 | Moonshine | A 42, A 44 |
+| Isaiah 40:1 | Parakeet | A 42 |
+| 2 Timothy 2:2 | Parakeet | A 14 |
+| Job 38:17 | Parakeet | A 40 |
+| Amos 5:23 | Parakeet | A 2 |
+| Esther 6:7 | Moonshine | A 106 |
+| Acts 13:23 | Parakeet | A 106 |
+| Genesis 30:28 | Moonshine | A 138, A 140 |
+| John 3:10 | Moonshine | B 50, B 52 |
+| John 3:15 | Moonshine | A 76, A 80, B 66, C 78 |
+| John 3:15 | Parakeet | A 76, A 80 |
+| Genesis 11:11 | Moonshine | B 124 |
+| Proverbs 3:10 | Moonshine | B 136, B 138 |
+| Isaiah 5:6 | Parakeet | B 138 |
+| Psalms 37:38 | Moonshine | B 160, B 162 |
+| Isaiah 6:1 | Moonshine | B 174 |
+| Isaiah 13:15 | Moonshine | C 40 |
+| Psalms 84:6 | Parakeet | C 40 |
+| Psalms 119:115 | Moonshine | C 56, C 60 |
+| Psalms 116:15 | Moonshine | C 124, C 170 |
+| 1 Peter 1:7 | Moonshine | C 158 |
+| Psalms 40:6 | Parakeet | C 168 |
+| 2 Timothy 1:7 | Parakeet | C 176, C 178, C 180 (the verse just read, still on top) |
+
+Full rows, with the words heard for each one, are in
+`tests/fixtures/asr-real/results.json`.
+
+Most are the recogniser mishearing the reference and the app then doing exactly
+what it was told: "to Isaiah chapter 40 verse 11" for *forty-one, verse ten*,
+"Now, John chapter 3, verse 10" for *verse sixteen*, "Proverbs chapter 3 verse
+10" for *verses five and six*. Three are the parser's own doing and reproduce on
+the typed text:
+
+* **"Psalm forty six" becomes Psalms 40:6.** Two spoken numbers with no marker
+  are split into a chapter and a verse. "Psalm forty six verse one" is parsed
+  correctly a second later, so the operator sees Psalms 40:6 go on the wall and
+  then Psalm 46:1.
+* **"Proverbs chapter three verse Vas is five and six" becomes Isaiah 5:6.** The
+  parser finds the literal book, cannot parse the number that follows, and then
+  lets the phonetic fallback name a different book from the same words.
+* **"Romans chapter 3. 8 verse 28" becomes Romans 3.** The chapter survives, the
+  verse in front of it is dropped.
+
+**Misses** (2 for the default engine, 8 for Parakeet, of 36 verse events).
+
+| Take | Verse | Engine | What was top instead |
+| --- | --- | --- | --- |
+| A | Matthew 11:28 | Moonshine | Exodus 15:18 at 134 s, Genesis 30:28 at 136 s |
+| B | Psalm 23:1 | Moonshine | 1 Timothy 1:2 at 10 s — the transcript at 6–12 s was too mangled to place the verse either |
+| A | Psalm 23:2-3 | Parakeet | Psalm 23:1 at 22–24 s |
+| A | Psalm 23:4 | Parakeet | Psalm 23:1 at 28–30 s, Job 38:17 at 32–38 s |
+| A | Proverbs 3:5-6 | Parakeet | Matthew 11:28 at 142–146 s, Psalms 91:11 at 148 s |
+| B | John 3:16 | Parakeet | nothing at all |
+| B | John 3:17 | Parakeet | nothing at all |
+| B | Matthew 11:28 | Parakeet | Matthew 11 (chapter) at 128–134 s |
+| C | Psalm 23:4 | Parakeet | Psalm 23:3 at 28–34 s, Psalms 84:6 at 36 s |
+| C | Psalm 46:1 | Parakeet | nothing at all |
+
+Three of Parakeet's eight produced no transcript at all for the verse (the
+short-pass loss described below), three answered with the neighbouring verse as
+Psalm 23 was read — the reader's own opening words, heard correctly, with the
+matcher doing the right thing — one answered the right book a chapter early
+(Matthew 11 for 11:28), and one answered a different verse (Psalms 91:11 for
+Proverbs 3:5-6).
+
+**The top answer moved during a verse 25 times (default) and 19 times
+(Parakeet).** Most are correct behaviour: the first seconds of a verse, before
+enough of it has been heard, and the move from one verse to the next across a
+range reading (Philippians 4:6 → 4:7 at 108 → 124 s). The moves worth
+attention put a verse from another book on top in the middle of a reading:
+
+| Take | Reading | Where the top answer went |
+| --- | --- | --- |
+| A | Philippians 4:6-7 | Philippians 4:6 at 108 s → **Joshua 24:24 at 120 s** → Philippians 4:7 at 124 s |
+| A | Proverbs 3:5-6 | Psalms 115:11 at 142 s → Psalms 115:10 at 144 s → **Matthew 22:37 at 146 s** → Proverbs 3:6 at 150 s |
+| A | 2 Timothy 1:7 | **Acts 5:40 at 156 s, Acts 4:18 at 158 s** → 2 Timothy 1:7 at 160 s |
+| B | Proverbs 3:5-6 | Proverbs 3:10 at 140 s → **Matthew 22:37 at 142 s, Deuteronomy 10:12 at 146 s** → Proverbs 3:6 at 150 s |
+| B | 2 Timothy 1:7 | **Nehemiah 12:43 at 164 s** → 2 Timothy 1:7 at 166 s |
+| C | Isaiah 41:10 | Isaiah 41:10 at 44 s → **Psalms 36:12 at 52 s, Psalms 119:115 at 54 s** |
+| C | Proverbs 3:5-6 | Proverbs 3:5 at 140 s → **Matthew 22:37 at 144 s** → Proverbs 3:5 at 146 s → Proverbs 3:6 at 148 s |
+| A | Psalm 23:4 (Parakeet) | Psalms 23:1 at 28 s → **Job 38:17 at 32 s** |
+| A | Proverbs 3:5-6 (Parakeet) | **Matthew 11:28 at 142 s, Psalms 91:11 at 148 s** |
+| C | John 3:17 (Parakeet) | John 3:16 at 82 s → **1 John 5:12 at 84 s** → John 3:17 at 92 s |
+
+Some of those are the matcher settling (the reading is genuinely mid-sentence
+when the window changes); some are a real word-match to another verse. Telling
+them apart needs a rule about how long a top answer may stand before it is
+replaced, which is an operator-facing decision and is not made here.
+
+### The 2 s pass loses words, in both engines, and it is not fixable by padding
+
+The live transcript's word error rate is 55–62 %, four to seven times the
+pass figure, for both engines. The cause is the 2.0 s chunk: a word that
+straddles a boundary is cut, and each pass is transcribed with no knowledge of
+its neighbours. Parakeet is worse than that. On 2 s passes it returns empty text
+for audio that a 6 s pass transcribes perfectly, and it was checked directly:
+
+```
+2 s 2–4 s  ""                       whole 2–10 s  "One Bible Song Pro Studio Test Recording
+2 s 4–6 s  ""                                     The Lord is my shepherd I shall not want in me."
+2 s 8–10 s ""
+```
+
+A tail of silence looked like the fix, and a five-pass probe said so (three of
+five empty passes recovered). It is not: over 16 passes of Take C the same pad
+emptied chunks that had transcribed correctly and recovered others, and the word
+count went **down** (48 → 37). That change was reverted, not shipped. Whether to
+give Parakeet longer passes than 2 s is a trade against latency — a 4 s pass is
+four seconds after the words, not two — and that is the operator's call, so it is
+left alone and raised here.
+
+### What was tuned on this set
+
+Nothing. No threshold, weight or constant was changed on the strength of these
+three takes, so no score above is a tuned score and no take had to be held back.
+The only change the recordings produced was the measurement itself and the
+checked-in clip.
+
 ## What could not be verified
 
-* No recording of a real service exists in this repo. The evaluation set is
-  synthesised speech; a real microphone in a real room will read worse for every
-  engine, in unknown proportion.
+* The three takes are outside the repo, so a fresh clone has one 12 s clip and
+  no full recording. The numbers above cannot be re-derived without the audio.
+* Nobody listened to the recordings to place the verses. The spans come from
+  aligning a transcript to the written verses, at 2 s resolution, and a verse
+  whose transcript was mangled is marked weak rather than placed by ear.
+* Three takes, one reader, one room, one script of twelve well-known verses.
+  That is enough to say word error rate is 2.3–2.4× worse than synthetic
+  speech; it is not enough to say by how much for a different reader or room.
+* The pass latencies are noisy on this machine: two runs of the same code gave
+  pass means of 212–612 ms for the same engines, so treat the latency columns as
+  order-of-magnitude, not as a ranking.
+
+* The synthetic evaluation set is still synthesised speech. The recording above
+  is the measurement against it, and it covers one reader in one room.
 * The embedding weights were built on KJV and measured on the same set the
   weights were tuned against, so the matcher numbers are the optimistic side of
   an honest measurement.
