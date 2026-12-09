@@ -1,76 +1,59 @@
 const os = require('os');
 const { createOnnxWhisperService } = require('./whisper-onnx-service.cjs');
-const { createMlxWhisperCompatService } = require('./mlx-whisper-service.cjs');
 
-function isAppleSilicon() {
-  return os.platform() === 'darwin' && os.arch() === 'arm64';
-}
-
+/**
+ * The transcription door, and the engine behind it.
+ *
+ * `onnx` is the transformers.js catalogue — Moonshine and Whisper, chosen by
+ * sttLocalModel — and it is the only engine. There used to be a second: `mlx`.
+ * It never transcribed anything: it echoed the text it was given back as a
+ * transcript, with a fixed confidence, and it was offered in Settings next to
+ * engines that work. It has been removed rather than left looking like a
+ * choice. See docs/asr-engines.md.
+ */
 function createTranscriptionService({ app }) {
   const onnx = createOnnxWhisperService({ app });
-  const mlx = createMlxWhisperCompatService({ app });
-  let activeEngine = 'onnx';
+  const activeEngine = 'onnx';
 
-  function getEngine(name) {
-    if (name === 'mlx' && isAppleSilicon()) return mlx;
-    return onnx;
+  function platform() {
+    return { os: os.platform(), arch: os.arch(), isAppleSilicon: os.platform() === 'darwin' && os.arch() === 'arm64' };
   }
 
   function status() {
-    const onnxStatus = onnx.status();
-    const mlxStatus = mlx.status();
     return {
       ok: true,
       activeEngine,
-      platform: { os: os.platform(), arch: os.arch(), isAppleSilicon: isAppleSilicon() },
-      engines: {
-        onnx: onnxStatus,
-        mlx: mlxStatus,
-      },
+      platform: platform(),
+      engines: { onnx: onnx.status() },
     };
   }
 
   function setActiveEngine(name) {
-    if (name === 'mlx' && !isAppleSilicon()) {
-      return { ok: false, error: 'MLX Whisper requires Apple Silicon (arm64)' };
+    /* 'local' is what the dock's cloud/local pair sends, and it means the
+       transformer catalogue. */
+    const wanted = name === 'local' ? 'onnx' : name;
+    if (wanted !== 'onnx') {
+      return { ok: false, error: `Unknown engine: ${name}. The on-device engine is "onnx".`, status: status() };
     }
-    if (name !== 'onnx' && name !== 'mlx') {
-      return { ok: false, error: 'Unknown engine: ' + name + '. Use "onnx" or "mlx".' };
-    }
-    if (name === 'mlx') {
-      const s = mlx.status();
-      if (!s.available) {
-        return { ok: false, error: 'MLX model not installed. Download model to: ' + s.modelPath, status: status() };
-      }
-    }
-    activeEngine = name;
     return { ok: true, activeEngine, status: status() };
   }
 
   async function warmup(payload = {}) {
-    const engine = getEngine(payload.engine || activeEngine);
-    const result = await engine.warmup(payload);
-    if (result.ok && payload.engine && payload.engine !== activeEngine) {
-      // Keep engine selection stable unless explicitly requested
-    }
-    return { ...result, activeEngine: payload.engine || activeEngine };
+    const result = await onnx.warmup(payload);
+    return { ...result, activeEngine };
   }
 
   async function transcribe(payload = {}) {
-    const engine = getEngine(payload.engine || activeEngine);
-    const result = await engine.transcribe(payload);
-    return { ...result, activeEngine: payload.engine || activeEngine };
+    const result = await onnx.transcribe(payload);
+    return { ...result, activeEngine };
   }
 
-  async function dispose(payload = {}) {
-    const engine = getEngine(payload.engine || activeEngine);
-    const result = await engine.dispose();
-    return { ...result, activeEngine: payload.engine || activeEngine };
+  async function dispose() {
+    const result = await onnx.dispose();
+    return { ...result, activeEngine };
   }
 
-  /* Which on-device model runs. Only the ONNX engine has a choice — the MLX
-     path loads whatever the operator put in its folder — so this addresses it
-     directly rather than going through getEngine(). */
+  /* Which transformer model runs. */
   function setLocalModel(value) {
     return onnx.setModel(value);
   }

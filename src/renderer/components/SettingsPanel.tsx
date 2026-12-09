@@ -110,7 +110,6 @@ export function SettingsPanel() {
     if (status) setOutputStatus(status);
     const s = await window.BSP?.ai?.status().catch(() => null);
     setAiStatus(s);
-    if (s) setLive({ mlxStatus: s.engines?.mlx });
   }
 
   async function downloadLocalModel() {
@@ -408,26 +407,10 @@ export function SettingsPanel() {
                     : `Required for offline Live Scripture. Download size: ${aiStatus?.engines?.onnx?.approxSize || '~145 MB'}. Downloaded once and cached.`}
                 </div>
 
-                {aiStatus?.platform?.isAppleSilicon && (
-                  <div style={styles.row}>
-                    <span style={{ ...type.secondary, color: 'var(--text-secondary)' }}>MLX Whisper (Apple Silicon)</span>
-                    <span style={{ ...type.caption, color: aiStatus?.engines?.mlx?.ready ? '#4caf50' : 'var(--text-dim)' }}>
-                      {aiStatus?.engines?.mlx?.warmupState || 'unavailable'}
-                    </span>
-                    {aiStatus?.engines?.mlx?.available && (
-                      <>
-                        <button className="btn btn-sm" onClick={async () => setAiStatus(await window.BSP?.ai?.warmup({ engine: 'mlx' }).catch((e) => ({ ok: false, error: String(e) })))}>Warm</button>
-                        <button className="btn btn-sm" onClick={async () => setAiStatus(await window.BSP?.ai?.dispose({ engine: 'mlx' }).catch((e) => ({ ok: false, error: String(e) })))}>Dispose</button>
-                      </>
-                    )}
-                  </div>
-                )}
-
                 <div style={styles.row}>
                   <span style={{ ...type.secondary, color: 'var(--text-secondary)' }}>Active Engine</span>
-                  <select className="input" style={{ width: 140 }} value={aiStatus?.activeEngine || 'onnx'} onChange={(e) => window.BSP?.ai?.setEngine(e.target.value).then(refreshStatus)}>
-                    <option value="onnx">ONNX (cross-platform)</option>
-                    {aiStatus?.platform?.isAppleSilicon && <option value="mlx">MLX (Apple Silicon)</option>}
+                  <select className="input" style={{ width: 200 }} value={aiStatus?.activeEngine || 'onnx'} onChange={(e) => window.BSP?.ai?.setEngine(e.target.value).then(refreshStatus)}>
+                    <option value="onnx">Transformers (Moonshine / Whisper)</option>
                   </select>
                 </div>
               </div>

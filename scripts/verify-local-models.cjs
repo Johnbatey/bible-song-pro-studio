@@ -15,12 +15,16 @@
    Needs the network, which is why it is not in verify:all — that suite has to
    pass on a machine with no connection. Run it when the catalogue changes.
    ========================================================================= */
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   LOCAL_MODELS,
   SUPPORTED_LANGUAGES,
   generationOptions,
 } = require('../src/electron/whisper-onnx-service.cjs');
 const assert = require('node:assert/strict');
+
+const ROOT = path.join(__dirname, '..');
 
 const API = 'https://huggingface.co/api/models/';
 
@@ -81,6 +85,37 @@ async function main() {
       console.log(`  ✗ ${model.label.padEnd(24)} ${model.id} — ${result.reason}`);
       failures.push(`${model.key}: ${result.reason}`);
     }
+  }
+
+  /* ------------------------------------------------------------- no fakes
+     There was an `mlx` engine until this release. It never transcribed: it
+     echoed the text it was handed back as a transcript. A catalogue entry
+     that cannot hear speech is worse than a missing one, because it looks
+     like a choice — so it is gone, and this is what keeps it gone. */
+  console.log('No engine that cannot transcribe:');
+  const v3 = [
+    ['the mlx service file is deleted', () => assert.equal(fs.existsSync(path.join(ROOT, 'src/electron/mlx-whisper-service.cjs')), false)],
+    ['nothing runs it', () => {
+      /* The file can be mentioned — the comment there says why it went. What
+         must not exist is a require of it or an engine by that name. */
+      const source = fs.readFileSync(path.join(ROOT, 'src/electron/transcription-service.cjs'), 'utf8');
+      assert.equal(/mlx-whisper-service|['"]mlx['"]|engines\.mlx/i.test(source), false,
+        'transcription-service still offers mlx as an engine');
+    }],
+    ['the propositional list offers only engines that can transcribe', () => {
+      const { createTranscriptionService } = require(path.join(ROOT, 'src/electron/transcription-service.cjs'));
+      const status = createTranscriptionService({ app: { getPath: () => ROOT } }).status();
+      assert.deepEqual(Object.keys(status.engines).sort(), ['onnx', 'parakeet']);
+      assert.equal(status.catalogue.some((entry) => /mlx/i.test(entry.key + entry.label)), false);
+    }],
+    ['its IPC surface is gone from the preload', () => {
+      const source = fs.readFileSync(path.join(ROOT, 'src/electron/preload.cjs'), 'utf8');
+      assert.equal(/mlx/i.test(source), false, 'preload still exposes an mlx method');
+    }],
+  ];
+  for (const [name, run] of v3) {
+    try { run(); console.log(`  ✓ ${name}`); }
+    catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
   }
 
   /* The catalogue's own invariants, which need no network. */
