@@ -100,23 +100,36 @@ async function fetchArchive(target, signal) {
   const length = Number(response.headers.get('content-length')) || PARAKEET_DOWNLOAD.archiveBytes;
   state.total = length;
   const out = fs.createWriteStream(target);
+  /* A cancelled download destroys this stream, and a write that is already on
+     its way then fails. Without a listener that failure is an unhandled
+     'error' event, which takes the whole process down after the cancel has
+     already been reported as fine — the check said "all passed" and the exit
+     code was still 1. The flag is how the loop learns to stop. */
+  let streamBroken = false;
+  out.on('error', () => { streamBroken = true; });
   const reader = response.body.getReader();
   try {
     for (;;) {
-      if (cancelling) throw new Error('cancelled');
+      if (cancelling || streamBroken) throw new Error('cancelled');
       const { done, value } = await reader.read();
       if (done) break;
       state.received += value.length;
       if (state.received > length) state.total = state.received;
       if (!out.write(Buffer.from(value))) {
-        await new Promise((resolve) => out.once('drain', resolve));
+        /* A destroy emits 'close' and never 'drain', so the wait answers to
+           either: a cancel must not leave this hanging. */
+        await Promise.race([
+          new Promise((resolve) => out.once('drain', resolve)),
+          new Promise((resolve) => out.once('close', resolve)),
+        ]);
       }
     }
+    if (streamBroken) throw new Error('cancelled');
     await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
   } catch (err) {
     /* A cancelled stream leaves a file half written; destroy it so the next
        attempt does not unpack a truncated archive. */
-    out.destroy();
+    if (!streamBroken) out.destroy();
     throw err;
   }
 }
