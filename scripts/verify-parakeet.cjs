@@ -110,6 +110,36 @@ async function main() {
     check('the verse number is in the transcript', /sixteen|\b16\b/i.test(result.text), result.text);
   }
 
+  /* ── Through the app's own service, which is what a user runs ────────────
+     The class above answers the question "does this machine transcribe with
+     sherpa-onnx". This asks the one the report was about: when Parakeet is
+     chosen in the app, is Parakeet the engine that answers? If the default
+     engine ever answers a chosen Parakeet, these checks fail. */
+  const { createTranscriptionService } = require(path.join(ROOT, 'src/electron/transcription-service.cjs'));
+  const appPaths = { getPath: () => userData };
+  const appService = createTranscriptionService({ app: appPaths });
+
+  const chosen = appService.setActiveEngine('parakeet');
+  check('the app accepts Parakeet as the active engine', chosen.ok === true && chosen.activeEngine === 'parakeet', chosen.ok ? `activeEngine ${chosen.activeEngine}` : chosen.error);
+
+  const appWarm = await appService.warmup({});
+  check('the app loads Parakeet rather than falling back', appWarm.activeEngine === 'parakeet' && !appWarm.fellBackFrom, JSON.stringify({ activeEngine: appWarm.activeEngine, fellBackFrom: appWarm.fellBackFrom || null }));
+
+  const appStatus = appService.status();
+  check(
+    'the status names the recogniser that is loaded',
+    appStatus.loaded && appStatus.loaded.engine === 'parakeet' && appStatus.loaded.modelType === 'nemo_transducer' 
+      && /sherpa-onnx-nemo-parakeet/.test(appStatus.loaded.modelDir),
+    `${appStatus.loaded && appStatus.loaded.engine} ${appStatus.loaded && appStatus.loaded.modelType} ${appStatus.loaded && appStatus.loaded.modelDir}`,
+  );
+
+  const appPass = await appService.transcribe({ audioData: samples, sampleRate });
+  check(
+    'the pass that answered is Parakeet\'s, not the default engine\'s',
+    appPass.ok === true && appPass.activeEngine === 'parakeet' && appPass.provider === 'parakeet' && appPass.modelType === 'nemo_transducer',
+    JSON.stringify({ activeEngine: appPass.activeEngine, provider: appPass.provider, modelType: appPass.modelType, text: (appPass.text || '').slice(0, 60) }),
+  );
+
   /* A model that is absent must say so, not throw — the catalogue offers this
      entry before it is downloaded. */
   const absent = createParakeetService({ app: { getPath: () => path.join(getTmp(), `parakeet-empty-${process.pid}`) } });
@@ -119,6 +149,58 @@ async function main() {
   check('a missing model reports itself and does not throw',
     absentStatus.downloaded === false && absentWarm.ok === false && absentPass.ok === false && /not downloaded/i.test(absentPass.error),
     `${absentStatus.warmupState}, warm ok=${absentWarm.ok}, transcribe "${absentPass.error}"`);
+
+  /* ── A chosen Parakeet whose folder went away ──────────────────────────
+     The operator picked it, then the folder was deleted or moved. The pick is
+     kept, the reason is stated in words, and the app says which engine is
+     answering instead. Nothing silently pretends to be Parakeet. */
+  const goneDir = path.join(getTmp(), `bsp-parakeet-gone-${process.pid}`);
+  try {
+    const gone = createTranscriptionService({ app: { getPath: () => goneDir } });
+    const refused = gone.setActiveEngine('parakeet');
+    const goneStatus = gone.status();
+    check(
+      'a chosen engine whose folder is gone is refused in words',
+      refused.ok === false && /not downloaded/i.test(refused.error || ''),
+      refused.ok ? 'it was accepted' : refused.error,
+    );
+    check(
+      'the refused pick still says Parakeet and names the fallback',
+      goneStatus.chosenEngine === 'parakeet'
+        && goneStatus.loaded && goneStatus.loaded.engine === 'onnx'
+        && /model folder is gone/i.test(goneStatus.lastFallback && goneStatus.lastFallback.reason || ''),
+      `${goneStatus.chosenEngine} choosing, ${goneStatus.loaded && goneStatus.loaded.engine} loaded, fallback ${JSON.stringify(goneStatus.lastFallback && goneStatus.lastFallback.reason)}`,
+    );
+  } finally {
+    fs.rmSync(goneDir, { recursive: true, force: true });
+  }
+
+  /* ── The download: bytes as they arrive, and a cancel that cleans up ─────
+     640 MB is more than a check should wait for, so the archive is cancelled
+     after a couple of seconds. What it proves is the part the operator sees:
+     the byte count moves while it runs, the cancel is accepted, and nothing
+     half unpacked is left for the recogniser to open. */
+  const dlDir = path.join(getTmp(), `bsp-parakeet-dl-${process.pid}`);
+  try {
+    const downloader = createTranscriptionService({ app: { getPath: () => dlDir } });
+    const running = downloader.downloadParakeet();
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const beingFetched = downloader.status().parakeetDownload;
+    check('the download reports where it is', ['checking', 'downloading', 'unpacking', 'done'].includes(beingFetched.phase), `${beingFetched.phase}, ${beingFetched.received} bytes`);
+    if (beingFetched.received > 0) {
+      check('the byte count moves while it runs', beingFetched.received > 0 && beingFetched.total > 0, `${beingFetched.received} of ${beingFetched.total} bytes`);
+    } else {
+      console.log('  note  no bytes had arrived after 3 s, so the progress count could not be seen');
+    }
+    const stopped = downloader.cancelParakeetDownload();
+    const outcome = await running;
+    check('the cancel is accepted', stopped.ok === true, stopped.error || '');
+    check('a cancelled download keeps nothing', outcome.ok === false && outcome.cancelled === true, JSON.stringify({ ok: outcome.ok, cancelled: outcome.cancelled, error: outcome.error }));
+    const leftovers = path.join(dlDir, 'models', MODEL_DIR_NAME);
+    check('no half-unpacked model is left behind', !fs.existsSync(leftovers), leftovers);
+  } finally {
+    fs.rmSync(dlDir, { recursive: true, force: true });
+  }
 
   service.dispose();
 
