@@ -152,31 +152,59 @@ export function MessagePanel() {
     return () => window.removeEventListener('mousedown', handleClickOutside);
   }, [isNotesListOpen]);
 
+  /* A keystroke made inside the 300ms debounce before the dock closed was lost
+     with the timer: the edit never reached the notes list, and the next open of
+     the dock read the older list back. The pending edit is now written on the
+     way out — to the store and to the file it is persisted in, because the
+     effect that saves the list does not run after the panel is gone. */
+  const applyNoteEdit = (notes: SavedNote[], title: string, content: string) => {
+    const exists = notes.some((n) => n.id === activeNoteId);
+    if (exists) {
+      return notes.map((n) =>
+        n.id === activeNoteId
+          ? { ...n, title: title.trim() || 'Untitled Note', content, updatedAt: Date.now() }
+          : n
+      );
+    }
+    return [
+      ...notes,
+      { id: activeNoteId, title: title.trim() || 'Untitled Note', content, updatedAt: Date.now() },
+    ];
+  };
+
+  const pendingNoteEditRef = useRef<{ title: string; content: string } | null>(null);
+  const flushNoteEditRef = useRef<() => void>(() => {});
+
+  /* Replaced on every render, so the flush reads this render's note id and list
+     rather than the ones the panel was mounted with. */
+  flushNoteEditRef.current = () => {
+    const pending = pendingNoteEditRef.current;
+    if (!pending) return;
+    pendingNoteEditRef.current = null;
+    if (saveDebounceTimer.current) {
+      clearTimeout(saveDebounceTimer.current);
+      saveDebounceTimer.current = null;
+    }
+    const next = applyNoteEdit(savedNotes, pending.title, pending.content);
+    try {
+      localStorage.setItem(STORAGE_KEY_SAVED_NOTES, JSON.stringify(next));
+    } catch {}
+    setSavedNotes(next);
+  };
+
+  useEffect(() => () => flushNoteEditRef.current(), []);
+
   // Auto-save typing with 300ms debounce
   const updateActiveNoteContent = (newTitle: string, newContent: string) => {
     setNoteTitle(newTitle);
     setNoteContent(newContent);
+    pendingNoteEditRef.current = { title: newTitle, content: newContent };
 
     if (saveDebounceTimer.current) {
       clearTimeout(saveDebounceTimer.current);
     }
 
-    saveDebounceTimer.current = setTimeout(() => {
-      setSavedNotes((prev) => {
-        const exists = prev.some((n) => n.id === activeNoteId);
-        if (exists) {
-          return prev.map((n) =>
-            n.id === activeNoteId
-              ? { ...n, title: newTitle.trim() || 'Untitled Note', content: newContent, updatedAt: Date.now() }
-              : n
-          );
-        }
-        return [
-          ...prev,
-          { id: activeNoteId, title: newTitle.trim() || 'Untitled Note', content: newContent, updatedAt: Date.now() },
-        ];
-      });
-    }, 300);
+    saveDebounceTimer.current = setTimeout(flushNoteEditRef.current, 300);
   };
 
   useEffect(() => {
