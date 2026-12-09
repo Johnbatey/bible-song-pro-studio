@@ -1,0 +1,3764 @@
+{
+  "at": "2026-12-09T14:24:20.238Z",
+  "denoised": false,
+  "audioDir": "/Users/explorer02/Music/Audio Hijack/Test Recordings BSP",
+  "matcher": "bm25+embeddings",
+  "chunkSeconds": 2,
+  "windowWords": 18,
+  "manifest": "Three unedited takes of one fixed script, read aloud with the room noise left in. The audio is not in this repo: point --audio-dir at the folder. The verses below are King James and are read in this order; the spoken lead-ins between them are not verses and must not be detected.",
+  "tracking": [
+    {
+      "label": "Take A",
+      "file": "Take 1_Mac Microphone.mp3",
+      "seconds": 183.7,
+      "sha256": "955544d2bb6a05e36f8add63b057ab11a81249e43d6120b8cfd26f30ea6b6fdd"
+    },
+    {
+      "label": "Take B",
+      "file": "Take 2_Mac Microphone.mp3",
+      "seconds": 187.98,
+      "sha256": "80c3c9734dc78746d745ac835e4eec193c76b061d2eab71d622c206fa27cfebc"
+    },
+    {
+      "label": "Take C",
+      "file": "Take 3_Rode Microphone.mp3",
+      "seconds": 181.47,
+      "sha256": "703279db67fa1690c2161c8beb0cd734d3740ecb090765238217859dab5899e4"
+    }
+  ],
+  "results": [
+    {
+      "take": "Take A",
+      "file": "Take 1_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "engine": "moonshine-base",
+      "seconds": 183.7,
+      "loadMs": 2656,
+      "werPass": 0.09280154191306152,
+      "werLive": 0.5214614103217045,
+      "firstVerseMs": 8000,
+      "chunkMeanMs": 164.86140755434784,
+      "chunkWorstMs": 313.729748,
+      "rtf": 0.08246645806106136,
+      "top1": 0.9166666666666666,
+      "top5": 1,
+      "passTop1": 0.9166666666666666,
+      "passTop5": 0.9166666666666666,
+      "detectionMs": 237.69784680722896,
+      "spans": [
+        {
+          "reference": "Psalms 23:1",
+          "start": 6,
+          "end": 12,
+          "matches": 9,
+          "werPass": 0,
+          "werLive": 0.5556,
+          "top1": 8,
+          "top5": true,
+          "passAnswer": "Psalms 23:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "The Lord is my shepherd, I shall not want.",
+          "liveHeard": "The lord is my lord My shepherd, I shall know. To want it"
+        },
+        {
+          "reference": "Psalms 23:2-3",
+          "start": 16,
+          "end": 30,
+          "matches": 31,
+          "werPass": 0.1563,
+          "werLive": 0.8125,
+          "top1": 16,
+          "top5": true,
+          "passAnswer": "Psalms 23:3",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "2. He maketh me to lie down in green pasture. He leadeth me beside the still waters. He restoreth my soul. He leadeth me in a part of righteousness for his name's sake. 3.",
+          "liveHeard": "He makes me to lie to lie to lie to lie to Down in green pasture a lee lee That mean beside the still waters, it restorates mice. So, he lead that. Me in a part of righteousness, It's a namesake. Three."
+        },
+        {
+          "reference": "Psalms 23:4",
+          "start": 28,
+          "end": 40,
+          "matches": 30,
+          "werPass": 0.0667,
+          "werLive": 0.3667,
+          "top1": 32,
+          "top5": true,
+          "passAnswer": "Job 38:17",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "3. Yea, though I walk through the valley of the shadow of death, I will fear no evil, for thou art with me, thy rod and thy staff, they comfort me. 4.",
+          "liveHeard": "It's a namesake. Three.  Walk through the valley of the shadow of the earth. I will fear no evil, for thou art To it me thy rod and the star Have they comfort me?"
+        },
+        {
+          "reference": "Isaiah 41:10",
+          "start": 46,
+          "end": 54,
+          "matches": 19,
+          "werPass": 0.2,
+          "werLive": 0.32,
+          "top1": 52,
+          "top5": true,
+          "passAnswer": "Isaiah 41:10",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Fear thou not, for I am with thee, be not dismayed, for I am thy God, I will strengthen thee.",
+          "liveHeard": "Fear thou not, for I am with thee. Be not dismayed For i am thy god I was strengthened deep"
+        },
+        {
+          "reference": "John 3:16",
+          "start": 62,
+          "end": 74,
+          "matches": 25,
+          "werPass": 0.12,
+          "werLive": 0.28,
+          "top1": 64,
+          "top5": true,
+          "passAnswer": "John 3:16",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God so loved the world that He gave His only begotten Son that also ever believed in Him should not perish but have everlasting life.",
+          "liveHeard": "For God so loved us. world that he gave his only be Guttings song that also Whoever believeth in him, Should not perish well Have everlasting life"
+        },
+        {
+          "reference": "John 3:17",
+          "start": 82,
+          "end": 90,
+          "matches": 21,
+          "werPass": 0,
+          "werLive": 0.3636,
+          "top1": 82,
+          "top5": true,
+          "passAnswer": "John 3:17",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God sent not his son into the world to condemn the world, but that the world through him might be saved.",
+          "liveHeard": "For God sent not his son. Into the world to condemn the war to condemn But at the World Tour we here Might be see"
+        },
+        {
+          "reference": "Romans 8:28",
+          "start": 94,
+          "end": 102,
+          "matches": 25,
+          "werPass": 0.08,
+          "werLive": 0.28,
+          "top1": 96,
+          "top5": true,
+          "passAnswer": "Romans 8:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "And we know that all things work together for good to them, the love God, to them who are called according to his purpose.",
+          "liveHeard": "And we know that all things To work together for good to them the love to work together God, to them who are A code according to his purpose"
+        },
+        {
+          "reference": "Philippians 4:6-7",
+          "start": 108,
+          "end": 128,
+          "matches": 39,
+          "werPass": 0.125,
+          "werLive": 0.75,
+          "top1": 108,
+          "top5": true,
+          "passAnswer": "Philippians 4:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Be careful for nothing but in everything by prayer and supplication with thanksgiving let your request be made known unto god and the peace of god which passeth all understanding shall keep your heart and mind through christ jesus",
+          "liveHeard": "Be careful for nothing. 100%. But in everything, By pre-an supplication we Thanksgiving let your Request the mid-nun on To go and the people Peace of God with the Lord. It should pass it all on the standings. Shall keep your heart up. A mind to cry Jesus."
+        },
+        {
+          "reference": "Matthew 11:28",
+          "start": 132,
+          "end": 138,
+          "matches": 16,
+          "werPass": 0.0588,
+          "werLive": 0.8824,
+          "top1": null,
+          "top5": true,
+          "passAnswer": "Matthew 11:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Come unto me, all ye that labor and are heavy laden, and I will give you rest.",
+          "liveHeard": "1. Come unto me, O all who are in Or you the label and have ever ever ever Ladies and i will give you"
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "start": 142,
+          "end": 154,
+          "matches": 23,
+          "werPass": 0.2593,
+          "werLive": 0.7778,
+          "top1": 150,
+          "top5": true,
+          "passAnswer": "Proverbs 3:5",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Trust in the law with all thy heart, and lean not unto thy own understanding in all thy ways, acknowledging, and they shall direct thy part.",
+          "liveHeard": "Six trust in the lord trust in the lord All with all thy heart, and with all thy heart. Lay not unto thy own understanding. In all thy ways Acknowledging initial Direct to thy parts. 7."
+        },
+        {
+          "reference": "2 Timothy 1:7",
+          "start": 156,
+          "end": 166,
+          "matches": 21,
+          "werPass": 0.0476,
+          "werLive": 0.619,
+          "top1": 160,
+          "top5": true,
+          "passAnswer": "2 Timothy 1:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God hath not given us the spirit of fear but of power and of love and of the sound mind.",
+          "liveHeard": "1. For God acts in the name of Jesus. Not giving us the spirit of fear But of power and of ruler and of ruler. Love and of the sound Mind"
+        },
+        {
+          "reference": "Psalms 46:1",
+          "start": 170,
+          "end": 178,
+          "matches": 12,
+          "werPass": 0,
+          "werLive": 0.25,
+          "top1": 170,
+          "top5": true,
+          "passAnswer": "Psalms 46:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "God is our refuge and strength a very present help in trouble.",
+          "liveHeard": "God is our refuge and strength. Strength, a very powerful Present elb In trouble"
+        }
+      ],
+      "falseDetections": [
+        {
+          "at": 42,
+          "fired": "Isaiah 40:11",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "rod and the star Have they comfort me? For 10 weeks, me, to Isaiah chapter 40 verse 11.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 44,
+          "fired": "Isaiah 40:11",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "star Have they comfort me? For 10 weeks, me, to Isaiah chapter 40 verse 11. One verse ten",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 60,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "For i am thy god I was strengthened deep D. Now, john chapter 3, Beginning at verse 16.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 76,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "only be Guttings song that also Whoever believeth in him, Should not perish well Have everlasting life Even",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 80,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "also Whoever believeth in him, Should not perish well Have everlasting life Even And look at verse 17.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 92,
+          "fired": "Romans 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "condemn But at the World Tour we here Might be see Eve. Romans chapter 3. 8 verse 28.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Romans 8:28"
+        },
+        {
+          "at": 106,
+          "fired": "Esther 6:7",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "them who are A code according to his purpose Oppos. A Philippians 4 says, Vasti seeks and seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "at": 138,
+          "fired": "Genesis 30:28",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "in Or you the label and have ever ever ever Ladies and i will give you Rushed proverb",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 140,
+          "fired": "Genesis 30:28",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "and have ever ever ever Ladies and i will give you Rushed proverb 43, verses 5 and 6.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        }
+      ],
+      "misses": [
+        {
+          "reference": "Matthew 11:28",
+          "at": 132,
+          "answers": [
+            "Exodus 15:18 at 134.0 s",
+            "Genesis 30:28 at 136.0 s"
+          ]
+        }
+      ],
+      "jumps": [
+        {
+          "verse": "Psalms 23:1",
+          "at": [
+            6,
+            8
+          ],
+          "top1": [
+            "Psalms 118:14",
+            "Psalms 23:1"
+          ]
+        },
+        {
+          "verse": "Isaiah 41:10",
+          "at": [
+            46,
+            48,
+            52
+          ],
+          "top1": [
+            "Isaiah 40:11",
+            "Isaiah 43:5",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "verse": "John 3:16",
+          "at": [
+            62,
+            64,
+            70
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16",
+            "John 3:15"
+          ]
+        },
+        {
+          "verse": "Romans 8:28",
+          "at": [
+            94,
+            96
+          ],
+          "top1": [
+            "Romans 3",
+            "Romans 8:28"
+          ]
+        },
+        {
+          "verse": "Philippians 4:6-7",
+          "at": [
+            108,
+            120,
+            124
+          ],
+          "top1": [
+            "Philippians 4:6",
+            "Joshua 24:24",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "verse": "Matthew 11:28",
+          "at": [
+            134,
+            136
+          ],
+          "top1": [
+            "Exodus 15:18",
+            "Genesis 30:28"
+          ]
+        },
+        {
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            142,
+            144,
+            146,
+            150
+          ],
+          "top1": [
+            "Psalms 115:11",
+            "Psalms 115:10",
+            "Matthew 22:37",
+            "Proverbs 3:6"
+          ]
+        },
+        {
+          "verse": "2 Timothy 1:7",
+          "at": [
+            156,
+            158,
+            160
+          ],
+          "top1": [
+            "Acts 5:40",
+            "Acts 4:18",
+            "2 Timothy 1:7"
+          ]
+        }
+      ]
+    },
+    {
+      "take": "Take A",
+      "file": "Take 1_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "engine": "parakeet",
+      "seconds": 183.7,
+      "loadMs": 3684,
+      "werPass": 0.08724378177196805,
+      "werLive": 0.5545111154731251,
+      "firstVerseMs": 8000,
+      "chunkMeanMs": 388.45600210869554,
+      "chunkWorstMs": 613.491117,
+      "rtf": 0.19469609703420715,
+      "top1": 0.75,
+      "top5": 0.8333333333333334,
+      "passTop1": 0.9166666666666666,
+      "passTop5": 0.9166666666666666,
+      "detectionMs": 480.6549690322582,
+      "spans": [
+        {
+          "reference": "Psalms 23:1",
+          "start": 6,
+          "end": 12,
+          "matches": 9,
+          "werPass": 0.1111,
+          "werLive": 0.4444,
+          "top1": 8,
+          "top5": true,
+          "passAnswer": "Psalms 23:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "the LOD is my shepherd, I shall not want.",
+          "liveHeard": " My shepherd, I shall not. "
+        },
+        {
+          "reference": "Psalms 23:2-3",
+          "start": 16,
+          "end": 30,
+          "matches": 31,
+          "werPass": 0.1563,
+          "werLive": 0.9688,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "Psalms 23:3",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "two. He maketh me to lie down in green pasture. He leadeth me beside the still waters. He restoreth my soul. He leadeth me in a path of righteousness for his name's sake. three.",
+          "liveHeard": "   Water. So  His namesake three."
+        },
+        {
+          "reference": "Psalms 23:4",
+          "start": 28,
+          "end": 40,
+          "matches": 30,
+          "werPass": 0.1333,
+          "werLive": 0.6667,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "Job 38:17",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "three. Yea, though I walk through the valley of the shadow of death, I will fear no evil, for thou art to eat me, thy rod and thy staff they comfort me. four.",
+          "liveHeard": "His namesake three. Ye do I Walk through the valley of the shadow of death.   They comfort me."
+        },
+        {
+          "reference": "Isaiah 41:10",
+          "start": 46,
+          "end": 54,
+          "matches": 19,
+          "werPass": 0.2,
+          "werLive": 0.32,
+          "top1": 50,
+          "top5": true,
+          "passAnswer": "Isaiah 41:10",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Fear thou not, for I am with thee, be not dismayed, for I am thy God, I will strengthen thee.",
+          "liveHeard": "Fear thou not for I am with Be not dismayed. for I am thy God. I was strengthen D."
+        },
+        {
+          "reference": "John 3:16",
+          "start": 62,
+          "end": 74,
+          "matches": 25,
+          "werPass": 0,
+          "werLive": 0.44,
+          "top1": 72,
+          "top5": true,
+          "passAnswer": "John 3:16",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God so loved the world that he gave his only begotten son, that whosoever believeth in him should not perish, but have everlasting life.",
+          "liveHeard": "For God so loved the   whoever believeth in him Should not perish. But I've everlasting life."
+        },
+        {
+          "reference": "John 3:17",
+          "start": 82,
+          "end": 90,
+          "matches": 21,
+          "werPass": 0,
+          "werLive": 0.6818,
+          "top1": 82,
+          "top5": true,
+          "passAnswer": "John 3:17",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God sent not his son into the world to condemn the world, but that the world through him might be saved.",
+          "liveHeard": "For God sent not his soul.   Might be C."
+        },
+        {
+          "reference": "Romans 8:28",
+          "start": 94,
+          "end": 102,
+          "matches": 25,
+          "werPass": 0.08,
+          "werLive": 0.6,
+          "top1": 94,
+          "top5": true,
+          "passAnswer": "Romans 8:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "And we know that all things work together for good to them that love God, to them who are accord according to his purpose.",
+          "liveHeard": "And we know that all things  God According to his power."
+        },
+        {
+          "reference": "Philippians 4:6-7",
+          "start": 108,
+          "end": 128,
+          "matches": 39,
+          "werPass": 0.15,
+          "werLive": 0.675,
+          "top1": 110,
+          "top5": true,
+          "passAnswer": "Philippians 4:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Be careful for nothing, but in everything by prayer and supplication with thanksgiving. Let your request be made known unto God, and the peace of God which passeth all understanding shall keep your heart and mind to Christ Jesus.",
+          "liveHeard": "Be careful for nothing. But in everything.    And the Peace of God.  Uh Mind to Christ Jesus."
+        },
+        {
+          "reference": "Matthew 11:28",
+          "start": 132,
+          "end": 138,
+          "matches": 16,
+          "werPass": 0.0588,
+          "werLive": 0.5294,
+          "top1": 132,
+          "top5": true,
+          "passAnswer": "Matthew 11:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Come unto me, all ye that label and are heavy laden, and I will give you rest.",
+          "liveHeard": "Come unto me.  And I will give you a"
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "start": 142,
+          "end": 154,
+          "matches": 23,
+          "werPass": 0.0741,
+          "werLive": 0.5185,
+          "top1": null,
+          "top5": true,
+          "passAnswer": "Proverbs 3:6",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Trust in the Lord with all thy heart, and lean not unto thy own understanding, in all thy ways, acknowledge him, and he shall direct thy paths.",
+          "liveHeard": "Trust in the Lord.  Lean not unto thy own understanding. in all thy ways.  "
+        },
+        {
+          "reference": "2 Timothy 1:7",
+          "start": 156,
+          "end": 166,
+          "matches": 21,
+          "werPass": 0,
+          "werLive": 0.4762,
+          "top1": 158,
+          "top5": true,
+          "passAnswer": "2 Timothy 1:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God hath not given us the spirit of fear, but of power, and of love, and of a sound mind.",
+          "liveHeard": "For God at Not giving us the spirit of fear.  Love the sound mind."
+        },
+        {
+          "reference": "Psalms 46:1",
+          "start": 170,
+          "end": 178,
+          "matches": 12,
+          "werPass": 0.0833,
+          "werLive": 0.3333,
+          "top1": 174,
+          "top5": true,
+          "passAnswer": "Psalms 46:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "God is our refuge and strength, a very present elbow in trouble.",
+          "liveHeard": "God is our refuge and  Present up. in trouble."
+        }
+      ],
+      "falseDetections": [
+        {
+          "at": 2,
+          "fired": "Amos 5:23",
+          "confidence": 0.64,
+          "mode": "semantic",
+          "heard": "Take one. Bible Song Pro Studio",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 23:1"
+        },
+        {
+          "at": 14,
+          "fired": "2 Timothy 2:2",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "Take one. Bible Song Pro Studio My shepherd, I shall not. Make it me to Two.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 23:2-3"
+        },
+        {
+          "at": 40,
+          "fired": "Job 38:17",
+          "confidence": 0.92,
+          "mode": "verbatim",
+          "heard": "do I Walk through the valley of the shadow of death. They comfort me. Four Tong with me.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 42,
+          "fired": "Isaiah 40:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 60,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "thy God. I was strengthen D. Ye are we helped Now John chapter three. beginning at verse sixteen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 76,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "For God so loved the whoever believeth in him Should not perish. But I've everlasting life. Thanks. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 80,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "whoever believeth in him Should not perish. But I've everlasting life. Thanks. Amen. And look at verse seventeen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 106,
+          "fired": "Acts 13:23",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "know that all things God According to his power. Look at that. Philippians four Vasi six and seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "at": 130,
+          "fired": "Matthew 11:28",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "of God. Uh Mind to Christ Jesus. Yeah, the Lord in my Matthew chapter eleven verse twenty eight.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "at": 154,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "the Lord. Lean not unto thy own understanding. in all thy ways. Con Timothy chapter one verse seven.",
+          "kind": "lead-in-reference",
+          "nextVerse": "2 Timothy 1:7"
+        }
+      ],
+      "misses": [
+        {
+          "reference": "Psalms 23:2-3",
+          "at": 16,
+          "answers": [
+            "Psalms 23:1 at 22.0 s",
+            "Psalms 23:1 at 24.0 s"
+          ]
+        },
+        {
+          "reference": "Psalms 23:4",
+          "at": 28,
+          "answers": [
+            "Psalms 23:1 at 28.0 s",
+            "Psalms 23:1 at 30.0 s",
+            "Job 38:17 at 32.0 s",
+            "Job 38:17 at 38.0 s"
+          ]
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "at": 142,
+          "answers": [
+            "Matthew 11:28 at 142.0 s",
+            "Matthew 11:28 at 146.0 s",
+            "Psalms 91:11 at 148.0 s"
+          ]
+        }
+      ],
+      "jumps": [
+        {
+          "verse": "Psalms 23:4",
+          "at": [
+            28,
+            32
+          ],
+          "top1": [
+            "Psalms 23:1",
+            "Job 38:17"
+          ]
+        },
+        {
+          "verse": "Isaiah 41:10",
+          "at": [
+            46,
+            50
+          ],
+          "top1": [
+            "Isaiah 41",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "verse": "John 3:16",
+          "at": [
+            62,
+            70,
+            72
+          ],
+          "top1": [
+            "John 3",
+            "John 3:15",
+            "John 3:16"
+          ]
+        },
+        {
+          "verse": "Philippians 4:6-7",
+          "at": [
+            108,
+            110,
+            126
+          ],
+          "top1": [
+            "Acts 13:23",
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            142,
+            148
+          ],
+          "top1": [
+            "Matthew 11:28",
+            "Psalms 91:11"
+          ]
+        },
+        {
+          "verse": "2 Timothy 1:7",
+          "at": [
+            156,
+            158
+          ],
+          "top1": [
+            "Proverbs 3:6",
+            "2 Timothy 1:7"
+          ]
+        },
+        {
+          "verse": "Psalms 46:1",
+          "at": [
+            170,
+            174
+          ],
+          "top1": [
+            "2 Timothy 1:7",
+            "Psalms 46:1"
+          ]
+        }
+      ]
+    },
+    {
+      "take": "Take B",
+      "file": "Take 2_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "engine": "moonshine-base",
+      "seconds": 188,
+      "loadMs": 3201,
+      "werPass": 0.11871042651067161,
+      "werLive": 0.5750998400201831,
+      "firstVerseMs": 12000,
+      "chunkMeanMs": 259.66701520212774,
+      "chunkWorstMs": 458.674748,
+      "rtf": 0.12984207434757147,
+      "top1": 0.9166666666666666,
+      "top5": 0.9166666666666666,
+      "passTop1": 0.9166666666666666,
+      "passTop5": 0.9166666666666666,
+      "detectionMs": 331.0335167011495,
+      "spans": [
+        {
+          "reference": "Psalms 23:1",
+          "start": 6,
+          "end": 12,
+          "matches": 0,
+          "werPass": 0.2222,
+          "werLive": 0.8889,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "Psalms 23:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "1. The Lord is my shepherd, I shall not want. 2.",
+          "liveHeard": " Is my ship hard i 1. Shamut 1. 2."
+        },
+        {
+          "reference": "Psalms 23:2-3",
+          "start": 12,
+          "end": 22,
+          "matches": 28,
+          "werPass": 0.0938,
+          "werLive": 0.6563,
+          "top1": 12,
+          "top5": true,
+          "passAnswer": "Psalms 23:3",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "He makeeth me to lie down in green pastures. He leadeth me beside the still waters. He restored my soul. He leadeth me in the path of righteousness for his name's sake.",
+          "liveHeard": "It make it me to lie down in Impostures, a leader to lead a leader to lead Me beside the steel waters. A restorate my soul He leadeth me in the path of righteous"
+        },
+        {
+          "reference": "Psalms 23:4",
+          "start": 24,
+          "end": 36,
+          "matches": 29,
+          "werPass": 0.0333,
+          "werLive": 0.1,
+          "top1": 26,
+          "top5": true,
+          "passAnswer": "Job 38:17",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "Yea, though I walk through the valley of the shadow of death, I will fear no evil, for thou art with me, thy rod and thy staff, they comfort thee.",
+          "liveHeard": "Ye, though I walk through the... Valley of the shadow of this I will fear no evil For thou art with me. Thy rod and thy staff They comfort you"
+        },
+        {
+          "reference": "Isaiah 41:10",
+          "start": 40,
+          "end": 50,
+          "matches": 22,
+          "werPass": 0,
+          "werLive": 0.48,
+          "top1": 44,
+          "top5": true,
+          "passAnswer": "Isaiah 41:10",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Fear thou not, for I am with thee. Be not dismayed, for I am thy God. I will strengthen thee, yea, I will help thee.",
+          "liveHeard": "Fear thou not. Flying with d being being God dismayed for I am thy God. I was strengthened deep. Yay, i will help do."
+        },
+        {
+          "reference": "John 3:16",
+          "start": 54,
+          "end": 66,
+          "matches": 24,
+          "werPass": 0.08,
+          "werLive": 0.56,
+          "top1": 56,
+          "top5": true,
+          "passAnswer": "John 3:16",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Verse 16 For God so loved the world that he gave his only begotten Son that whosoever believeth in him should not perish, but have everlasting life.",
+          "liveHeard": "For God so low 5. The world. That he gave his life. Only begotten son now Also ever believe it in a new Him should not perish but I've ever lost it"
+        },
+        {
+          "reference": "John 3:17",
+          "start": 70,
+          "end": 80,
+          "matches": 21,
+          "werPass": 0.0455,
+          "werLive": 0.3182,
+          "top1": 74,
+          "top5": true,
+          "passAnswer": "John 3:17",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God sent not his son into the world to condemn the world, but that the war through him might be saved.",
+          "liveHeard": "For God sent me. It's not his sound into the world. Condemn the world but the And the world through him. You might be saved"
+        },
+        {
+          "reference": "Romans 8:28",
+          "start": 82,
+          "end": 94,
+          "matches": 24,
+          "werPass": 0.04,
+          "werLive": 0.76,
+          "top1": 82,
+          "top5": true,
+          "passAnswer": "Romans 8:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "And we know that all things work together for good to them that love God, to them who are called according to his purpose.",
+          "liveHeard": "Verse 28. And we. And we. Know that all things is all. Walk together for good to them. I love God to dare to dare to dare to dare to Who are called according to And it's purpose."
+        },
+        {
+          "reference": "Philippians 4:6-7",
+          "start": 102,
+          "end": 122,
+          "matches": 39,
+          "werPass": 0.275,
+          "werLive": 1,
+          "top1": 112,
+          "top5": true,
+          "passAnswer": "Philippians 4:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "But it's everything by prayer and supplication with thanksgiving let your request be made known unto god and the peace of god we pass it all understanding shall keep your hearts and minds through christ jesus",
+          "liveHeard": "Put into everything by by putting everything by by putting everything by Pray and supplication with thanks You didn't. Oh. What's all played Make your request to make no. You have to unc's of gold. And the peace of God we pass it all. All understanding. Shark. Keep your hearts and Our minds trope our minds. Rise Jesus."
+        },
+        {
+          "reference": "Matthew 11:28",
+          "start": 126,
+          "end": 136,
+          "matches": 15,
+          "werPass": 0.2353,
+          "werLive": 0.5294,
+          "top1": 132,
+          "top5": true,
+          "passAnswer": "Matthew 11:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Eight common to me all ye that labor and are heavy-laden and i will give you rest",
+          "liveHeard": "As 28.  To me all ye that live over And are heavy-laden and are And give your list."
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "start": 140,
+          "end": 152,
+          "matches": 24,
+          "werPass": 0.1852,
+          "werLive": 0.3704,
+          "top1": 150,
+          "top5": true,
+          "passAnswer": "Proverbs 3:6",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "It says, \"Trust in the law with all thy heart, and lean not unto thy own understanding, in all thy ways acknowledge him, and he shall direct thy paths.\"",
+          "liveHeard": "It says trust in the Alone with all thy heart and love. Lean not unto thy own understanding. In all thy ways Use acknowledging. And he shall direct"
+        },
+        {
+          "reference": "2 Timothy 1:7",
+          "start": 164,
+          "end": 172,
+          "matches": 21,
+          "werPass": 0.0476,
+          "werLive": 0.5714,
+          "top1": 166,
+          "top5": true,
+          "passAnswer": "2 Timothy 1:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God hath not given us the spirit of fear but of power and of love and of his sound mind.",
+          "liveHeard": "For God has made you. For God has made you. Not giving us the spirit of fear, but of... Power and of love and of love. Of his sound mind."
+        },
+        {
+          "reference": "Psalms 46:1",
+          "start": 178,
+          "end": 182,
+          "matches": 11,
+          "werPass": 0.1667,
+          "werLive": 0.6667,
+          "top1": 182,
+          "top5": true,
+          "passAnswer": "Psalms 46:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "God is a refuge and strength in very present help in trouble.",
+          "liveHeard": "God is a refuge and strength. in very present LB in very present LB in very"
+        }
+      ],
+      "falseDetections": [
+        {
+          "at": 50,
+          "fired": "John 3:10",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "am thy God. I was strengthened deep. Yay, i will help do. Now, John chapter 3, verse 10.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 52,
+          "fired": "John 3:10",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "strengthened deep. Yay, i will help do. Now, John chapter 3, verse 10. 3 beginning at verse 16.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 66,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "ever believe it in a new Him should not perish but I've ever lost it 1999. A. 199",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 96,
+          "fired": "Philippians 4:6",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "are called according to And it's purpose. He kiev a look at Philip 4 vs 6 and 1.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "at": 98,
+          "fired": "Philippians 4:6",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "purpose. He kiev a look at Philip 4 vs 6 and 1. I said, oh, hey, dude, that",
+          "kind": "lead-in-reference",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "at": 124,
+          "fired": "Genesis 11:11",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "understanding. Shark. Keep your hearts and Our minds trope our minds. Rise Jesus. Imagine chapter 11, verse 11.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "at": 136,
+          "fired": "Proverbs 3:10",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "ye that live over And are heavy-laden and are And give your list. Proverbs chapter 3 verse 10.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 138,
+          "fired": "Proverbs 3:10",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "And are heavy-laden and are And give your list. Proverbs chapter 3 verse 10. Verses five and six.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 160,
+          "fired": "Psalms 37:38",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "He shall die thy Red ipods This is the end of the story. 20 motil 1 vah japa",
+          "kind": "lead-in-wrong",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "at": 162,
+          "fired": "Psalms 37:38",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "Red ipods This is the end of the story. 20 motil 1 vah japa I want verse seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "at": 174,
+          "fired": "Isaiah 6:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "but of... Power and of love and of love. Of his sound mind. One-fourth is six, verse one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 46:1"
+        },
+        {
+          "at": 176,
+          "fired": "Psalms 46:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "of love and of love. Of his sound mind. One-fourth is six, verse one. Psalm 46 verse 1.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Psalms 46:1"
+        }
+      ],
+      "misses": [
+        {
+          "reference": "Psalms 23:1",
+          "at": 6,
+          "answers": [
+            "1 Timothy 1:2 at 10.0 s"
+          ]
+        }
+      ],
+      "jumps": [
+        {
+          "verse": "Psalms 23:2-3",
+          "at": [
+            12,
+            20
+          ],
+          "top1": [
+            "Psalms 23:2",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "verse": "Psalms 23:4",
+          "at": [
+            24,
+            26
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 23:4"
+          ]
+        },
+        {
+          "verse": "John 3:16",
+          "at": [
+            54,
+            56
+          ],
+          "top1": [
+            "John 3:10",
+            "John 3:16"
+          ]
+        },
+        {
+          "verse": "Matthew 11:28",
+          "at": [
+            126,
+            132
+          ],
+          "top1": [
+            "Philippians 4:7",
+            "Matthew 11:28"
+          ]
+        },
+        {
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            140,
+            142,
+            146,
+            150
+          ],
+          "top1": [
+            "Proverbs 3:10",
+            "Matthew 22:37",
+            "Deuteronomy 10:12",
+            "Proverbs 3:6"
+          ]
+        },
+        {
+          "verse": "2 Timothy 1:7",
+          "at": [
+            164,
+            166
+          ],
+          "top1": [
+            "Nehemiah 12:43",
+            "2 Timothy 1:7"
+          ]
+        },
+        {
+          "verse": "Psalms 46:1",
+          "at": [
+            178,
+            182
+          ],
+          "top1": [
+            "Psalms 62:8",
+            "Psalms 46:1"
+          ]
+        }
+      ]
+    },
+    {
+      "take": "Take B",
+      "file": "Take 2_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "engine": "parakeet",
+      "seconds": 188,
+      "loadMs": 5689,
+      "werPass": 0.08885160545699762,
+      "werLive": 0.6079852652340397,
+      "firstVerseMs": 10000,
+      "chunkMeanMs": 546.9801368297874,
+      "chunkWorstMs": 989.90531,
+      "rtf": 0.2735144774442296,
+      "top1": 0.75,
+      "top5": 0.75,
+      "passTop1": 0.9166666666666666,
+      "passTop5": 0.9166666666666666,
+      "detectionMs": 506.60827567999996,
+      "spans": [
+        {
+          "reference": "Psalms 23:1",
+          "start": 6,
+          "end": 12,
+          "matches": 0,
+          "werPass": 0.1111,
+          "werLive": 0.4444,
+          "top1": 10,
+          "top5": true,
+          "passAnswer": "Psalms 23:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "The LORD is my shepherd, I shall not want to",
+          "liveHeard": "The Lord I Shall not want. Two."
+        },
+        {
+          "reference": "Psalms 23:2-3",
+          "start": 12,
+          "end": 22,
+          "matches": 28,
+          "werPass": 0.1875,
+          "werLive": 0.5313,
+          "top1": 12,
+          "top5": true,
+          "passAnswer": "Psalms 23:3",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "It maketh me to lie down in green pastures, It leadeth me beside the steel waters, It restoreth my soul, It leadeth me in the path of righteousness for his name's sake.",
+          "liveHeard": "It maketh me to lie down in green. A leader  A restored my soul. It leadeth me in the path of righteousness."
+        },
+        {
+          "reference": "Psalms 23:4",
+          "start": 24,
+          "end": 36,
+          "matches": 29,
+          "werPass": 0.0333,
+          "werLive": 0.1667,
+          "top1": 28,
+          "top5": true,
+          "passAnswer": "Job 38:17",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "Yea, though I walk through the valley of the shadow of death, I will fear no evil, for thou art with me, thy rod and thy staff be comfort me.",
+          "liveHeard": "Yeah walk through the Valley of the shadow of Ets. I will fear no evil. For thou art with me. Thy road and thy staff. They comfort me."
+        },
+        {
+          "reference": "Isaiah 41:10",
+          "start": 40,
+          "end": 50,
+          "matches": 22,
+          "werPass": 0,
+          "werLive": 0.64,
+          "top1": 46,
+          "top5": true,
+          "passAnswer": "Isaiah 41:10",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Fear thou not, for I am with thee. Be not dismayed, for I am thy God I will strengthen thee, yea, I will help thee.",
+          "liveHeard": "Fear thou not. Why am we D. B.  I will strengthen thee. Ye I we L D."
+        },
+        {
+          "reference": "John 3:16",
+          "start": 54,
+          "end": 66,
+          "matches": 24,
+          "werPass": 0.04,
+          "werLive": 0.88,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "John 3:16",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "sixteen for God so loved the world, that he gave his only begotten son, that whosoever believeth in him should not perish, but have everlasting life.",
+          "liveHeard": "For God's law.   Who so ever believed in? But I've ever lasting"
+        },
+        {
+          "reference": "John 3:17",
+          "start": 70,
+          "end": 80,
+          "matches": 21,
+          "werPass": 0,
+          "werLive": 0.8636,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "John 3:17",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God sent not his son into the world to condemn the world, but that the world through him might be saved.",
+          "liveHeard": "For God's sake.  condemn the war.  "
+        },
+        {
+          "reference": "Romans 8:28",
+          "start": 82,
+          "end": 94,
+          "matches": 24,
+          "werPass": 0.16,
+          "werLive": 0.8,
+          "top1": 82,
+          "top5": true,
+          "passAnswer": "Romans 8:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "eight and we know that all things work together for good to them that love God, to them who are called according to his purpose. Be careful",
+          "liveHeard": "Verse twenty eight.   that love God. U accord according to Popular."
+        },
+        {
+          "reference": "Philippians 4:6-7",
+          "start": 102,
+          "end": 122,
+          "matches": 39,
+          "werPass": 0.125,
+          "werLive": 0.6,
+          "top1": 102,
+          "top5": true,
+          "passAnswer": "Philippians 4:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "But in every thing by prayer and supplication with thanksgiving, let your request be made known unto God. And the peace of God which passeth all understanding shall keep your hearts and minds through Christ Jesus.",
+          "liveHeard": "But in every thing by Prayer and supplication with things. Oh what if I play that? Let your request be made no. Onto God. And the piece of gold we pass it on.  Keep your hearts.  Christ Jesus"
+        },
+        {
+          "reference": "Matthew 11:28",
+          "start": 126,
+          "end": 136,
+          "matches": 15,
+          "werPass": 0.1765,
+          "werLive": 0.8235,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "Matthew 11:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Eight Come unto me, all ye that labor and are every laden, and I will give you rest.",
+          "liveHeard": " ¿Cómo? to me, oh yeah  We give you rest."
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "start": 140,
+          "end": 152,
+          "matches": 24,
+          "werPass": 0.1852,
+          "werLive": 0.6296,
+          "top1": 144,
+          "top5": true,
+          "passAnswer": "Proverbs 3:6",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "It says Trust in the law with all thy heart, and lean not unto thy own understanding. In all thy ways, acknowledge him, and he shall direct thy paths.",
+          "liveHeard": "It says trust in the  Lean not unto thy own understanding. In all thy way. Aknowledge in And each other"
+        },
+        {
+          "reference": "2 Timothy 1:7",
+          "start": 164,
+          "end": 172,
+          "matches": 21,
+          "werPass": 0.0476,
+          "werLive": 0.6667,
+          "top1": 168,
+          "top5": true,
+          "passAnswer": "2 Timothy 1:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God had not given us the spirit of fear, but of power, and of love, and of a sound mind.",
+          "liveHeard": "For God are not  power and of love. "
+        },
+        {
+          "reference": "Psalms 46:1",
+          "start": 178,
+          "end": 182,
+          "matches": 11,
+          "werPass": 0,
+          "werLive": 0.25,
+          "top1": 178,
+          "top5": true,
+          "passAnswer": "Psalms 46:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "God is our refuge and strength, a very present help in trouble.",
+          "liveHeard": "God is our refuge and strength. A very present LP."
+        }
+      ],
+      "falseDetections": [
+        {
+          "at": 38,
+          "fired": "Isaiah 41:10",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "me. Thy road and thy staff. They comfort me. Point me to Isaiah. chapter forty one verse ten.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 100,
+          "fired": "Philippians 4:6",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "according to Popular. Bequa filip Oh hey dude that's like my favorite little works Be careful for nothing.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "at": 122,
+          "fired": "Colossians 1:3",
+          "confidence": 0.88,
+          "mode": "quoted-verse-bm25",
+          "heard": "God. And the piece of gold we pass it on. Keep your hearts. Christ Jesus Yeah the lord",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "at": 136,
+          "fired": "Matthew 11",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "the lord Matthew chapter 11 ¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 138,
+          "fired": "Isaiah 5:6",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse Vas is five and six.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 176,
+          "fired": "Psalms 46:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "For God are not power and of love. Uomo. forty six that's one. Psalm forty six verse one.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Psalms 46:1"
+        }
+      ],
+      "misses": [
+        {
+          "reference": "John 3:16",
+          "at": 54,
+          "answers": []
+        },
+        {
+          "reference": "John 3:17",
+          "at": 70,
+          "answers": []
+        },
+        {
+          "reference": "Matthew 11:28",
+          "at": 126,
+          "answers": [
+            "Matthew 11 at 128.0 s",
+            "Matthew 11 at 130.0 s",
+            "Matthew 11 at 134.0 s"
+          ]
+        }
+      ],
+      "jumps": [
+        {
+          "verse": "Psalms 23:2-3",
+          "at": [
+            12,
+            20
+          ],
+          "top1": [
+            "Psalms 23:2",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "verse": "Psalms 23:4",
+          "at": [
+            24,
+            28
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 23:4"
+          ]
+        },
+        {
+          "verse": "Isaiah 41:10",
+          "at": [
+            40,
+            46
+          ],
+          "top1": [
+            "Psalms 23:4",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "verse": "Philippians 4:6-7",
+          "at": [
+            102,
+            116
+          ],
+          "top1": [
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            140,
+            144
+          ],
+          "top1": [
+            "Proverbs 3",
+            "Proverbs 3:5"
+          ]
+        }
+      ]
+    },
+    {
+      "take": "Take C",
+      "file": "Take 3_Rode Microphone.mp3",
+      "microphone": "Rode microphone",
+      "engine": "moonshine-base",
+      "seconds": 181.5,
+      "loadMs": 3300,
+      "werPass": 0.17170592774146698,
+      "werLive": 0.5607297384441993,
+      "firstVerseMs": 10000,
+      "chunkMeanMs": 195.85881645054945,
+      "chunkWorstMs": 350.71425,
+      "rtf": 0.09800849472860133,
+      "top1": 1,
+      "top5": 1,
+      "passTop1": 0.8333333333333334,
+      "passTop5": 0.8333333333333334,
+      "detectionMs": 320.73875584337355,
+      "spans": [
+        {
+          "reference": "Psalms 23:1",
+          "start": 8,
+          "end": 14,
+          "matches": 9,
+          "werPass": 1,
+          "werLive": 0,
+          "top1": 10,
+          "top5": true,
+          "passAnswer": "(nothing)",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "",
+          "liveHeard": "The Lord is My shepherd i Shall not want."
+        },
+        {
+          "reference": "Psalms 23:2-3",
+          "start": 14,
+          "end": 28,
+          "matches": 32,
+          "werPass": 0.0938,
+          "werLive": 0.4063,
+          "top1": 18,
+          "top5": true,
+          "passAnswer": "Psalms 23:2",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "2. He maketh me to lie down in green pastures. He leadeth me beside the still waters. He restoreth my soul. He leadeth me in a part of righteousness for his name's sake.",
+          "liveHeard": "2. It makes me... 2. So lie down in green pastures. He leadeth me beside us. Still waters, a rich Store it my soul. He leadeth me in a path of righteous For his name's sake."
+        },
+        {
+          "reference": "Psalms 23:4",
+          "start": 28,
+          "end": 40,
+          "matches": 30,
+          "werPass": 0.0667,
+          "werLive": 0.4667,
+          "top1": 32,
+          "top5": true,
+          "passAnswer": "Job 38:17",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "3. Yea, though I walk through the valley of the shadow of death, I will fear no evil, for thou art with me. Thy Lord and thy staff, they comfort me.",
+          "liveHeard": "Three, yea, yea. No i walked through the valley of the The shadow of that, I will feel. There no evil, for thou art who is Me thy lord and i start Have they comfort me?"
+        },
+        {
+          "reference": "Isaiah 41:10",
+          "start": 44,
+          "end": 56,
+          "matches": 23,
+          "werPass": 0.12,
+          "werLive": 1.2,
+          "top1": 44,
+          "top5": true,
+          "passAnswer": "Isaiah 41:10",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "1. Fear thou not, for I am with thee. Be not dismayed, for I am thy God. I will strengthen thee, yea, I will",
+          "liveHeard": "I am the one who has the power. God's fire with thee. Be not dismayed for I am not dismayed I will not be able to do it. Trentine D, yea, I will keep the i will keep the i will keep the"
+        },
+        {
+          "reference": "John 3:16",
+          "start": 66,
+          "end": 78,
+          "matches": 25,
+          "werPass": 0,
+          "werLive": 0.48,
+          "top1": 68,
+          "top5": true,
+          "passAnswer": "John 3:16",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God so loved the world that He gave His only begotten Son that whosoever believeth in Him should not perish but have everlasting life.",
+          "liveHeard": "For God so loved the world that And he gave his only begotten son. They are also ever believeth in the name of God He should not perish. But have ever Lasting life"
+        },
+        {
+          "reference": "John 3:17",
+          "start": 82,
+          "end": 90,
+          "matches": 19,
+          "werPass": 0,
+          "werLive": 0.4545,
+          "top1": 86,
+          "top5": true,
+          "passAnswer": "John 3:17",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God sent not his Son into the world to condemn the world, but that the world through him might be saved.",
+          "liveHeard": "17. 17. 17. God sent not a son Into the world to condemn the world but by the The word through him my"
+        },
+        {
+          "reference": "Romans 8:28",
+          "start": 94,
+          "end": 104,
+          "matches": 25,
+          "werPass": 0.08,
+          "werLive": 0.24,
+          "top1": 96,
+          "top5": true,
+          "passAnswer": "Romans 8:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "And we know that all things work together for good to them, the love of God, to them who are the called according to his purpose.",
+          "liveHeard": "And we know that all things, all things, all things To work together for good. To them that love God To them who are the code According to his purpose."
+        },
+        {
+          "reference": "Philippians 4:6-7",
+          "start": 106,
+          "end": 124,
+          "matches": 37,
+          "werPass": 0.175,
+          "werLive": 0.8,
+          "top1": 108,
+          "top5": true,
+          "passAnswer": "Philippians 4:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "and seven. Be careful for nothing, but in everything by prayer and supplication with thanksgiving, let your request be made known unto God. And the peace of God which passes all understanding shall keep your heart and minds through Christ Jesus.",
+          "liveHeard": "66 and 7. Be 66 and Careful for nothing but in everything everything by praying supplication With thanksgiving let your reward Request be made known unto god And the peace of God and the peace of God and the On which pass it all on the start. Only one person can keep your heart. Our minds through crises."
+        },
+        {
+          "reference": "Matthew 11:28",
+          "start": 128,
+          "end": 134,
+          "matches": 17,
+          "werPass": 0.1176,
+          "werLive": 0.8824,
+          "top1": 128,
+          "top5": true,
+          "passAnswer": "Matthew 11:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Come unto me, O ye that labor and are heavy laden, and I will give you rest.",
+          "liveHeard": "It's come unto me. This is the first time I have ever seen a bird in Add in and I will give you rest."
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "start": 138,
+          "end": 150,
+          "matches": 25,
+          "werPass": 0.0741,
+          "werLive": 0.3704,
+          "top1": 140,
+          "top5": true,
+          "passAnswer": "Proverbs 3:6",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Trust in the Lord with all thy heart, and lean not unto thy own understanding, in all thy ways acknowledge him, and he shall direct thy paths.",
+          "liveHeard": "Trust in the Lord. With all thy heart and all thy heart. Lean not unto thy own understanding In all thy way, It's acknowledge in. And he shall direct"
+        },
+        {
+          "reference": "2 Timothy 1:7",
+          "start": 160,
+          "end": 166,
+          "matches": 20,
+          "werPass": 0,
+          "werLive": 0.4286,
+          "top1": 162,
+          "top5": true,
+          "passAnswer": "2 Timothy 1:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God hath not given us the spirit of fear, but of power, and of love, and of a sound mind.",
+          "liveHeard": "O God, hath not given us the spirit of God. The Lord is the Lord. Love and of his sound man"
+        },
+        {
+          "reference": "Psalms 46:1",
+          "start": 172,
+          "end": 176,
+          "matches": 11,
+          "werPass": 0.3333,
+          "werLive": 1,
+          "top1": 172,
+          "top5": true,
+          "passAnswer": "Psalms 46:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "1. God is a refuge and strength, a very present help.",
+          "liveHeard": "All these are refuge of strengths if Very present elb in troop in troop in tro"
+        }
+      ],
+      "falseDetections": [
+        {
+          "at": 40,
+          "fired": "Isaiah 13:15",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "who is Me thy lord and i start Have they comfort me? Turn with me to Isaiah 13:15",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 42,
+          "fired": "Isaiah 41:10",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "and i start Have they comfort me? Turn with me to Isaiah 13:15 Isaiah chapter 41 verse 10.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 56,
+          "fired": "Psalms 119:115",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "I will keep the i will keep the i will keep the And I'll do the last one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 60,
+          "fired": "Psalms 119:115",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "will keep the i will keep the i will keep the And I'll do the last one. E-F-D.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 64,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter At verse 16.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 78,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "ever believeth in the name of God He should not perish. But have ever Lasting life Amen. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 92,
+          "fired": "Romans 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "condemn the world but by the The word through him my Received. Romans chapter 3. 8 verse 28.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Romans 8:28"
+        },
+        {
+          "at": 124,
+          "fired": "Psalms 116:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "start. Only one person can keep your heart. Our minds through crises. Yes, the Lord is the Lord.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "at": 126,
+          "fired": "Matthew 11:28",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "heart. Our minds through crises. Yes, the Lord is the Lord. Matthew chapter 11 verse 28. Matthew chapter",
+          "kind": "lead-in-reference",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "at": 134,
+          "fired": "Proverbs 11",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "ever seen a bird in Add in and I will give you rest. St. Proverbs chapter 11, verses",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 136,
+          "fired": "Proverbs 11",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "in and I will give you rest. St. Proverbs chapter 11, verses Step 3, verses 5 and 6.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 158,
+          "fired": "1 Peter 1:7",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "way, It's acknowledge in. And he shall direct Die parts. 2 Timothy chapter 1. The one verse seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "at": 170,
+          "fired": "Psalms 116:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "The Lord is the Lord. Love and of his sound man Psalm 46 1. Verse 1. Go. Go.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 46:1"
+        }
+      ],
+      "misses": [],
+      "jumps": [
+        {
+          "verse": "Psalms 23:2-3",
+          "at": [
+            14,
+            18,
+            24
+          ],
+          "top1": [
+            "Psalms 23:1",
+            "Psalms 23:2",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "verse": "Psalms 23:4",
+          "at": [
+            28,
+            32
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 23:4"
+          ]
+        },
+        {
+          "verse": "Isaiah 41:10",
+          "at": [
+            44,
+            52,
+            54
+          ],
+          "top1": [
+            "Isaiah 41:10",
+            "Psalms 36:12",
+            "Psalms 119:115"
+          ]
+        },
+        {
+          "verse": "John 3:16",
+          "at": [
+            66,
+            68,
+            74
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16",
+            "John 3:15"
+          ]
+        },
+        {
+          "verse": "John 3:17",
+          "at": [
+            82,
+            84,
+            86
+          ],
+          "top1": [
+            "John 3:15",
+            "John 3:16",
+            "John 3:17"
+          ]
+        },
+        {
+          "verse": "Romans 8:28",
+          "at": [
+            94,
+            96
+          ],
+          "top1": [
+            "Romans 3",
+            "Romans 8:28"
+          ]
+        },
+        {
+          "verse": "Philippians 4:6-7",
+          "at": [
+            106,
+            108,
+            116
+          ],
+          "top1": [
+            "Romans 8:28",
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "verse": "Matthew 11:28",
+          "at": [
+            128,
+            130,
+            132
+          ],
+          "top1": [
+            "Matthew 11:28",
+            "Matthew 22:38",
+            "Matthew 11:28"
+          ]
+        },
+        {
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            138,
+            140,
+            144,
+            146,
+            148
+          ],
+          "top1": [
+            "Proverbs 11",
+            "Proverbs 3:5",
+            "Matthew 22:37",
+            "Proverbs 3:5",
+            "Proverbs 3:6"
+          ]
+        },
+        {
+          "verse": "2 Timothy 1:7",
+          "at": [
+            160,
+            162
+          ],
+          "top1": [
+            "2 Timothy 1",
+            "2 Timothy 1:7"
+          ]
+        }
+      ]
+    },
+    {
+      "take": "Take C",
+      "file": "Take 3_Rode Microphone.mp3",
+      "microphone": "Rode microphone",
+      "engine": "parakeet",
+      "seconds": 181.5,
+      "loadMs": 3696,
+      "werPass": 0.0711537144319007,
+      "werLive": 0.6209006115072291,
+      "firstVerseMs": 10000,
+      "chunkMeanMs": 334.3014897472527,
+      "chunkWorstMs": 387.021264,
+      "rtf": 0.16771313600568138,
+      "top1": 0.8333333333333334,
+      "top5": 0.9166666666666666,
+      "passTop1": 0.9166666666666666,
+      "passTop5": 0.9166666666666666,
+      "detectionMs": 335.1944690312499,
+      "spans": [
+        {
+          "reference": "Psalms 23:1",
+          "start": 8,
+          "end": 14,
+          "matches": 9,
+          "werPass": 0,
+          "werLive": 0.4444,
+          "top1": 10,
+          "top5": true,
+          "passAnswer": "Psalms 23:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "The Lord is my shepherd. I shall not want.",
+          "liveHeard": "The Lord is My shepherd. Shot wants."
+        },
+        {
+          "reference": "Psalms 23:2-3",
+          "start": 14,
+          "end": 28,
+          "matches": 32,
+          "werPass": 0.1563,
+          "werLive": 0.4063,
+          "top1": 24,
+          "top5": true,
+          "passAnswer": "Psalms 23:3",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Two, it maketh me to lie down in green pastures. It leadeth me beside the still waters. He restoreth my soul. He leadeth me in a path of righteousness for his name's sake.",
+          "liveHeard": " To lie down in green pastures. It leadeth me beside a   He leadeth me in a path of righteousness. For his name's sake."
+        },
+        {
+          "reference": "Psalms 23:4",
+          "start": 28,
+          "end": 40,
+          "matches": 30,
+          "werPass": 0.0667,
+          "werLive": 0.7,
+          "top1": null,
+          "top5": true,
+          "passAnswer": "Job 38:17",
+          "passTop1": false,
+          "passTop5": false,
+          "heard": "three. Yea, though I walk through the valley of the shadow of death, I will fear no evil, for thou art with me, thy Lord and thy staff, they comfort me.",
+          "liveHeard": "Three. Yay. Do I walk through the valley of the shell.  For Down. Thy Lord and I star. "
+        },
+        {
+          "reference": "Isaiah 41:10",
+          "start": 44,
+          "end": 56,
+          "matches": 23,
+          "werPass": 0.08,
+          "werLive": 0.6,
+          "top1": 54,
+          "top5": true,
+          "passAnswer": "Isaiah 41:10",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Fear thou not, for I am with thee. Be not dismayed, for I am thy God, I will strengthen thee, yea, I will",
+          "liveHeard": "Fear thou not.  Be not dismayed for I wish I Twenty D ye I we keep D."
+        },
+        {
+          "reference": "John 3:16",
+          "start": 66,
+          "end": 78,
+          "matches": 25,
+          "werPass": 0.04,
+          "werLive": 0.72,
+          "top1": 80,
+          "top5": true,
+          "passAnswer": "John 3:16",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God so loved the Wall, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.",
+          "liveHeard": "For God so loved the wall that    But I've ever Lasting life."
+        },
+        {
+          "reference": "John 3:17",
+          "start": 82,
+          "end": 90,
+          "matches": 19,
+          "werPass": 0.1364,
+          "werLive": 0.7727,
+          "top1": 92,
+          "top5": true,
+          "passAnswer": "John 3:17",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God sent not his son into the War to condemn the Ward, but that the Ward through him might be saved.",
+          "liveHeard": "Seventeen. God sent not a son, it's  The War True Eam"
+        },
+        {
+          "reference": "Romans 8:28",
+          "start": 94,
+          "end": 104,
+          "matches": 25,
+          "werPass": 0,
+          "werLive": 0.56,
+          "top1": 94,
+          "top5": true,
+          "passAnswer": "Romans 8:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "and we know that all things work together for good, to them that love God, to them who are the called according to his purpose.",
+          "liveHeard": "And we know that all things   To them who are the call. "
+        },
+        {
+          "reference": "Philippians 4:6-7",
+          "start": 106,
+          "end": 124,
+          "matches": 37,
+          "werPass": 0.075,
+          "werLive": 0.45,
+          "top1": 108,
+          "top5": true,
+          "passAnswer": "Philippians 4:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "and seven. Be careful for nothing, but in every thing by prayer and supplication with thanksgiving, let your request be made known unto God. And the peace of God, which passeth all understanding, shall keep your hearts and minds through Christ Jesus.",
+          "liveHeard": "B Careful for nothing, but in every Everything by prayer and supplication  The quest be made known unto God. And a piece of God.  Uh. our minds through Christ Jesus."
+        },
+        {
+          "reference": "Matthew 11:28",
+          "start": 128,
+          "end": 134,
+          "matches": 17,
+          "werPass": 0.0588,
+          "werLive": 0.3529,
+          "top1": 128,
+          "top5": true,
+          "passAnswer": "Matthew 11:28",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Come unto me, all ye that labour and are every laden, and I will give you rest.",
+          "liveHeard": "Come unto me. All ye the Libana every in and I will give you rest."
+        },
+        {
+          "reference": "Proverbs 3:5-6",
+          "start": 138,
+          "end": 150,
+          "matches": 25,
+          "werPass": 0.0741,
+          "werLive": 0.7778,
+          "top1": 138,
+          "top5": true,
+          "passAnswer": "Proverbs 3:6",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "Trust in the Lord with all thy heart, and lean not unto thy own understanding, in all thy ways, acknowledge him, and he shall direct thy paths.",
+          "liveHeard": "Trust in the law?    Acknowledge him. And E Shadows"
+        },
+        {
+          "reference": "2 Timothy 1:7",
+          "start": 160,
+          "end": 166,
+          "matches": 20,
+          "werPass": 0,
+          "werLive": 0.6667,
+          "top1": 160,
+          "top5": true,
+          "passAnswer": "2 Timothy 1:7",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "For God hath not given us the spirit of fear, but of power, and of love, and of a sound mind.",
+          "liveHeard": "God has not given us the spirit of  "
+        },
+        {
+          "reference": "Psalms 46:1",
+          "start": 172,
+          "end": 176,
+          "matches": 11,
+          "werPass": 0.1667,
+          "werLive": 1,
+          "top1": null,
+          "top5": false,
+          "passAnswer": "Psalms 46:1",
+          "passTop1": true,
+          "passTop5": true,
+          "heard": "God is our refuge and strength, a very present help",
+          "liveHeard": " "
+        }
+      ],
+      "falseDetections": [
+        {
+          "at": 40,
+          "fired": "Psalms 84:6",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "through the valley of the shell. For Down. Thy Lord and I star. Turn with me to Isaiah.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 42,
+          "fired": "Isaiah 41",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "the shell. For Down. Thy Lord and I star. Turn with me to Isaiah. Isaiah chapter forty one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 78,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "at": 126,
+          "fired": "Matthew 11:28",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "of God. Uh. our minds through Christ Jesus. Yeah the Lord in Matthew chapter eleven verse twenty eight.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "at": 136,
+          "fired": "Proverbs 3:5-6",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 158,
+          "fired": "2 Timothy 1:7",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "and six. Trust in the law? Acknowledge him. And E Shadows Oh. Uh Second Timothy Chapter one seven.",
+          "kind": "lead-in-reference",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "at": 168,
+          "fired": "Psalms 40:6",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "Timothy Chapter one seven. God has not given us the spirit of Mind One more. Psalm forty six.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 46:1"
+        },
+        {
+          "at": 176,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "God has not given us the spirit of Mind One more. Psalm forty six. That is the reason.",
+          "kind": "lead-in-wrong",
+          "nextVerse": null
+        },
+        {
+          "at": 178,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "not given us the spirit of Mind One more. Psalm forty six. That is the reason. Thank you.",
+          "kind": "lead-in-wrong",
+          "nextVerse": null
+        },
+        {
+          "at": 180,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "given us the spirit of Mind One more. Psalm forty six. That is the reason. Thank you. Oh",
+          "kind": "lead-in-wrong",
+          "nextVerse": null
+        }
+      ],
+      "misses": [
+        {
+          "reference": "Psalms 23:4",
+          "at": 28,
+          "answers": [
+            "Psalms 23:3 at 28.0 s",
+            "Psalms 23:3 at 30.0 s",
+            "Psalms 23:3 at 34.0 s",
+            "Psalms 84:6 at 36.0 s"
+          ]
+        },
+        {
+          "reference": "Psalms 46:1",
+          "at": 172,
+          "answers": []
+        }
+      ],
+      "jumps": [
+        {
+          "verse": "Psalms 23:2-3",
+          "at": [
+            16,
+            24
+          ],
+          "top1": [
+            "Psalms 23:1",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "verse": "Psalms 23:4",
+          "at": [
+            28,
+            36
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 84:6"
+          ]
+        },
+        {
+          "verse": "Isaiah 41:10",
+          "at": [
+            44,
+            54
+          ],
+          "top1": [
+            "Isaiah 41",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "verse": "John 3:16",
+          "at": [
+            66,
+            80
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16"
+          ]
+        },
+        {
+          "verse": "John 3:17",
+          "at": [
+            82,
+            84,
+            92
+          ],
+          "top1": [
+            "John 3:16",
+            "1 John 5:12",
+            "John 3:17"
+          ]
+        },
+        {
+          "verse": "Philippians 4:6-7",
+          "at": [
+            106,
+            108,
+            122
+          ],
+          "top1": [
+            "Romans 8:28",
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            138,
+            146,
+            156
+          ],
+          "top1": [
+            "Proverbs 3:5",
+            "Matthew 11:28",
+            "Proverbs 3:5"
+          ]
+        }
+      ]
+    }
+  ],
+  "combined": [
+    {
+      "engine": "moonshine-base",
+      "takes": 3,
+      "werPass": 0.12774444444444447,
+      "werLive": 0.5524388888888888,
+      "top1": 0.9444444444444444,
+      "top5": 0.9722222222222222,
+      "passTop1": 0.8888888888888888,
+      "passTop5": 0.8888888888888888,
+      "chunkMeanMs": 206.79574640234168,
+      "chunkWorstMs": 458.674748,
+      "rtf": 0.10343900904574473,
+      "firstVerseMs": 10000,
+      "loadMs": 3052.3333333333335,
+      "detectionMs": 296.4900397839173,
+      "falseDetections": [
+        {
+          "take": "Take A",
+          "at": 42,
+          "fired": "Isaiah 40:11",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "rod and the star Have they comfort me? For 10 weeks, me, to Isaiah chapter 40 verse 11.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take A",
+          "at": 44,
+          "fired": "Isaiah 40:11",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "star Have they comfort me? For 10 weeks, me, to Isaiah chapter 40 verse 11. One verse ten",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take A",
+          "at": 60,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "For i am thy god I was strengthened deep D. Now, john chapter 3, Beginning at verse 16.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take A",
+          "at": 76,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "only be Guttings song that also Whoever believeth in him, Should not perish well Have everlasting life Even",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take A",
+          "at": 80,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "also Whoever believeth in him, Should not perish well Have everlasting life Even And look at verse 17.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take A",
+          "at": 92,
+          "fired": "Romans 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "condemn But at the World Tour we here Might be see Eve. Romans chapter 3. 8 verse 28.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Romans 8:28"
+        },
+        {
+          "take": "Take A",
+          "at": 106,
+          "fired": "Esther 6:7",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "them who are A code according to his purpose Oppos. A Philippians 4 says, Vasti seeks and seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "take": "Take A",
+          "at": 138,
+          "fired": "Genesis 30:28",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "in Or you the label and have ever ever ever Ladies and i will give you Rushed proverb",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take A",
+          "at": 140,
+          "fired": "Genesis 30:28",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "and have ever ever ever Ladies and i will give you Rushed proverb 43, verses 5 and 6.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take B",
+          "at": 50,
+          "fired": "John 3:10",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "am thy God. I was strengthened deep. Yay, i will help do. Now, John chapter 3, verse 10.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take B",
+          "at": 52,
+          "fired": "John 3:10",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "strengthened deep. Yay, i will help do. Now, John chapter 3, verse 10. 3 beginning at verse 16.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take B",
+          "at": 66,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "ever believe it in a new Him should not perish but I've ever lost it 1999. A. 199",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take B",
+          "at": 124,
+          "fired": "Genesis 11:11",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "understanding. Shark. Keep your hearts and Our minds trope our minds. Rise Jesus. Imagine chapter 11, verse 11.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "take": "Take B",
+          "at": 136,
+          "fired": "Proverbs 3:10",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "ye that live over And are heavy-laden and are And give your list. Proverbs chapter 3 verse 10.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take B",
+          "at": 138,
+          "fired": "Proverbs 3:10",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "And are heavy-laden and are And give your list. Proverbs chapter 3 verse 10. Verses five and six.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take B",
+          "at": 160,
+          "fired": "Psalms 37:38",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "He shall die thy Red ipods This is the end of the story. 20 motil 1 vah japa",
+          "kind": "lead-in-wrong",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "take": "Take B",
+          "at": 162,
+          "fired": "Psalms 37:38",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "Red ipods This is the end of the story. 20 motil 1 vah japa I want verse seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "take": "Take B",
+          "at": 174,
+          "fired": "Isaiah 6:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "but of... Power and of love and of love. Of his sound mind. One-fourth is six, verse one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 46:1"
+        },
+        {
+          "take": "Take C",
+          "at": 40,
+          "fired": "Isaiah 13:15",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "who is Me thy lord and i start Have they comfort me? Turn with me to Isaiah 13:15",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take C",
+          "at": 56,
+          "fired": "Psalms 119:115",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "I will keep the i will keep the i will keep the And I'll do the last one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 60,
+          "fired": "Psalms 119:115",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "will keep the i will keep the i will keep the And I'll do the last one. E-F-D.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 64,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter At verse 16.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 78,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "ever believeth in the name of God He should not perish. But have ever Lasting life Amen. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take C",
+          "at": 92,
+          "fired": "Romans 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "condemn the world but by the The word through him my Received. Romans chapter 3. 8 verse 28.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Romans 8:28"
+        },
+        {
+          "take": "Take C",
+          "at": 124,
+          "fired": "Psalms 116:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "start. Only one person can keep your heart. Our minds through crises. Yes, the Lord is the Lord.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "take": "Take C",
+          "at": 134,
+          "fired": "Proverbs 11",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "ever seen a bird in Add in and I will give you rest. St. Proverbs chapter 11, verses",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take C",
+          "at": 136,
+          "fired": "Proverbs 11",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "in and I will give you rest. St. Proverbs chapter 11, verses Step 3, verses 5 and 6.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take C",
+          "at": 158,
+          "fired": "1 Peter 1:7",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "way, It's acknowledge in. And he shall direct Die parts. 2 Timothy chapter 1. The one verse seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "take": "Take C",
+          "at": 170,
+          "fired": "Psalms 116:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "The Lord is the Lord. Love and of his sound man Psalm 46 1. Verse 1. Go. Go.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 46:1"
+        }
+      ],
+      "leadInReferences": [
+        {
+          "take": "Take B",
+          "at": 96,
+          "fired": "Philippians 4:6",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "are called according to And it's purpose. He kiev a look at Philip 4 vs 6 and 1.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "take": "Take B",
+          "at": 98,
+          "fired": "Philippians 4:6",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "purpose. He kiev a look at Philip 4 vs 6 and 1. I said, oh, hey, dude, that",
+          "kind": "lead-in-reference",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "take": "Take B",
+          "at": 176,
+          "fired": "Psalms 46:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "of love and of love. Of his sound mind. One-fourth is six, verse one. Psalm 46 verse 1.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Psalms 46:1"
+        },
+        {
+          "take": "Take C",
+          "at": 42,
+          "fired": "Isaiah 41:10",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "and i start Have they comfort me? Turn with me to Isaiah 13:15 Isaiah chapter 41 verse 10.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take C",
+          "at": 126,
+          "fired": "Matthew 11:28",
+          "confidence": 0.98,
+          "mode": "direct",
+          "heard": "heart. Our minds through crises. Yes, the Lord is the Lord. Matthew chapter 11 verse 28. Matthew chapter",
+          "kind": "lead-in-reference",
+          "nextVerse": "Matthew 11:28"
+        }
+      ],
+      "misses": [
+        {
+          "take": "Take A",
+          "reference": "Matthew 11:28",
+          "at": 132,
+          "answers": [
+            "Exodus 15:18 at 134.0 s",
+            "Genesis 30:28 at 136.0 s"
+          ]
+        },
+        {
+          "take": "Take B",
+          "reference": "Psalms 23:1",
+          "at": 6,
+          "answers": [
+            "1 Timothy 1:2 at 10.0 s"
+          ]
+        }
+      ],
+      "jumps": [
+        {
+          "take": "Take A",
+          "verse": "Psalms 23:1",
+          "at": [
+            6,
+            8
+          ],
+          "top1": [
+            "Psalms 118:14",
+            "Psalms 23:1"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Isaiah 41:10",
+          "at": [
+            46,
+            48,
+            52
+          ],
+          "top1": [
+            "Isaiah 40:11",
+            "Isaiah 43:5",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "John 3:16",
+          "at": [
+            62,
+            64,
+            70
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16",
+            "John 3:15"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Romans 8:28",
+          "at": [
+            94,
+            96
+          ],
+          "top1": [
+            "Romans 3",
+            "Romans 8:28"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Philippians 4:6-7",
+          "at": [
+            108,
+            120,
+            124
+          ],
+          "top1": [
+            "Philippians 4:6",
+            "Joshua 24:24",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Matthew 11:28",
+          "at": [
+            134,
+            136
+          ],
+          "top1": [
+            "Exodus 15:18",
+            "Genesis 30:28"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            142,
+            144,
+            146,
+            150
+          ],
+          "top1": [
+            "Psalms 115:11",
+            "Psalms 115:10",
+            "Matthew 22:37",
+            "Proverbs 3:6"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "2 Timothy 1:7",
+          "at": [
+            156,
+            158,
+            160
+          ],
+          "top1": [
+            "Acts 5:40",
+            "Acts 4:18",
+            "2 Timothy 1:7"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Psalms 23:2-3",
+          "at": [
+            12,
+            20
+          ],
+          "top1": [
+            "Psalms 23:2",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Psalms 23:4",
+          "at": [
+            24,
+            26
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 23:4"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "John 3:16",
+          "at": [
+            54,
+            56
+          ],
+          "top1": [
+            "John 3:10",
+            "John 3:16"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Matthew 11:28",
+          "at": [
+            126,
+            132
+          ],
+          "top1": [
+            "Philippians 4:7",
+            "Matthew 11:28"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            140,
+            142,
+            146,
+            150
+          ],
+          "top1": [
+            "Proverbs 3:10",
+            "Matthew 22:37",
+            "Deuteronomy 10:12",
+            "Proverbs 3:6"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "2 Timothy 1:7",
+          "at": [
+            164,
+            166
+          ],
+          "top1": [
+            "Nehemiah 12:43",
+            "2 Timothy 1:7"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Psalms 46:1",
+          "at": [
+            178,
+            182
+          ],
+          "top1": [
+            "Psalms 62:8",
+            "Psalms 46:1"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Psalms 23:2-3",
+          "at": [
+            14,
+            18,
+            24
+          ],
+          "top1": [
+            "Psalms 23:1",
+            "Psalms 23:2",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Psalms 23:4",
+          "at": [
+            28,
+            32
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 23:4"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Isaiah 41:10",
+          "at": [
+            44,
+            52,
+            54
+          ],
+          "top1": [
+            "Isaiah 41:10",
+            "Psalms 36:12",
+            "Psalms 119:115"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "John 3:16",
+          "at": [
+            66,
+            68,
+            74
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16",
+            "John 3:15"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "John 3:17",
+          "at": [
+            82,
+            84,
+            86
+          ],
+          "top1": [
+            "John 3:15",
+            "John 3:16",
+            "John 3:17"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Romans 8:28",
+          "at": [
+            94,
+            96
+          ],
+          "top1": [
+            "Romans 3",
+            "Romans 8:28"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Philippians 4:6-7",
+          "at": [
+            106,
+            108,
+            116
+          ],
+          "top1": [
+            "Romans 8:28",
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Matthew 11:28",
+          "at": [
+            128,
+            130,
+            132
+          ],
+          "top1": [
+            "Matthew 11:28",
+            "Matthew 22:38",
+            "Matthew 11:28"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            138,
+            140,
+            144,
+            146,
+            148
+          ],
+          "top1": [
+            "Proverbs 11",
+            "Proverbs 3:5",
+            "Matthew 22:37",
+            "Proverbs 3:5",
+            "Proverbs 3:6"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "2 Timothy 1:7",
+          "at": [
+            160,
+            162
+          ],
+          "top1": [
+            "2 Timothy 1",
+            "2 Timothy 1:7"
+          ]
+        }
+      ],
+      "verses": 36
+    },
+    {
+      "engine": "parakeet",
+      "takes": 3,
+      "werPass": 0.08241944444444446,
+      "werLive": 0.5944638888888887,
+      "top1": 0.7777777777777778,
+      "top5": 0.8333333333333334,
+      "passTop1": 0.9166666666666666,
+      "passTop5": 0.9166666666666666,
+      "chunkMeanMs": 423.24587622857854,
+      "chunkWorstMs": 989.90531,
+      "rtf": 0.2119745701613727,
+      "firstVerseMs": 9333.333333333334,
+      "loadMs": 4356.333333333333,
+      "detectionMs": 440.8192379145027,
+      "falseDetections": [
+        {
+          "take": "Take A",
+          "at": 2,
+          "fired": "Amos 5:23",
+          "confidence": 0.64,
+          "mode": "semantic",
+          "heard": "Take one. Bible Song Pro Studio",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 23:1"
+        },
+        {
+          "take": "Take A",
+          "at": 14,
+          "fired": "2 Timothy 2:2",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "Take one. Bible Song Pro Studio My shepherd, I shall not. Make it me to Two.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 23:2-3"
+        },
+        {
+          "take": "Take A",
+          "at": 40,
+          "fired": "Job 38:17",
+          "confidence": 0.92,
+          "mode": "verbatim",
+          "heard": "do I Walk through the valley of the shadow of death. They comfort me. Four Tong with me.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take A",
+          "at": 42,
+          "fired": "Isaiah 40:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take A",
+          "at": 60,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "thy God. I was strengthen D. Ye are we helped Now John chapter three. beginning at verse sixteen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take A",
+          "at": 76,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "For God so loved the whoever believeth in him Should not perish. But I've everlasting life. Thanks. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take A",
+          "at": 80,
+          "fired": "John 3:15",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "whoever believeth in him Should not perish. But I've everlasting life. Thanks. Amen. And look at verse seventeen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take A",
+          "at": 106,
+          "fired": "Acts 13:23",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "know that all things God According to his power. Look at that. Philippians four Vasi six and seven.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "take": "Take B",
+          "at": 122,
+          "fired": "Colossians 1:3",
+          "confidence": 0.88,
+          "mode": "quoted-verse-bm25",
+          "heard": "God. And the piece of gold we pass it on. Keep your hearts. Christ Jesus Yeah the lord",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "take": "Take B",
+          "at": 136,
+          "fired": "Matthew 11",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "the lord Matthew chapter 11 ¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take B",
+          "at": 138,
+          "fired": "Isaiah 5:6",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse Vas is five and six.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take C",
+          "at": 40,
+          "fired": "Psalms 84:6",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "through the valley of the shell. For Down. Thy Lord and I star. Turn with me to Isaiah.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take C",
+          "at": 42,
+          "fired": "Isaiah 41",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "the shell. For Down. Thy Lord and I star. Turn with me to Isaiah. Isaiah chapter forty one.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take C",
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 78,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take C",
+          "at": 168,
+          "fired": "Psalms 40:6",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "Timothy Chapter one seven. God has not given us the spirit of Mind One more. Psalm forty six.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Psalms 46:1"
+        },
+        {
+          "take": "Take C",
+          "at": 176,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "God has not given us the spirit of Mind One more. Psalm forty six. That is the reason.",
+          "kind": "lead-in-wrong",
+          "nextVerse": null
+        },
+        {
+          "take": "Take C",
+          "at": 178,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "not given us the spirit of Mind One more. Psalm forty six. That is the reason. Thank you.",
+          "kind": "lead-in-wrong",
+          "nextVerse": null
+        },
+        {
+          "take": "Take C",
+          "at": 180,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "given us the spirit of Mind One more. Psalm forty six. That is the reason. Thank you. Oh",
+          "kind": "lead-in-wrong",
+          "nextVerse": null
+        }
+      ],
+      "leadInReferences": [
+        {
+          "take": "Take A",
+          "at": 130,
+          "fired": "Matthew 11:28",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "of God. Uh Mind to Christ Jesus. Yeah, the Lord in my Matthew chapter eleven verse twenty eight.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "take": "Take A",
+          "at": 154,
+          "fired": "2 Timothy 1:7",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "the Lord. Lean not unto thy own understanding. in all thy ways. Con Timothy chapter one verse seven.",
+          "kind": "lead-in-reference",
+          "nextVerse": "2 Timothy 1:7"
+        },
+        {
+          "take": "Take B",
+          "at": 38,
+          "fired": "Isaiah 41:10",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "me. Thy road and thy staff. They comfort me. Point me to Isaiah. chapter forty one verse ten.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take B",
+          "at": 100,
+          "fired": "Philippians 4:6",
+          "confidence": 0.88,
+          "mode": "quoted-verse-phrase",
+          "heard": "according to Popular. Bequa filip Oh hey dude that's like my favorite little works Be careful for nothing.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Philippians 4:6-7"
+        },
+        {
+          "take": "Take B",
+          "at": 176,
+          "fired": "Psalms 46:1",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "For God are not power and of love. Uomo. forty six that's one. Psalm forty six verse one.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Psalms 46:1"
+        },
+        {
+          "take": "Take C",
+          "at": 126,
+          "fired": "Matthew 11:28",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "of God. Uh. our minds through Christ Jesus. Yeah the Lord in Matthew chapter eleven verse twenty eight.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Matthew 11:28"
+        },
+        {
+          "take": "Take C",
+          "at": 136,
+          "fired": "Proverbs 3:5-6",
+          "confidence": 0.94,
+          "mode": "phonetic-reference",
+          "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
+          "kind": "lead-in-reference",
+          "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take C",
+          "at": 158,
+          "fired": "2 Timothy 1:7",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "and six. Trust in the law? Acknowledge him. And E Shadows Oh. Uh Second Timothy Chapter one seven.",
+          "kind": "lead-in-reference",
+          "nextVerse": "2 Timothy 1:7"
+        }
+      ],
+      "misses": [
+        {
+          "take": "Take A",
+          "reference": "Psalms 23:2-3",
+          "at": 16,
+          "answers": [
+            "Psalms 23:1 at 22.0 s",
+            "Psalms 23:1 at 24.0 s"
+          ]
+        },
+        {
+          "take": "Take A",
+          "reference": "Psalms 23:4",
+          "at": 28,
+          "answers": [
+            "Psalms 23:1 at 28.0 s",
+            "Psalms 23:1 at 30.0 s",
+            "Job 38:17 at 32.0 s",
+            "Job 38:17 at 38.0 s"
+          ]
+        },
+        {
+          "take": "Take A",
+          "reference": "Proverbs 3:5-6",
+          "at": 142,
+          "answers": [
+            "Matthew 11:28 at 142.0 s",
+            "Matthew 11:28 at 146.0 s",
+            "Psalms 91:11 at 148.0 s"
+          ]
+        },
+        {
+          "take": "Take B",
+          "reference": "John 3:16",
+          "at": 54,
+          "answers": []
+        },
+        {
+          "take": "Take B",
+          "reference": "John 3:17",
+          "at": 70,
+          "answers": []
+        },
+        {
+          "take": "Take B",
+          "reference": "Matthew 11:28",
+          "at": 126,
+          "answers": [
+            "Matthew 11 at 128.0 s",
+            "Matthew 11 at 130.0 s",
+            "Matthew 11 at 134.0 s"
+          ]
+        },
+        {
+          "take": "Take C",
+          "reference": "Psalms 23:4",
+          "at": 28,
+          "answers": [
+            "Psalms 23:3 at 28.0 s",
+            "Psalms 23:3 at 30.0 s",
+            "Psalms 23:3 at 34.0 s",
+            "Psalms 84:6 at 36.0 s"
+          ]
+        },
+        {
+          "take": "Take C",
+          "reference": "Psalms 46:1",
+          "at": 172,
+          "answers": []
+        }
+      ],
+      "jumps": [
+        {
+          "take": "Take A",
+          "verse": "Psalms 23:4",
+          "at": [
+            28,
+            32
+          ],
+          "top1": [
+            "Psalms 23:1",
+            "Job 38:17"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Isaiah 41:10",
+          "at": [
+            46,
+            50
+          ],
+          "top1": [
+            "Isaiah 41",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "John 3:16",
+          "at": [
+            62,
+            70,
+            72
+          ],
+          "top1": [
+            "John 3",
+            "John 3:15",
+            "John 3:16"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Philippians 4:6-7",
+          "at": [
+            108,
+            110,
+            126
+          ],
+          "top1": [
+            "Acts 13:23",
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            142,
+            148
+          ],
+          "top1": [
+            "Matthew 11:28",
+            "Psalms 91:11"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "2 Timothy 1:7",
+          "at": [
+            156,
+            158
+          ],
+          "top1": [
+            "Proverbs 3:6",
+            "2 Timothy 1:7"
+          ]
+        },
+        {
+          "take": "Take A",
+          "verse": "Psalms 46:1",
+          "at": [
+            170,
+            174
+          ],
+          "top1": [
+            "2 Timothy 1:7",
+            "Psalms 46:1"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Psalms 23:2-3",
+          "at": [
+            12,
+            20
+          ],
+          "top1": [
+            "Psalms 23:2",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Psalms 23:4",
+          "at": [
+            24,
+            28
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 23:4"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Isaiah 41:10",
+          "at": [
+            40,
+            46
+          ],
+          "top1": [
+            "Psalms 23:4",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Philippians 4:6-7",
+          "at": [
+            102,
+            116
+          ],
+          "top1": [
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "take": "Take B",
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            140,
+            144
+          ],
+          "top1": [
+            "Proverbs 3",
+            "Proverbs 3:5"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Psalms 23:2-3",
+          "at": [
+            16,
+            24
+          ],
+          "top1": [
+            "Psalms 23:1",
+            "Psalms 23:3"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Psalms 23:4",
+          "at": [
+            28,
+            36
+          ],
+          "top1": [
+            "Psalms 23:3",
+            "Psalms 84:6"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Isaiah 41:10",
+          "at": [
+            44,
+            54
+          ],
+          "top1": [
+            "Isaiah 41",
+            "Isaiah 41:10"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "John 3:16",
+          "at": [
+            66,
+            80
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "John 3:17",
+          "at": [
+            82,
+            84,
+            92
+          ],
+          "top1": [
+            "John 3:16",
+            "1 John 5:12",
+            "John 3:17"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Philippians 4:6-7",
+          "at": [
+            106,
+            108,
+            122
+          ],
+          "top1": [
+            "Romans 8:28",
+            "Philippians 4:6",
+            "Philippians 4:7"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "Proverbs 3:5-6",
+          "at": [
+            138,
+            146,
+            156
+          ],
+          "top1": [
+            "Proverbs 3:5",
+            "Matthew 11:28",
+            "Proverbs 3:5"
+          ]
+        }
+      ],
+      "verses": 36
+    }
+  ]
+}

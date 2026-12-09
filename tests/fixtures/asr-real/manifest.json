@@ -1,0 +1,123 @@
+{
+  "note": "Three unedited takes of one fixed script, read aloud with the room noise left in. The audio is not in this repo: point --audio-dir at the folder. The verses below are King James and are read in this order; the spoken lead-ins between them are not verses and must not be detected.",
+  "sampleRate": 16000,
+  "checkIn": {
+    "file": "psalm-46-1-take-a.wav",
+    "fromTake": "Take 1_Mac Microphone.mp3",
+    "clipSeconds": 168.0,
+    "seconds": 12.0,
+    "bytes": 384078,
+    "covers": "the spoken reference and Psalm 46:1 read out, room noise left in, cut at 168.0 s of Take A",
+    "note": "384 KB of 16 kHz mono PCM, so the real-speech check runs without the full takes. scripts/verify-real-speech.cjs replays it through the live path."
+  },
+  "script": {
+    "opening": "Take one. Bible Song Pro Studio test recording.",
+    "leadInNote": "Each verse is read after a spoken lead-in such as \"Turn with me to Isaiah chapter forty-one\". The lead-ins are in the audio and have no written reference here."
+  },
+  "takes": [
+    {
+      "file": "Take 1_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "microphoneGuess": true,
+      "microphoneNote": "The file name says so. Nothing in the recording itself confirms it."
+    },
+    {
+      "file": "Take 2_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "microphoneGuess": true,
+      "microphoneNote": "The file name says so. Nothing in the recording itself confirms it."
+    },
+    {
+      "file": "Take 3_Rode Microphone.mp3",
+      "microphone": "Rode microphone",
+      "microphoneGuess": true,
+      "microphoneNote": "The file name says so. Nothing in the recording itself confirms it."
+    }
+  ],
+  "verses": [
+    {
+      "index": 0,
+      "book": "Psalms",
+      "chapter": 23,
+      "verse": "1",
+      "text": "The LORD is my shepherd; I shall not want."
+    },
+    {
+      "index": 1,
+      "book": "Psalms",
+      "chapter": 23,
+      "verse": "2-3",
+      "text": "He maketh me to lie down in green pastures: he leadeth me beside the still waters. He restoreth my soul: he leadeth me in the paths of righteousness for his name's sake."
+    },
+    {
+      "index": 2,
+      "book": "Psalms",
+      "chapter": 23,
+      "verse": "4",
+      "text": "Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me."
+    },
+    {
+      "index": 3,
+      "book": "Isaiah",
+      "chapter": 41,
+      "verse": "10",
+      "text": "Fear thou not; for I am with thee: be not dismayed; for I am thy God: I will strengthen thee; yea, I will help thee."
+    },
+    {
+      "index": 4,
+      "book": "John",
+      "chapter": 3,
+      "verse": "16",
+      "text": "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
+    },
+    {
+      "index": 5,
+      "book": "John",
+      "chapter": 3,
+      "verse": "17",
+      "text": "For God sent not his Son into the world to condemn the world; but that the world through him might be saved."
+    },
+    {
+      "index": 6,
+      "book": "Romans",
+      "chapter": 8,
+      "verse": "28",
+      "text": "And we know that all things work together for good to them that love God, to them who are the called according to his purpose."
+    },
+    {
+      "index": 7,
+      "book": "Philippians",
+      "chapter": 4,
+      "verse": "6-7",
+      "text": "Be careful for nothing; but in every thing by prayer and supplication with thanksgiving let your requests be made known unto God. And the peace of God, which passeth all understanding, shall keep your hearts and minds through Christ Jesus."
+    },
+    {
+      "index": 8,
+      "book": "Matthew",
+      "chapter": 11,
+      "verse": "28",
+      "text": "Come unto me, all ye that labour and are heavy laden, and I will give you rest."
+    },
+    {
+      "index": 9,
+      "book": "Proverbs",
+      "chapter": 3,
+      "verse": "5-6",
+      "text": "Trust in the LORD with all thine heart; and lean not unto thine own understanding. In all thy ways acknowledge him, and he shall direct thy paths."
+    },
+    {
+      "index": 10,
+      "book": "2 Timothy",
+      "chapter": 1,
+      "verse": "7",
+      "text": "For God hath not given us the spirit of fear; but of power, and of love, and of a sound mind."
+    },
+    {
+      "index": 11,
+      "book": "Psalms",
+      "chapter": 46,
+      "verse": "1",
+      "text": "God is our refuge and strength, a very present help in trouble."
+    }
+  ]
+}
