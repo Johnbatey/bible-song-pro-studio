@@ -419,6 +419,34 @@ export function SongsPanel() {
   }, [selectedSong?.id]);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  /* The saved list width is a preference, not a promise: a 340px popout gave
+     the lyrics about 35px beside a 300px list, and the splitter could not fix
+     it because 180 was the floor. The list gives way below 55% of the dock. */
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const measure = () => setContainerWidth(element.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const listWidthShown = containerWidth > 0
+    ? Math.min(listWidth, Math.max(180, Math.round(containerWidth * 0.55)))
+    : listWidth;
+
+  /* The library can change in the other window. Store sync replaces `songs`,
+     and this panel holds the selected song as its own object, so the deck kept
+     the lyrics it was opened with and edits went to a song that may be gone. */
+  useEffect(() => {
+    setSelectedSong((previous) => {
+      if (!previous) return null;
+      return songs.find((song) => song.id === previous.id) ?? null;
+    });
+  }, [songs]);
 
 
   return (
@@ -457,7 +485,7 @@ export function SongsPanel() {
       <Block
         title={t('songs.title')}
         subtitle={`${songs.length}`}
-        style={{ flex: `0 0 ${listWidth}px`, minWidth: 180 }}
+        style={{ flex: `0 0 ${listWidthShown}px`, minWidth: 180 }}
         tools={(
           <>
             <BlockButton
