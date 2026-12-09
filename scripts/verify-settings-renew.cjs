@@ -130,14 +130,17 @@ async function pair(origins, token) {
 async function main() {
   const win = await windowReady();
 
-  const opened = await run(win, `(() => {
+  /* The bridge answers before the console has drawn its toolbar, so ask for
+     the button until it is there rather than once: a busy machine draws it
+     after the window is already answering. */
+  const opened = await until(win, `(() => {
     const el = [...document.querySelectorAll('button')]
       .find((b) => /settings/i.test(b.getAttribute('aria-label') || b.title || ''));
     if (!el) return false;
     el.click();
     return true;
-  })()`);
-  check('Settings opens', opened);
+  })()`, 20000);
+  check('Settings opens', Boolean(opened));
 
   const firstLink = await until(win, `(() => {
     const el = ${LINK_FIELD};
@@ -157,7 +160,18 @@ async function main() {
   })()`, 10000);
   check('Settings counts the code down', Boolean(countdown), String(countdown));
 
-  const firstPairs = await pair(origins, firstToken);
+  /* Read the code and pair it in one go. This run shortens the invite's window
+     to a couple of seconds, so a token read before the countdown was watched
+     is often one that has already rotated by the time it is sent — the panel
+     rotating on schedule is what the rest of this check proves, not a panel
+     that refuses a phone. A 401 here is the rotation landing between the read
+     and the send, so read the code on screen again and send that. */
+  let firstPairs = await pair(origins, await linkToken(win));
+  if (!firstPairs || firstPairs.ok !== true) {
+    const retried = await pair(origins, await linkToken(win));
+    if (retried && retried.ok === true) console.log('  note  the first code rotated between the read and the send');
+    firstPairs = retried;
+  }
   check('the code on screen pairs a phone', firstPairs && firstPairs.ok === true, JSON.stringify(firstPairs));
 
   /* Nothing is clicked from here on: the panel has to renew by itself, once its
@@ -171,8 +185,9 @@ async function main() {
   })()`, INVITE_MS + 20000);
   check('the code renews itself when its window ends', Boolean(renewed), String(renewed || 'unchanged'));
 
-  const secondToken = renewed || (await linkToken(win));
-  const secondPairs = await pair(origins, secondToken);
+  /* The renewed code, read and sent the same way: what is on screen now. */
+  let secondPairs = await pair(origins, await linkToken(win));
+  if (!secondPairs || secondPairs.ok !== true) secondPairs = await pair(origins, await linkToken(win));
   check('the renewed code pairs a phone', secondPairs && secondPairs.ok === true, JSON.stringify(secondPairs));
 
   const lapsedPairs = await pair(origins, firstToken);
