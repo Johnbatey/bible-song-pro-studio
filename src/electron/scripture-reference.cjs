@@ -287,6 +287,10 @@ function extractReferences(text) {
       verseStart: verseStart || 1,
       verseEnd: verseEnd || verseStart || null,
       displayRef: fullRef,
+      /* A chapter on its own is a place, not a reading: the live service holds
+         it and waits, so it can neither project verse 1 nor be mistaken for
+         something the reader said. */
+      verseGiven: Boolean(verseStart),
       matchStart: match.index,
       matchEnd: match.index + match[0].length,
       confidence: verseStart ? 0.98 : 0.90,
@@ -333,6 +337,7 @@ function extractReferences(text) {
       verseStart: verseStart || 1,
       verseEnd: verseEnd || verseStart || null,
       displayRef: fullRef,
+      verseGiven: Boolean(verseStart),
       matchStart: match.index + (bookIdx >= 0 ? bookIdx : 0),
       matchEnd: match.index + (bookIdx >= 0 ? bookIdx : 0) + fullRef.length,
       confidence: verseStart ? 0.95 : 0.85,

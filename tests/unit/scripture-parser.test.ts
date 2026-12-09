@@ -131,3 +131,57 @@ describe('a spoken address holds only what was said', () => {
     expect(bible.parseReference('Psalm 23:1').verseGiven).toBe(true);
   });
 });
+
+/*
+ * What the wall is allowed to show, as opposed to what the parser understood.
+ *
+ * A chapter is a place, not a reading: "John chapter 3" holds and the wall
+ * waits. A guessed verse must clear a higher bar than a citation that was
+ * spoken, and when one book was named no other book may be guessed in the same
+ * window. These three rules are what keeps a wrong verse off the screen.
+ */
+describe('what the wall may show', () => {
+  const service = createVerseDetectionService();
+  const live = { versionId: 'KJV', modes: ['direct', 'contextual', 'verbatim', 'semantic'], limit: 6, minConfidence: 0.35, isFinal: true };
+  const shown = (text: string) => service.detect(text, live).detections;
+
+  it('holds a citation of a chapter, and projects no verse from it', () => {
+    expect(shown('john chapter 3')).toEqual([]);
+    expect(shown('Now, john chapter 3, beginning at verse 16.')).toEqual([]);
+    expect(shown('Romans chapter 8')).toEqual([]);
+  });
+
+  it('still projects the verse once the verse number is said', () => {
+    expect(shown('John chapter three verse sixteen')[0]?.displayRef).toBe('John 3:16');
+    expect(shown('Proverbs chapter three verse five and six')[0]?.displayRef).toBe('Proverbs 3:5-6');
+  });
+
+  it('holds a book named without a chapter or a verse', () => {
+    expect(shown('in the book of John')).toEqual([]);
+  });
+
+  it('does not guess a second book once a book was named', () => {
+    /* The window names Isaiah and then carries the words of a psalm. The
+       psalm is not an alternative to the address, it is a different book. */
+    const list = shown('Turn with me to Isaiah chapter forty one verse ten and he shall give his angels charge over thee');
+    expect(list.length).toBeGreaterThan(0);
+    expect(list.map((hit) => hit.book)).toEqual(['Isaiah']);
+    expect(list[0].displayRef).toBe('Isaiah 41:10');
+  });
+
+  it('admits a guess only above the floor', () => {
+    const guessModes = new Set(['verbatim', 'semantic', 'quoted-verse-phrase', 'quoted-verse-bm25', 'quoted-verse-interim', 'quoted-verse-exact']);
+    const spoken = new Set(['direct', 'spoken-reference', 'context-verse-reference']);
+    for (const text of [
+      'But the fruit of the spirit is love joy peace longsuffering',
+      'The Lord is my shepherd I shall not want he maketh me to lie down',
+      'We welcome everyone to church this morning, let us pray and thank God for this beautiful day',
+    ]) {
+      for (const hit of shown(text)) {
+        if (!guessModes.has(String(hit.mode))) continue;
+        expect(spoken.has(String(hit.mode)), hit.displayRef).toBe(false);
+        expect(hit.confidence, `${hit.displayRef} [${hit.mode}]`).toBeGreaterThanOrEqual(0.65);
+      }
+    }
+  });
+});
