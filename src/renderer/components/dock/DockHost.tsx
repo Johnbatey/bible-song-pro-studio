@@ -347,31 +347,47 @@ export function DockHost() {
     const unsubReset = window.BSP?.dock?.onResetLayout(() => {
       resetDockLayout();
     });
+    /* A popped-out dock has no layout of its own, so a button there that opens
+       another dock asks this window to do it. */
+    const unsubReveal = window.BSP?.dock?.onReveal?.((id: string) => {
+      if (!DOCKS.some((d) => d.id === id)) return;
+      openDock(id as DockId);
+    });
     return () => {
       unsubToggle?.();
       unsubReset?.();
+      unsubReveal?.();
     };
   }, []);
 
+  /* Docks whose popout closed with Close Window, not Close: the panel is gone
+     on purpose, so docking it back here would undo the operator's click. Main
+     keeps the list, because the window that asked is the one that closed. */
+  const discardedPopoutsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    const apply = (ids: string[]) => {
+    const apply = (ids: string[], closed: string[] = []) => {
+      for (const id of closed) discardedPopoutsRef.current.add(id);
       const prev = useAppStore.getState().poppedOutDockIds;
       setPoppedOutDockIds(ids);
       const api = apiRef.current;
       if (!api) return;
       for (const id of ids) {
+        /* Popped out again, so the earlier Close Window no longer applies. */
+        discardedPopoutsRef.current.delete(id);
         const panel = api.getPanel(id);
         if (panel) panel.api.close();
       }
       for (const id of prev) {
-        if (!ids.includes(id)) openDock(id as DockId);
+        if (ids.includes(id) || discardedPopoutsRef.current.has(id)) continue;
+        openDock(id as DockId);
       }
     };
     void window.BSP?.dock?.listPopouts?.().then((ids) => {
       if (Array.isArray(ids)) apply(ids);
     });
-    return window.BSP?.dock?.onPopoutsChanged?.((ids) => {
-      apply(Array.isArray(ids) ? ids : []);
+    return window.BSP?.dock?.onPopoutsChanged?.((ids, closed) => {
+      apply(Array.isArray(ids) ? ids : [], Array.isArray(closed) ? closed : []);
     });
   }, [setPoppedOutDockIds]);
 

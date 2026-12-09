@@ -362,6 +362,19 @@ contextBridge.exposeInMainWorld('BSP', {
     },
     popOut: (id) => ipcRenderer.invoke('dock:popOut', { id }),
     closePopout: (id) => ipcRenderer.invoke('dock:closePopout', { id }),
+    /** Close the popout and close the panel too, instead of docking it back. */
+    discardPopout: (id) => ipcRenderer.invoke('dock:discardPopout', { id }),
+    /* A panel in a window of its own has no dockview of its own, so a button
+       in it that opens another dock (Crew's "To Announce", Transcript's "Open
+       Live Scripture") has to ask the operator window to do it. */
+    reveal: (id) => {
+      if (id) ipcRenderer.send('dock:reveal', String(id));
+    },
+    onReveal: (cb) => {
+      const handler = (_, id) => cb(id);
+      ipcRenderer.on('dock:reveal-request', handler);
+      return () => ipcRenderer.removeListener('dock:reveal-request', handler);
+    },
     focusPopout: (id) => ipcRenderer.invoke('dock:focusPopout', { id }),
     listPopouts: () => ipcRenderer.invoke('dock:listPopouts'),
     /* bsp:sync-song is a window event as well, so a Queue or Songs dock in a
@@ -378,7 +391,7 @@ contextBridge.exposeInMainWorld('BSP', {
       return () => ipcRenderer.removeListener('song:sync-remote', handler);
     },
     onPopoutsChanged: (cb) => {
-      const handler = (_, ids) => cb(ids);
+      const handler = (_, ids, closed) => cb(ids, closed);
       ipcRenderer.on('dock:popouts', handler);
       return () => ipcRenderer.removeListener('dock:popouts', handler);
     },

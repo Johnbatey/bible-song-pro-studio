@@ -155,6 +155,11 @@ let displayWindow = null;
    confidence monitor on more than one screen, and each needs both feeds. */
 const stageWindows = new Set();
 const dockPopoutWindows = new Map();
+/* Docks whose popout was closed by the operator with Close Window, which closes
+   the panel rather than docking it back. Kept here, not in the renderer, so the
+   answer survives the popout window that asked. Cleared when that dock is
+   popped out again, since the request belongs to that one close. */
+const dockPopoutDiscards = new Set();
 /* Designer windows are their own set rather than members of stageWindows. Both
    receive the stage feed, but only a stage window is a stage: a designer must
    never be counted as a screen the service is going out on, and closing every
@@ -2911,7 +2916,7 @@ function broadcastDockPopouts() {
   const ids = Array.from(dockPopoutWindows.keys());
   buildAppMenu([...menuOpenIds, ...ids]);
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send('dock:popouts', ids);
+    if (!win.isDestroyed()) win.webContents.send('dock:popouts', ids, Array.from(dockPopoutDiscards));
   }
 }
 
@@ -2919,6 +2924,8 @@ function createDockPopoutWindow(dockId) {
   const id = String(dockId || '');
   const def = DOCK_DEFS.find((entry) => entry && entry.id === id);
   if (!def) return { ok: false, error: 'Unknown dock' };
+
+  dockPopoutDiscards.delete(id);
 
   const existing = dockPopoutWindows.get(id);
   if (existing && !existing.isDestroyed()) {
@@ -3133,6 +3140,23 @@ app.whenReady().then(async () => {
       win.close();
     }
     return { ok: true };
+  });
+  /* Close Window in a popout: the window goes and the panel goes with it, the
+     same as Close Panel in a docked tab. Docking the panel back is the other
+     menu item and closes the window without naming it here. */
+  ipcMain.handle('dock:discardPopout', (_, p) => {
+    const id = String(p?.id || p || '');
+    const win = dockPopoutWindows.get(id);
+    if (!win || win.isDestroyed()) return { ok: false };
+    dockPopoutDiscards.add(id);
+    win.close();
+    return { ok: true };
+  });
+  /* A dock in a window of its own asked for another dock to be opened. The
+     operator window owns the layout, so it does the opening. */
+  ipcMain.on('dock:reveal', (_, id) => {
+    if (!id) return;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('dock:reveal-request', String(id));
   });
   ipcMain.handle('dock:focusPopout', (_, p) => {
     const win = dockPopoutWindows.get(String(p?.id || ''));

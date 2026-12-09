@@ -19,7 +19,13 @@ export function getDockApi() {
 
 /** Bring a dock into view, adding it back if it was closed. */
 export function openDock(id: DockId) {
-  if (!api) return;
+  if (!api) {
+    /* No dockview in this window means this is a popped-out dock, which shows
+       one panel and has no layout of its own. A button here that opens another
+       dock used to do nothing at all; the operator window opens it instead. */
+    window.BSP?.dock?.reveal?.(id);
+    return;
+  }
   const existing = api.getPanel(id);
   if (existing) {
     existing.api.setActive();

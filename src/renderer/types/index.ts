@@ -1186,9 +1186,16 @@ declare global {
         onResetLayout: (cb: () => void) => () => void;
         popOut: (id: string) => Promise<{ ok: boolean; error?: string }>;
         closePopout: (id: string) => Promise<{ ok: boolean }>;
+        /** Close the popout and discard the panel rather than docking it back. */
+        discardPopout: (id: string) => Promise<{ ok: boolean }>;
         focusPopout: (id: string) => Promise<{ ok: boolean }>;
         listPopouts: () => Promise<string[]>;
-        onPopoutsChanged: (cb: (ids: string[]) => void) => () => void;
+        /** `closed` names the docks whose popout closed and the operator closed
+         *  the panel with it, so the operator window must not dock them back. */
+        onPopoutsChanged: (cb: (ids: string[], closed?: string[]) => void) => () => void;
+        /** Ask the operator window to open a dock this window cannot. */
+        reveal: (id: string) => void;
+        onReveal: (cb: (id: string) => void) => () => void;
         /** Hands a song move to the other windows; the panel's own event is per window. */
         relaySongSync: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void;
         /** A song move asked for in another window, to be dispatched here. */
