@@ -1950,7 +1950,7 @@ export function LiveScripturePanel() {
           />
 
           <Block
-            title={t('live.candidateIndex')}
+            title={t('live.closeMatch')}
             style={styles.indexColumn}
             tools={<span style={styles.countBadge}>{Math.max(0, live.suggestions.length - 1)} matches</span>}
             bodyStyle={{ display: 'flex', flexDirection: 'column' }}

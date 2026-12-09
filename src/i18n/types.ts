@@ -412,6 +412,7 @@ export type MessageKey =
   | 'live.stalled'
   | 'live.bestMatch'
   | 'live.candidateIndex'
+  | 'live.closeMatch'
   | 'live.lyrics'
   | 'live.final'
   | 'live.tracking'

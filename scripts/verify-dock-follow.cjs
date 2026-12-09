@@ -137,7 +137,8 @@ const QUOTED_ISAIAH = 'but they that wait upon the Lord shall renew their streng
 const DOCK_FOLLOW = 'Follow detections in Bible dock';
 const QUOTED_PROJECT = 'Project quoted matches';
 const BEST_MATCH = 'Best Match';
-const CANDIDATE_INDEX = 'Candidate Index';
+/* The Bible-mode match column, which the operator calls Close Match. */
+const CANDIDATE_INDEX = 'Close Match';
 const QUEUE = 'Queue';
 
 /* The Bible panel is found by its own search box, and its block title is the

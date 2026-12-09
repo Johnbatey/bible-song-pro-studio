@@ -403,6 +403,7 @@ export const pt: MessageCatalog = {
   'live.stalled': 'Parado',
   'live.bestMatch': 'Melhor correspondência',
   'live.candidateIndex': 'Índice de candidatos',
+  'live.closeMatch': 'Correspondência próxima',
   'live.lyrics': 'Letra',
   'live.final': 'Final',
   'live.tracking': 'A seguir',
