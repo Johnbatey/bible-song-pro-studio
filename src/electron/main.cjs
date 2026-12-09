@@ -4716,6 +4716,19 @@ app.whenReady().then(async () => {
           try { win.destroy(); } catch (_) {}
         }
         allDesignerWindows.clear();
+      } else {
+        /* A hidden window is a cache, not something the operator is using. The
+           prewarmed designer is the one window that can be left behind with
+           nobody able to see it, and while it lives window-all-closed never
+           fires — so the app never reaches the no-window state it keeps its
+           servers for, and a quit then has a window to tear down that was
+           never on screen. Visible child windows (the stage screen, a designer
+           in use) are left alone. */
+        for (const win of liveAllDesignerWindows()) {
+          if (!win || win.isDestroyed() || win.isVisible()) continue;
+          try { win.destroy(); } catch (_) {}
+        }
+        allDesignerWindows.clear();
       }
     } catch (err) {
       console.error('[Shutdown] Window teardown failed:', err);
