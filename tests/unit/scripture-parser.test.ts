@@ -41,14 +41,17 @@ describe('Live Scripture Parser & Speech Detection', () => {
   });
 
   it('detects verbatim quotes accurately', () => {
-    const quote = service.detect('For God so loved the world that he gave his only begotten Son', {
+    /* Two looks, because a quote is a guess: the wall shows it once the next
+       window agrees. The live path asks every 2 s; the test asks twice. */
+    const ask = () => service.detect('For God so loved the world that he gave his only begotten Son', {
       versionId: 'KJV',
       modes: ['verbatim'],
       limit: 3,
       minConfidence: 0.3,
       isFinal: true,
     }).detections[0];
-    expect(quote?.displayRef).toBe('John 3:16');
+    ask();
+    expect(ask()?.displayRef).toBe('John 3:16');
   });
 
   it('prevents false positives from general sermon talk', () => {
@@ -167,6 +170,26 @@ describe('what the wall may show', () => {
     expect(list.length).toBeGreaterThan(0);
     expect(list.map((hit) => hit.book)).toEqual(['Isaiah']);
     expect(list[0].displayRef).toBe('Isaiah 41:10');
+  });
+
+  it('makes a guess be seen twice before the wall shows it', () => {
+    const fresh = createVerseDetectionService();
+    const quote = 'The Lord is my shepherd I shall not want he maketh me to lie down';
+    /* The words alone are enough to find Psalms 23:1, and that is not enough
+       to show it: one look arms the guess, the next one shows it. */
+    expect(fresh.detect(quote, live).detections).toEqual([]);
+    expect(fresh.detect(`${quote} in green pastures`, live).detections[0]?.displayRef).toBe('Psalms 23:1');
+  });
+
+  it('keeps a guess off the wall when the next look disagrees', () => {
+    const fresh = createVerseDetectionService();
+    expect(fresh.detect('But the fruit of the spirit is love joy peace longsuffering', live).detections).toEqual([]);
+    expect(fresh.detect('The Lord is my rock and my fortress and my deliverer', live).detections).toEqual([]);
+  });
+
+  it('never makes a spoken citation wait for a second look', () => {
+    const fresh = createVerseDetectionService();
+    expect(fresh.detect('John chapter three verse sixteen', live).detections[0]?.displayRef).toBe('John 3:16');
   });
 
   it('admits a guess only above the floor', () => {

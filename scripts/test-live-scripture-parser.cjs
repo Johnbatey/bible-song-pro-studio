@@ -84,15 +84,15 @@ assert.equal(service.detect('Psalm forty six verse one', options).detections[0]?
 assert.equal(service.detect('John chapter three verse sixteen', options).detections[0]?.displayRef, 'John 3:16');
 assert.equal(service.detect('verse sixteen', options).detections[0]?.displayRef, 'John 3:16');
 
-const quote = service.detect('For God so loved the world that he gave his only begotten Son', {
-  versionId: 'KJV', modes: ['verbatim'], limit: 3, minConfidence: 0.3, isFinal: true,
-}).detections[0];
-assert.equal(quote?.displayRef, 'John 3:16');
-
-const quote2 = service.detect('The Lord is my shepherd I shall not want', {
-  versionId: 'KJV', modes: ['verbatim'], limit: 3, minConfidence: 0.3, isFinal: true,
-}).detections[0];
-assert.equal(quote2?.displayRef, 'Psalms 23:1');
+/* A quote is a guess, so the wall shows it on the second look. The live path
+   asks every 2 s; these ask twice, the way it does. */
+const askQuote = (text) => {
+  const options = { versionId: 'KJV', modes: ['verbatim'], limit: 3, minConfidence: 0.3, isFinal: true };
+  service.detect(text, options);
+  return service.detect(text, options).detections[0];
+};
+assert.equal(askQuote('For God so loved the world that he gave his only begotten Son')?.displayRef, 'John 3:16');
+assert.equal(askQuote('The Lord is my shepherd I shall not want')?.displayRef, 'Psalms 23:1');
 
 // False positive prevention tests:
 // 1. General sermon speech should NOT produce detections

@@ -31,6 +31,13 @@ function debugHold(reason, detail) {
 function createVerseDetectionService() {
   const verseIndex = createVerseIndexService();
   const liveParser = createLiveScriptureParser({ verseIndex });
+  /* The two looks a guess needs before the wall may show it. `pendingGuess` is
+     the guess seen once and not yet repeated; `confirmedGuess` is the one the
+     next window agreed with, which stays up while it keeps being the top
+     answer. A spoken citation clears both: the operator said it, so it goes up
+     at once and the guessing starts again from the next words. */
+  let pendingGuess = null;
+  let confirmedGuess = null;
 
   function detect(text, options = {}) {
     const versionId = options.versionId || 'KJV';
@@ -242,6 +249,41 @@ function createVerseDetectionService() {
 
     // Sort by confidence descending, limit
     admitted.sort((a, b) => b.confidence - a.confidence);
+
+    /* A guess must be seen twice in a row before it reaches the wall.
+      
+       "John 3:15" while the reader says John 3:16 is a quote match one verse
+       off, and it scores 0.88, so no floor catches it. What separates it from
+       the right answer is not its score, it is that it does not survive the
+       next two seconds. So the first look only arms it; the second projection
+       of the same verse lets it through. If the next look is a different
+       verse, neither goes up and the log says so.
+
+       A spoken citation is not a guess and never waits. */
+    const top = admitted[0] || null;
+    if (top && citationOrGuess(top) === 'guess') {
+      const key = `${top.book}|${top.chapter}|${top.verseStart}`;
+      if (confirmedGuess === key) {
+        /* Still the same guess: it has already had its two looks. */
+      } else if (pendingGuess && pendingGuess.key === key) {
+        confirmedGuess = key;
+        pendingGuess = null;
+        debugHold('a guess confirmed by the second look', `${top.displayRef} [${top.mode} ${top.confidence.toFixed(2)}]`);
+      } else {
+        if (pendingGuess) {
+          debugHold('a guess the next look did not repeat',
+            `"${pendingGuess.displayRef}" ${pendingGuess.confidence.toFixed(2)} then "${top.displayRef}" ${top.confidence.toFixed(2)}`);
+        } else {
+          debugHold('a guess seen once, waiting for the second look',
+            `${top.displayRef} [${top.mode} ${top.confidence.toFixed(2)}]`);
+        }
+        pendingGuess = { key, displayRef: top.displayRef, confidence: top.confidence };
+        admitted = admitted.filter((detection) => citationOrGuess(detection) === 'citation');
+      }
+    } else if (top) {
+      pendingGuess = null;
+      confirmedGuess = null;
+    }
     const uniqueDetections = [];
     const uniqueKeys = new Set();
     admitted.forEach((d) => {
