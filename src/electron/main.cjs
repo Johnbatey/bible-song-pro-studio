@@ -3231,7 +3231,14 @@ app.whenReady().then(async () => {
   /* Which runtime the operator picked. A Parakeet that has since been deleted
      is refused here, which leaves the service on the catalogue default. */
   const savedLocalEngine = settingsService.get('sttLocalEngine');
-  if (savedLocalEngine && savedLocalEngine !== 'onnx') transcriptionService.setActiveEngine(savedLocalEngine);
+  if (savedLocalEngine && savedLocalEngine !== 'onnx') {
+    const restored = transcriptionService.setActiveEngine(savedLocalEngine);
+    /* A saved Parakeet that is no longer on disk is kept as the operator's
+       choice and reported as a fallback; the log says which engine answered
+       instead, once, at launch. */
+    if (!restored.ok) console.warn(`[stt] could not restore ${savedLocalEngine}: ${restored.error}`);
+    else console.log(`[stt] restored the saved on-device engine: ${restored.activeEngine}`);
+  }
   /* The embedding half of the matcher, opened off the critical path: it reads
      a 48 MB vector file when one exists and does nothing when one does not. */
   setTimeout(() => {
@@ -3765,6 +3772,7 @@ app.whenReady().then(async () => {
     return result;
   });
   ipcMain.handle('ai:downloadParakeet', () => transcriptionService.downloadParakeet());
+  ipcMain.handle('ai:cancelParakeetDownload', () => transcriptionService.cancelParakeetDownload());
   /* Remember the pick. The weights are a download, so a choice that did not
      survive a restart would cost the operator the fetch again. */
   ipcMain.handle('ai:setLocalModel', (_, m) => {

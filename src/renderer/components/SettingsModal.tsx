@@ -5,6 +5,7 @@ import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './Up
 import { RemoteQrCode } from './RemoteQrCode';
 import { CrewPairingDetails } from './CrewPairingDetails';
 import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, TranscriptionStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
+import { useSpeechModels } from '../hooks/useSpeechModels';
 import { BackupSystem } from './settings/BackupSystem';
 import { createDefaultTheme } from '../utils/defaultTheme';
 import { useI18n } from '../../i18n/useI18n';
@@ -307,37 +308,36 @@ export function SettingsModal() {
 
   /* The on-device recognisers, from whichever runtime runs them. `ai` is the
      whole status so the list can hold both the transformer catalogue and
-     Parakeet; `aiStatus` is the transformer engine's slice the download button
-     still reads its progress from. */
+     Parakeet, which is a second runtime with a 640 MB download of its own;
+     `aiStatus` is the transformer engine's slice. The list, the pick and the
+     download live in one hook, so this pane and the Live dock cannot offer
+     different engines. */
+  const speech = useSpeechModels();
+  const refreshSpeech = speech.refresh;
   const [ai, setAi] = useState<TranscriptionStatus | null>(null);
   const [aiStatus, setAiStatus] = useState<LocalModelStatus | null>(null);
-  const [localBusy, setLocalBusy] = useState(false);
-  const localModels = ai?.catalogue || aiStatus?.models || [];
-  const parakeetKey = 'parakeet-tdt-0.6b-v3';
-  const selectedKey = ai?.activeEngine === 'parakeet' ? parakeetKey : (aiStatus?.modelKey || '');
-  const localModel = localModels.find((m) => m.key === selectedKey)
-    || localModels.find((m) => m.key === aiStatus?.modelKey)
-    || null;
+  const localModels = speech.models;
+  const selectedKey = speech.activeKey;
+  const localModel = localModels.find((m) => m.key === selectedKey) || null;
+  const localBusy = Boolean(speech.busyKey);
 
   const refreshAiStatus = useCallback(async () => {
     const status = await window.BSP?.ai?.status?.().catch(() => null);
     if (status) setAi(status as TranscriptionStatus);
     if (status?.engines?.onnx) setAiStatus(status.engines.onnx as LocalModelStatus);
-  }, []);
+    await refreshSpeech();
+  }, [refreshSpeech]);
 
   useEffect(() => { refreshAiStatus(); }, [refreshAiStatus]);
 
   const selectLocalModel = useCallback(async (key: string) => {
-    if (key === parakeetKey) {
-      const result = await window.BSP?.ai?.setEngine?.('parakeet').catch(() => null);
-      if (result?.ok) await saveSettings({ sttLocalEngine: 'parakeet' });
-    } else {
-      await window.BSP?.ai?.setEngine?.('onnx').catch(() => null);
-      await window.BSP?.ai?.setLocalModel?.(key).catch(() => null);
-      await saveSettings({ sttLocalModel: key, sttLocalEngine: 'onnx' });
-    }
-    await refreshAiStatus();
-  }, [refreshAiStatus, saveSettings]);
+    const model = localModels.find((entry) => entry.key === key);
+    if (!model) return;
+    const result = await speech.selectModel(model);
+    /* A Parakeet whose folder is gone is refused in words, and the select
+       stays on the engine that is really running. */
+    if (!result.ok) await refreshAiStatus();
+  }, [localModels, speech, refreshAiStatus]);
 
   const handleSelectSttEngine = async (nextEngine: 'deepgram' | 'local') => {
     await saveSettings({ sttEngine: nextEngine });
@@ -354,35 +354,15 @@ export function SettingsModal() {
     }
   };
 
-  /* Warmup is the download: transformers.js fetches the weights the first time
-     the pipeline is built and reads them off disk every time after. Polling
-     while it runs is how the percentage gets out — the progress arrives on a
-     callback inside the main process, not as an IPC event. */
+  /* Warmup is the download for the transformer catalogue (transformers.js
+     fetches the weights the first time the pipeline is built); Parakeet is a
+     640 MB fetch of its own, asked about once. Both run through the hook, with
+     progress and a cancel. */
   const downloadLocalModel = useCallback(async () => {
-    /* Parakeet is a 640 MB fetch from the sherpa-onnx release page, not a
-       Hugging Face repo, so it has its own path and its own warning. */
-    if (localModel?.engine === 'parakeet') {
-      const accepted = window.confirm(
-        'Download Parakeet TDT 0.6B v3?\n\n'
-        + 'About 465 MB to download and 640 MB on disk. It is downloaded once, then runs fully offline.\n\n'
-        + 'Licence: CC-BY-4.0 (NVIDIA).',
-      );
-      if (!accepted) return;
-    }
-    setLocalBusy(true);
-    const poll = window.setInterval(refreshAiStatus, 700);
-    try {
-      if (localModel?.engine === 'parakeet') {
-        await window.BSP?.ai?.downloadParakeet?.().catch(() => null);
-      } else {
-        await window.BSP?.ai?.warmup?.({ engine: 'onnx' }).catch(() => null);
-      }
-    } finally {
-      window.clearInterval(poll);
-      await refreshAiStatus();
-      setLocalBusy(false);
-    }
-  }, [refreshAiStatus, localModel]);
+    if (!localModel) return;
+    await speech.downloadModel(localModel);
+    await refreshAiStatus();
+  }, [localModel, speech, refreshAiStatus]);
 
   // Feedback form state
   const [feedbackType, setFeedbackType] = useState<'bug' | 'feature'>('bug');
@@ -1074,23 +1054,15 @@ export function SettingsModal() {
                       <button
                         style={modalStyles.actionBtn}
                         onClick={downloadLocalModel}
-                        disabled={localBusy || aiStatus?.ready}
+                        disabled={localBusy || (localModel?.engine === 'parakeet'
+                          ? Boolean(ai?.engines?.parakeet?.ready)
+                          : Boolean(aiStatus?.ready))}
                       >
                         {localBusy
-                          ? (localModel?.engine === 'parakeet'
-                              ? (ai?.parakeetDownload?.phase === 'unpacking'
-                                  ? t('settings.audio.preparing')
-                                  : t('settings.audio.downloading', {
-                                      progress: ai?.parakeetDownload?.total
-                                        ? Math.round((ai.parakeetDownload.received / ai.parakeetDownload.total) * 100)
-                                        : 0,
-                                      size: ' (~640 MB)',
-                                    }))
-                              : aiStatus?.warmupState === 'downloading'
-                                ? t('settings.audio.downloading', {
-                                    progress: aiStatus?.downloadProgress ?? 0,
-                                    size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
-                                  })
+                          ? (speech.download.phase === 'unpacking'
+                              ? 'Unpacking the model…'
+                              : speech.download.phase === 'downloading'
+                                ? `Downloading ${speech.progressPct}%`
                                 : t('settings.audio.preparing'))
                           : (localModel?.engine === 'parakeet'
                               ? (ai?.engines?.parakeet?.ready
@@ -1106,17 +1078,32 @@ export function SettingsModal() {
                                   size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
                                 }))}
                       </button>
+                      {/* 640 MB is long enough that a button that only says
+                          "downloading" is not enough: it can be stopped. */}
+                      {localBusy && localModel?.engine === 'parakeet' && (
+                        <button style={modalStyles.actionBtn} onClick={() => { void speech.cancelDownload(); }}>
+                          Cancel
+                        </button>
+                      )}
                       <span
                         style={{
                           fontSize: 11,
                           color: aiStatus?.warmupState === 'error' ? 'var(--tally-fault)' : 'var(--text-dim)',
                         }}
                       >
-                        {aiStatus?.warmupState === 'error'
-                          ? aiStatus?.lastError || t('settings.audio.modelLoadError')
-                          : aiStatus?.ready
-                          ? t('settings.audio.modelReady')
-                          : t('settings.audio.downloadSizeHint', { size: localModel?.approxSize || '~145 MB' })}
+                        {speech.notice
+                          ? speech.notice
+                          : localModel?.engine === 'parakeet'
+                            ? (ai?.engines?.parakeet?.lastError && !ai?.engines?.parakeet?.downloaded
+                                ? ai?.engines?.parakeet?.lastError
+                                : ai?.engines?.parakeet?.ready
+                                ? `Loaded: ${ai?.engines?.parakeet?.modelType || 'nemo_transducer'} from ${ai?.engines?.parakeet?.loadedFrom || ai?.engines?.parakeet?.modelDir || ''}`
+                                : `Needs ${localModel?.approxSize || '640 MB'} on disk. Downloaded once, then offline.`)
+                            : aiStatus?.warmupState === 'error'
+                              ? aiStatus?.lastError || t('settings.audio.modelLoadError')
+                              : aiStatus?.ready
+                              ? t('settings.audio.modelReady')
+                              : t('settings.audio.downloadSizeHint', { size: localModel?.approxSize || '~145 MB' })}
                       </span>
                     </div>
                   </div>

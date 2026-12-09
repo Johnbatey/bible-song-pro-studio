@@ -156,6 +156,9 @@ contextBridge.exposeInMainWorld('BSP', {
     /* Parakeet is 640 MB of its own, so downloading it is a button, not a
        side effect of choosing it. Progress is read from ai.status(). */
     downloadParakeet: () => ipcRenderer.invoke('ai:downloadParakeet'),
+    /** Stops a 640 MB fetch (or its unpack) where it is, and leaves nothing
+        half unpacked for the recogniser to open. */
+    cancelParakeetDownload: () => ipcRenderer.invoke('ai:cancelParakeetDownload'),
   },
 
   ndi: {

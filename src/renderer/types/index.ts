@@ -1037,7 +1037,9 @@ declare global {
         setEngine: (engine: string) => Promise<any>;
         setLocalModel: (model: string) => Promise<any>;
         /** Fetches Parakeet's 640 MB archive, unpacks it, then reports progress. */
-        downloadParakeet: () => Promise<{ ok: boolean; error?: string; ms?: number; bytes?: number }>;
+        downloadParakeet: () => Promise<{ ok: boolean; error?: string; ms?: number; bytes?: number; cancelled?: boolean; status?: TranscriptionStatus }>;
+        /** Stops that fetch (or its unpack) where it is; nothing is left behind. */
+        cancelParakeetDownload: () => Promise<{ ok: boolean; error?: string; progress?: { phase: string; received: number; total: number }; status?: TranscriptionStatus }>;
       };
       ndi: {
         start: (payload?: { name?: string; fps?: number; width?: number; height?: number }) => Promise<{ ok: boolean; error?: string; source?: string; status?: NdiStatus }>;
@@ -1333,6 +1335,18 @@ export interface LocalModelStatus {
 export interface TranscriptionStatus {
   ok: boolean;
   activeEngine: 'onnx' | 'parakeet';
+  /** What the operator picked, which differs from `activeEngine` when that
+      engine cannot run and the default answered instead. */
+  chosenEngine?: 'onnx' | 'parakeet';
+  /** The recogniser that is open now, by name, with the folder it came from. */
+  loaded?: {
+    engine: 'onnx' | 'parakeet';
+    label: string;
+    modelType: string;
+    modelName: string;
+    modelDir: string;
+    ready: boolean;
+  };
   platform: { os: string; arch: string; isAppleSilicon: boolean };
   engines: {
     onnx: LocalModelStatus;
@@ -1352,6 +1366,10 @@ export interface TranscriptionStatus {
       licence: string;
       attribution: string;
       languages: number;
+      /** sherpa-onnx's model type for this folder, and where it was opened. */
+      modelType?: string;
+      modelName?: string;
+      loadedFrom?: string;
     };
   };
   /** Everything an operator can pick, whichever runtime runs it. */

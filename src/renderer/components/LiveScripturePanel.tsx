@@ -4,6 +4,7 @@ import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHan
 import { createLiveAudioPump } from '../services/live-audio-pump';
 import { createDetectionGate } from '../services/detection-gate';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
+import { useSpeechModels } from '../hooks/useSpeechModels';
 import { requestBibleSync } from '../utils/bible-sync';
 import { WordStudyCard } from './WordStudyCard';
 import { type, fontWeight, numeric } from '../styles/type';
@@ -50,13 +51,19 @@ export function LiveScripturePanel() {
   const [engine, setEngine] = useState<'local' | 'deepgram'>('local');
   const engineRef = useRef<'local' | 'deepgram'>('local');
   const [aiStatus, setAiStatus] = useState<LocalModelStatus | null>(null);
+  /* The recognisers an operator can pick, with the one download flow: this is
+     where Parakeet appears in the engine row, and where its 640 MB fetch is
+     started, watched and cancelled. */
+  const speech = useSpeechModels();
+  const refreshSpeech = speech.refresh;
   const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
   const [keyConfigured, setKeyConfigured] = useState(false);
 
   const refreshAiStatus = useCallback(async () => {
     const status = await window.BSP?.ai?.status?.().catch(() => null);
     if (status?.engines?.onnx) setAiStatus(status.engines.onnx as LocalModelStatus);
-  }, []);
+    await refreshSpeech();
+  }, [refreshSpeech]);
 
   useEffect(() => {
     refreshAiStatus();
@@ -88,9 +95,11 @@ export function LiveScripturePanel() {
     localStorage.setItem('bsp_livePrimaryWidth', String(next));
   };
 
-  /** Loads the on-device recogniser now; resolves when it is in memory. */
+  /** Loads the chosen on-device recogniser now; resolves when it is in memory.
+   *  Parakeet is a second runtime, so the engine name travels with the ask. */
+  const chosenEngineRef = useRef<'onnx' | 'parakeet'>('onnx');
   const warmLocalModel = useCallback(
-    () => window.BSP?.ai?.warmup({ engine: 'onnx' }).catch(() => null) ?? Promise.resolve(null),
+    () => window.BSP?.ai?.warmup({ engine: chosenEngineRef.current }).catch(() => null) ?? Promise.resolve(null),
     [],
   );
 
@@ -284,10 +293,11 @@ export function LiveScripturePanel() {
    * was given, and the opening seconds of speech were what the bounded pump
    * dropped to stay bounded. A load that happens here is a load that is over
    * before anyone speaks. */
-  const localModelOnDisk = Boolean(aiStatus?.models?.find((model) => model.key === aiStatus?.modelKey)?.downloaded);
+  const localModelOnDisk = Boolean(speech.models.find((model) => model.key === speech.activeKey)?.downloaded);
+  chosenEngineRef.current = speech.status?.activeEngine === 'parakeet' ? 'parakeet' : 'onnx';
   useEffect(() => {
-    /* Only a model already on disk. Fetching 145 MB is the operator's call, and
-       Play still starts that when they ask for it. */
+    /* Only a model already on disk. Fetching 145 MB — or Parakeet's 640 MB — is
+       the operator's call, and Play still starts that when they ask for it. */
     if (engine !== 'local' || !localModelOnDisk) return;
     warmLocalModel();
   }, [engine, localModelOnDisk, warmLocalModel]);
@@ -624,7 +634,8 @@ export function LiveScripturePanel() {
          has to load the model first cannot answer inside the audio it is given,
          and the speech of the opening seconds is the thing lost when it tries. */
       const status = await window.BSP?.ai?.status?.().catch(() => null);
-      const ready = Boolean(status?.engines?.onnx?.ready);
+      const running = status?.activeEngine === 'parakeet' ? 'parakeet' : 'onnx';
+      const ready = Boolean(status?.engines?.[running]?.ready);
       if (!ready) reportInfo('Loading the speech model — Live Scripture starts as soon as it is ready.');
       const warmed = await warmLocalModel();
       if (!ready) setNotice({ text: '', tone: 'info' });
@@ -1489,17 +1500,13 @@ export function LiveScripturePanel() {
 
               {/* Row 2: AI Speech Model Engine */}
               {(() => {
-                const localModels: LocalModelChoice[] = aiStatus?.models?.length
-                  ? aiStatus.models
-                  : [
-                      { key: 'moonshine-base', id: 'onnx-community/moonshine-base-ONNX', label: 'Moonshine Base', approxSize: '145 MB', note: 'Recommended default. Built for live speech.', family: 'moonshine', multilingual: false, downloaded: false },
-                      { key: 'moonshine-tiny', id: 'onnx-community/moonshine-tiny-ONNX', label: 'Moonshine Tiny', approxSize: '75 MB', note: 'Ultra fast response • Lightweight', family: 'moonshine', multilingual: false, downloaded: false },
-                      { key: 'whisper-tiny-en', id: 'Xenova/whisper-tiny.en', label: 'Whisper Tiny (English)', approxSize: '75 MB', note: 'English only', family: 'whisper', multilingual: false, downloaded: false },
-                      { key: 'whisper-tiny-multi', id: 'Xenova/whisper-tiny', label: 'Whisper Tiny (multilingual)', approxSize: '75 MB', note: '90+ languages supported', family: 'whisper', multilingual: true, downloaded: false },
-                      { key: 'whisper-base-multi', id: 'Xenova/whisper-base', label: 'Whisper Base (multilingual)', approxSize: '145 MB', note: 'Best for non-English sermons', family: 'whisper', multilingual: true, downloaded: false },
-                    ];
+                /* Every recogniser the app has a runtime for: the transformer
+                   catalogue and Parakeet, which is a second runtime with its
+                   own larger download. The list comes from the service, so an
+                   engine that is implemented is an engine that is offered. */
+                const localModels: LocalModelChoice[] = speech.models;
 
-                const activeLocalModelKey = aiStatus?.modelKey || 'moonshine-base';
+                const activeLocalModelKey = speech.activeKey;
                 const currentLocalModel = localModels.find((m) => m.key === activeLocalModelKey) || localModels[0];
                 const isLocalModelDownloaded = Boolean(currentLocalModel?.downloaded);
 
@@ -1515,9 +1522,9 @@ export function LiveScripturePanel() {
                   },
                   ...localModels.map((m) => ({
                     value: `local:${m.key}`,
-                    label: m.label,
-                    sublabel: m.note || 'Runs locally on this computer',
-                    group: 'Local On-Device Models (ONNX)',
+                    label: `${m.label}${m.approxSize ? ` · ${m.approxSize}` : ''}`,
+                    sublabel: `${m.downloaded ? 'On this computer' : 'Needs a download'}${m.languages ? ` · ${m.languages}` : ''}`,
+                    group: 'On-device models (offline)',
                     statusDot: (m.downloaded ? 'green' : 'red') as 'green' | 'red',
                   })),
                 ];
@@ -1530,7 +1537,7 @@ export function LiveScripturePanel() {
                         <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2, lineHeight: 1.4 }}>
                           {engine === 'deepgram'
                             ? 'Cloud streaming via Deepgram Nova-2'
-                            : `Local on-device (${currentLocalModel?.label || 'Moonshine'}) • 100% offline`}
+                            : `On-device (${currentLocalModel?.label || 'Moonshine'}) • offline${speech.loaded?.engine === 'parakeet' ? ` • ${speech.loaded.modelType} loaded` : ''}`}
                         </div>
                       </div>
                       <CustomDropdown
@@ -1544,12 +1551,14 @@ export function LiveScripturePanel() {
                             await window.BSP?.ai?.setEngine?.('deepgram').catch(() => {});
                           } else if (val.startsWith('local:')) {
                             const modelKey = val.replace('local:', '');
+                            const model = localModels.find((m) => m.key === modelKey);
                             setEngine('local');
                             engineRef.current = 'local';
                             setLive({ provider: 'local' });
-                            await window.BSP?.settings?.set({ sttEngine: 'local', sttLocalModel: modelKey }).catch(() => {});
-                            await window.BSP?.ai?.setEngine?.('local').catch(() => {});
-                            await window.BSP?.ai?.setLocalModel?.(modelKey).catch(() => {});
+                            /* Through the engine itself: Parakeet is a different
+                               runtime, so saving its key as the transformer
+                               model would have transcribed with the wrong one. */
+                            if (model) await speech.selectModel(model);
                             await refreshAiStatus();
                           }
                           if (live.isActive) {
@@ -1563,54 +1572,87 @@ export function LiveScripturePanel() {
                       />
                     </div>
 
-                    {/* Notice if local model needs download */}
-                    {engine === 'local' && !isLocalModelDownloaded && (
-                      <div
-                        style={{
-                          marginTop: 12,
-                          padding: '10px 14px',
-                          background: 'rgba(249, 115, 22, 0.12)',
-                          border: '1px solid rgba(249, 115, 22, 0.35)',
-                          borderRadius: 8,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 12,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                            <polyline points="7 10 12 15 17 10" />
-                            <line x1="12" y1="15" x2="12" y2="3" />
-                          </svg>
-                          <div style={{ fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.4 }}>
-                            <strong>{currentLocalModel?.label || 'Selected model'}</strong> is not yet downloaded on this computer.
+                    {/* The chosen model is not on this computer yet: say which
+                        one, how big it is, and fetch it here — with progress
+                        and a cancel — rather than sending the operator to
+                        another screen mid-setup. */}
+                    {engine === 'local' && (
+                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {/* A pick that could not run is reported in the
+                            service's own words, not swallowed. */}
+                        {speech.fallback && (
+                          <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--tally-fault)' }}>
+                            {`Parakeet was chosen but could not run, so ${speech.loaded?.label || 'the default model'} answers instead: ${speech.fallback.reason}`}
                           </div>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setIsConfigOpen(false);
-                            useAppStore.getState().openSettings('audio');
-                          }}
-                          style={{
-                            background: 'var(--accent, #FF5500)',
-                            color: '#ffffff',
-                            border: 'none',
-                            borderRadius: 6,
-                            padding: '6px 12px',
-                            fontSize: 12,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                            boxShadow: '0 2px 6px rgba(255, 85, 0, 0.3)',
-                            transition: 'all 0.15s ease',
-                          }}
-                          title="Open Settings → Audio Input to download this model"
-                        >
-                          Download in Settings →
-                        </button>
+                        )}
+                        {!isLocalModelDownloaded && currentLocalModel && (
+                          <div
+                            style={{
+                              padding: '10px 14px',
+                              background: 'rgba(249, 115, 22, 0.12)',
+                              border: '1px solid rgba(249, 115, 22, 0.35)',
+                              borderRadius: 8,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 12,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                              </svg>
+                              <div style={{ fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                                <strong>{currentLocalModel.label}</strong>
+                                {` is not downloaded yet${currentLocalModel.approxSize ? ` (${currentLocalModel.approxSize} on disk)` : ''}.`}
+                                {currentLocalModel.engine === 'parakeet' ? ' Downloaded once, then it runs offline.' : ''}
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => { void speech.downloadModel(currentLocalModel); }}
+                              disabled={Boolean(speech.busyKey)}
+                              style={{
+                                background: 'var(--accent, #FF5500)',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: 6,
+                                padding: '6px 12px',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: speech.busyKey ? 'default' : 'pointer',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                                opacity: speech.busyKey ? 0.6 : 1,
+                                boxShadow: '0 2px 6px rgba(255, 85, 0, 0.3)',
+                                transition: 'all 0.15s ease',
+                              }}
+                              title={`Download ${currentLocalModel.label}`}
+                            >
+                              {speech.busyKey ? 'Downloading…' : 'Download'}
+                            </button>
+                          </div>
+                        )}
+                        {speech.busyKey && currentLocalModel?.engine === 'parakeet' && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            <div style={{ flex: 1, height: 4, background: 'var(--border-primary)', borderRadius: 2, overflow: 'hidden' }}>
+                              <div style={{ width: `${speech.progressPct}%`, height: '100%', background: 'var(--accent, #FF5500)', transition: 'width 0.3s ease' }} />
+                            </div>
+                            <span style={{ fontSize: 11, color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
+                              {speech.download.phase === 'unpacking' ? 'Unpacking…' : `${speech.progressPct}% of ${Math.round((speech.download.total || 0) / (1024 * 1024))} MB`}
+                            </span>
+                            <button
+                              onClick={() => { void speech.cancelDownload(); }}
+                              style={{ background: 'transparent', color: 'var(--text-secondary)', border: '1px solid var(--border-primary)', borderRadius: 6, padding: '4px 10px', fontSize: 11, cursor: 'pointer' }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                        {speech.notice && (
+                          <div style={{ fontSize: 11.5, lineHeight: 1.45, color: 'var(--tally-fault)' }}>{speech.notice}</div>
+                        )}
                       </div>
                     )}
                   </div>

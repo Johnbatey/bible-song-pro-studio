@@ -27,6 +27,9 @@ const path = require('path');
 /** The folder the release tarball expands to, under userData/models. */
 const MODEL_DIR_NAME = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8';
 
+/** The sherpa-onnx model type. Stated once: the config and the log both use it. */
+const MODEL_TYPE = 'nemo_transducer';
+
 /** Every file the recogniser is opened with, with what it is. */
 const FILES = {
   encoder: 'encoder.int8.onnx',
@@ -69,7 +72,7 @@ function recognizerConfig(modelDir) {
         joiner: path.join(modelDir, FILES.joiner),
       },
       tokens: path.join(modelDir, FILES.tokens),
-      modelType: 'nemo_transducer',
+      modelType: MODEL_TYPE,
       numThreads: 2,
       provider: 'cpu',
       debug: 0,
@@ -112,6 +115,13 @@ function createParakeetService({ app, loadRecognizer } = {}) {
       provider: 'parakeet',
       modelId: 'nvidia/parakeet-tdt-0.6b-v3',
       label: 'Parakeet TDT 0.6B v3',
+      /* What sherpa-onnx was told to open, and the folder it was told to open
+         it from. Settings prints both, so "Parakeet is chosen" and "Parakeet
+         is the recogniser that answered" can be told apart by reading. */
+      modelType: MODEL_TYPE,
+      modelName: MODEL_DIR_NAME,
+      /* Only a recogniser that is open in this process is loaded. */
+      loadedFrom: recognizer ? modelDir : '',
       downloaded: installed,
       available: installed,
       ready: warmupState === 'ready' && Boolean(recognizer),
@@ -149,11 +159,16 @@ function createParakeetService({ app, loadRecognizer } = {}) {
       loadMs = Date.now() - started;
       warmupState = 'ready';
       lastError = '';
+      /* One line that says which runtime opened which model, where from: the
+         log is the second witness when a transcript looks too good to be the
+         small transformer. */
+      console.log(`[parakeet] loaded model_type ${MODEL_TYPE} from ${modelDir} in ${loadMs} ms (sherpa-onnx-node)`);
       return { ok: true, warmedUp: true, loadMs, status: status() };
     } catch (err) {
       recognizer = null;
       warmupState = 'error';
       lastError = err.message;
+      console.warn(`[parakeet] model_type ${MODEL_TYPE} in ${modelDir} did not load: ${err.message}`);
       return { ok: false, error: err.message, status: status() };
     }
   }
@@ -221,6 +236,10 @@ function createParakeetService({ app, loadRecognizer } = {}) {
         ok: true,
         provider: 'parakeet',
         modelId: 'nvidia/parakeet-tdt-0.6b-v3',
+        /* Which graph answered this pass. A caller that meant Parakeet can
+           refuse a transcript that did not come from it. */
+        modelType: MODEL_TYPE,
+        loadedFrom: modelDir,
         text,
         segments: [],
         tokens: Array.isArray(result.tokens) ? result.tokens : [],
@@ -247,6 +266,7 @@ function createParakeetService({ app, loadRecognizer } = {}) {
 module.exports = {
   createParakeetService,
   MODEL_DIR_NAME,
+  PARAKEET_MODEL_TYPE: MODEL_TYPE,
   PARAKEET_FILES: FILES,
   PARAKEET_DOWNLOAD: DOWNLOAD,
   recognizerConfig,

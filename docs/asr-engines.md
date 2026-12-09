@@ -98,6 +98,18 @@ capitalisation and word timings. Runs through `sherpa-onnx-node`, model type
 * falls back to the transformer catalogue and says so when the model is missing
   or fails to load (`transcription-service.cjs`).
 
+It is an engine an operator can pick, in every place an engine is picked:
+Settings → Live Scripture, the Live dock's engine row and Preferences → AI.
+The entry is in the list before the model is downloaded, with the size, and
+the download is asked about once, reports bytes as they arrive, can be
+cancelled, checks the free space first and removes a folder that unpacked part
+way (`parakeet-download.cjs`). The pick is saved (`sttLocalEngine`) and
+restored at launch. `status().loaded` names the recogniser that is actually
+open — engine, `model_type` and folder — and `status().chosenEngine` names the
+operator's pick, so a pick that could not run is visible instead of implied.
+`npm run verify:parakeet` fails if the default engine answers a pass while
+Parakeet is chosen.
+
 Attribution is in `docs/model-credits.md` and in Settings beside the model.
 
 ### The MLX engine — removed

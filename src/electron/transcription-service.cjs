@@ -21,6 +21,10 @@ function createTranscriptionService({ app }) {
   const onnx = createOnnxWhisperService({ app });
   const parakeet = createParakeetService({ app });
   let activeEngine = 'onnx';
+  /* What the operator picked. It is kept apart from `activeEngine` because the
+     two disagree exactly when a chosen engine cannot run: the choice is still
+     the operator's, and Settings has to be able to say both things. */
+  let chosenEngine = 'onnx';
   let lastFallback = null;
 
   function platform() {
@@ -59,10 +63,36 @@ function createTranscriptionService({ app }) {
     return entries;
   }
 
+  /** What is open in this process right now, named, not inferred. */
+  function loadedEngine() {
+    const parakeetStatus = parakeet.status();
+    const onnxStatus = onnx.status();
+    if (activeEngine === 'parakeet' && parakeetStatus.ready) {
+      return {
+        engine: 'parakeet',
+        label: parakeetStatus.label,
+        modelType: parakeetStatus.modelType,
+        modelName: parakeetStatus.modelName,
+        modelDir: parakeetStatus.loadedFrom || parakeetStatus.modelDir,
+        ready: true,
+      };
+    }
+    return {
+      engine: 'onnx',
+      label: onnxStatus.modelLabel,
+      modelType: 'transformers',
+      modelName: onnxStatus.modelKey,
+      modelDir: onnxStatus.cacheDir || '',
+      ready: Boolean(onnxStatus.ready),
+    };
+  }
+
   function status() {
     return {
       ok: true,
       activeEngine,
+      chosenEngine,
+      loaded: loadedEngine(),
       platform: platform(),
       engines: {
         onnx: onnx.status(),
@@ -81,15 +111,26 @@ function createTranscriptionService({ app }) {
     if (name === 'parakeet') {
       const state = parakeet.status();
       if (!state.downloaded) {
+        /* The pick is kept, and so is the reason it cannot run: an operator
+           who chose Parakeet and later deleted the folder is told in words,
+           not left with a microphone that answers in a different voice. */
+        chosenEngine = 'parakeet';
+        lastFallback = {
+          from: 'parakeet',
+          reason: `the model folder is gone (${state.modelDir}). Download Parakeet again, or pick another on-device model.`,
+        };
+        console.warn(`[stt] Parakeet is chosen but cannot run: ${lastFallback.reason} — answering with ${onnx.status().modelLabel}`);
         return {
           ok: false,
-          error: `Parakeet is not downloaded yet (${PARAKEET_DOWNLOAD.licence}, 640 MB). Download it in Settings → Live Scripture, or keep using ${onnx.status().modelLabel}.`,
+          error: `Parakeet is not downloaded (${PARAKEET_DOWNLOAD.licence}, 640 MB). Download it in Settings → Live Scripture, or keep using ${onnx.status().modelLabel}.`,
           status: status(),
         };
       }
     }
+    chosenEngine = name;
     activeEngine = name;
-    return { ok: true, activeEngine, status: status() };
+    if (name === 'parakeet') lastFallback = null;
+    return { ok: true, activeEngine, chosenEngine, status: status() };
   }
 
   async function warmup(payload = {}) {
@@ -114,6 +155,7 @@ function createTranscriptionService({ app }) {
          The on-device catalogue still has a recogniser, so use it. */
       const fallback = await onnx.transcribe(payload);
       lastFallback = { from: 'parakeet', reason: result.error || 'Parakeet could not transcribe' };
+      console.warn(`[stt] Parakeet failed this pass (${lastFallback.reason}) — ${onnx.status().modelLabel} answered`);
       return { ...fallback, activeEngine: 'onnx', fellBackFrom: 'parakeet', fallbackReason: lastFallback.reason };
     }
     const result = await onnx.transcribe(payload);
@@ -139,7 +181,15 @@ function createTranscriptionService({ app }) {
     return { ...result, status: status() };
   }
 
-  return { status, setActiveEngine, warmup, transcribe, dispose, setLocalModel, downloadParakeet };
+  /** Stop the fetch or the unpack that is running; see parakeet-download.cjs. */
+  function cancelParakeetDownload() {
+    const { cancel } = require('./parakeet-download.cjs');
+    return { ...cancel(), status: status() };
+  }
+
+  return {
+    status, setActiveEngine, warmup, transcribe, dispose, setLocalModel, downloadParakeet, cancelParakeetDownload,
+  };
 }
 
 module.exports = { createTranscriptionService };
