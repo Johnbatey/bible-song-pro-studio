@@ -488,6 +488,85 @@ async function main() {
     followed ? `selected ${SEED_SING}` : `selected ${JSON.stringify(await read(op, songsSelected))}`,
   );
 
+  /* ---------------------------------------------------------------------
+     A message move across a window boundary. Queue → Announce and Crew →
+     Announce used to be a bare window event, which stops at the window it is
+     fired in, so with Announce popped out the text arrived nowhere. The
+     request is now the relayed one, which is what the harness calls.
+     --------------------------------------------------------------------- */
+  const ANNOUNCE_TEXT = 'Dock audit announcement 7Q';
+  const announcePopped = await popout('messages', `document.querySelectorAll('textarea').length > 0`);
+  const relayed = await read(
+    op,
+    `(window.BSP.dock.relayMessageSync({ title: 'Dock audit', text: ${JSON.stringify(ANNOUNCE_TEXT)} }), true)`,
+  ).catch(() => false);
+  const announceGot = announcePopped.win
+    ? await until(
+        () => read(
+          announcePopped.win,
+          `Array.from(document.querySelectorAll('textarea')).some((el) => (el.value || '').includes(${JSON.stringify(ANNOUNCE_TEXT)}))`,
+        ).catch(() => false),
+        12000,
+        250,
+      )
+    : null;
+  check(
+    'a message move reaches a popped-out Announce',
+    Boolean(relayed && announceGot),
+    !announcePopped.win
+      ? 'the Announce popout never drew'
+      : announceGot
+        ? 'the text crossed the boundary'
+        : 'the popout Announce never got the text',
+  );
+  await read(op, `window.BSP.dock.closePopout('messages')`).catch(() => null);
+  await wait(1500);
+
+  /* ---------------------------------------------------------------------
+     A service started and ended while History is in another window. Nothing
+     told a History panel about either, so it kept the old name and kept
+     saying Recording until someone pressed refresh.
+     --------------------------------------------------------------------- */
+  /* The End button is drawn only while a service is active, so it is the panel's
+     own answer to "do you know a service is running" — and in a popout it is
+     drawn without the tab that hides a docked panel's own chrome. */
+  const historyHasEnd = `Array.from(document.querySelectorAll('button')).some((el) => /^(End active session|Click again to end the service)$/.test(el.getAttribute('title') || ''))`;
+  const SESSION_NAME = 'Dock audit service';
+  /* History is not in the shipped arrangement, so it is opened first the way
+     the operator opens it — the native menu's item, which sends this — and
+     then popped out. A docked panel takes its title and subtitle from the tab
+     above it, so the subtitle is read in the popout, where the panel draws its
+     own chrome. */
+  op.webContents.send('dock:toggle', 'history');
+  await wait(2500);
+  const historyPopped = await popout('history',
+    `Array.from(document.querySelectorAll('button')).some((el) => (el.getAttribute('title') || '') === 'Start a new session')`);
+  /* The app opens a session at launch ("BSP Session"), and a second start is
+     refused while one is active, so the desk's own first — and the popout must
+     show no End button once it has heard that. */
+  await read(op, `window.BSP.session.end()`).catch(() => null);
+  const historyIdle = historyPopped.win
+    ? await until(async () => (await read(historyPopped.win, historyHasEnd).catch(() => null)) === false, 12000, 250)
+    : null;
+  const started = await read(op, `window.BSP.session.start({ name: ${JSON.stringify(SESSION_NAME)} })`).catch(() => null);
+  const historyActive = historyPopped.win
+    ? await until(() => read(historyPopped.win, historyHasEnd).catch(() => null), 12000, 250)
+    : null;
+  await read(op, `window.BSP.session.end()`).catch(() => null);
+  const historyEnded = historyPopped.win
+    ? await until(async () => (await read(historyPopped.win, historyHasEnd).catch(() => null)) === false, 12000, 250)
+    : null;
+  check(
+    'a popped-out History follows a service started and ended elsewhere',
+    Boolean(started?.ok && historyIdle && historyActive && historyEnded),
+    !historyPopped.win
+      ? 'the History popout never drew'
+      : `start ${started?.ok ? 'ok' : 'refused'}, idle before ${historyIdle ? 'seen' : 'not seen'}, `
+        + `End after start ${historyActive ? 'drawn' : 'missing'}, End after end ${historyEnded ? 'gone' : 'still drawn'}`,
+  );
+  await read(op, `window.BSP.dock.closePopout('history')`).catch(() => null);
+  await wait(1500);
+
   if (failures.length) {
     console.log(`dock-windows: ${failures.length} failed`);
     app.exit(1);
