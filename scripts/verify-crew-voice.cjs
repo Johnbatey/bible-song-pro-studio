@@ -222,12 +222,17 @@ async function scrubSession({ win, probe, label }) {
   })()`);
   if (!started) throw new Error(`${label}: the play button is missing`);
   await clickAt(win, started.x, started.y);
+  /* Started means playing *and* loaded. A media element reports paused ===
+     false the moment play() is called, with nothing of the note yet, so a
+     read taken on that alone can see a duration of 0 — a note that has not
+     loaded looks exactly like one that cannot. Wait for the length too; a
+     note that never loads leaves it at 0 and fails the check below. */
   const playing = await (async () => {
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 15000;
     let state = null;
     while (Date.now() < deadline) {
       state = await probe(win);
-      if (state && state.paused === false) return state;
+      if (state && state.paused === false && state.duration > 0) return state;
       await wait(150);
     }
     return state;
@@ -253,8 +258,13 @@ async function scrubSession({ win, probe, label }) {
         window's IPC, and the handlers under test are the bar's own. */
   await firePointer(win, selector, 'pointerdown', 0.75);
   await firePointer(win, selector, 'pointerup', 0.75);
-  await wait(200);
-  const pressed = await probe(win);
+  /* The bar answers the press at once, and the element lands on the press as
+     soon as it has the note's length — at once when it does, and the moment
+     its first samples arrive when it was still buffering. Read the landing
+     rather than a fixed 200ms after the press: what is asked here is where
+     the playhead ends up, not how many milliseconds the media took to get
+     there. */
+  const pressed = await landed(win, probe, total * 0.75);
   check(`${label}: a press on the bar seeks to where it is pressed`,
     Boolean(pressed)
       && Math.abs(pressed.time - total * 0.75) <= TOLERANCE
@@ -319,6 +329,19 @@ async function scrubSession({ win, probe, label }) {
     JSON.stringify({ from: first && first.time, to: second && second.time, paused: second && second.paused }));
 
   return { atRest, pressed, samples };
+}
+
+/* The playhead once it is where it was asked to go, or its last reading when
+   the deadline passes: the position is the assertion, the wait is not. */
+async function landed(win, probe, target, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  let state = await probe(win);
+  while (Date.now() < deadline) {
+    if (state && Math.abs(state.time - target) <= TOLERANCE) return state;
+    await wait(100);
+    state = await probe(win);
+  }
+  return state;
 }
 
 /* A reading once the row has stopped rearranging itself; used for the width
