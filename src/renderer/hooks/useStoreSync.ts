@@ -85,10 +85,23 @@ export function useStoreSync() {
       flush();
     });
 
+    /* A change made just before this window closes — a queue cleared, a song
+       chosen — waited on the 40ms debounce and went with the renderer, so the
+       operator window never heard it. The pending change is pushed on the way
+       out. */
+    const flushOnLeave = () => {
+      window.clearTimeout(timer);
+      flush();
+    };
+    window.addEventListener('beforeunload', flushOnLeave);
+    window.addEventListener('pagehide', flushOnLeave);
+
     window.BSP.store.requestSync?.();
 
     return () => {
       window.clearTimeout(timer);
+      window.removeEventListener('beforeunload', flushOnLeave);
+      window.removeEventListener('pagehide', flushOnLeave);
       unsubStore();
       unsubRemote?.();
       unsubRequest?.();
