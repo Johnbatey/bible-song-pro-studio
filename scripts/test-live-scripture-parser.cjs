@@ -7,6 +7,10 @@ const fixtures = [
   ['John chapter three verse sixteen', 'John 3:16'],
   ['please turn with me to first Corinthians chapter thirteen verse four', '1 Corinthians 13:4'],
   ['romance chapter eight verse twenty eight', 'Romans 8:28'],
+  /* A literal book outranks a sound-alike guess, and the guess may not add a
+     second book. This sentence came back as Isaiah 5:6. */
+  ['Proverbs chapter three verse Vas is five and six', 'Proverbs 3:5-6'],
+  ['Colossians chapter three verse Vas is twenty three', 'Colossians 3:23'],
   ['fill him on chapter one verse six', 'Philemon 1:6'],
   ['Habacuc chapter two verse four', 'Habakkuk 2:4'],
   ['Juan capitulo tres versiculo dieciseis', 'John 3:16'],
@@ -50,6 +54,7 @@ for (const [transcript, book, chapter] of [
   ['Psalm forty six', 'Psalms', 46],
   ['Psalm twenty three one', 'Psalms', 23],
   ['Romans eight twenty eight', 'Romans', 8],
+  ['Proverbs three five six', 'Proverbs', 3],
   ['jhon three sixteen', 'John', 3],
 ]) {
   assert.equal(service.detect(transcript, options).detections.length, 0, `${transcript} must project no verse`);

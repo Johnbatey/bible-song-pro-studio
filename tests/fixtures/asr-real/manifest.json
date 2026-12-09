@@ -51,6 +51,46 @@
         "why": "Two verse numbers joined by \"and\" are a verse range."
       },
       {
+        "spoken": "Proverbs three five six",
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "No joining word, so it is chapter 3. The phonetic guess named Esther 5:6 here."
+      },
+      {
+        "spoken": "Proverbs chapter three verse Vas is five and six",
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": "5-6",
+        "rule": "literal book, chapter and verse",
+        "why": "A literal book was found, so no second book may be guessed; \"Vas is\" is noise. This was Isaiah 5:6."
+      },
+      {
+        "spoken": "Colossians chapter three verse Vas is twenty three",
+        "book": "Colossians",
+        "chapter": 3,
+        "verse": "23",
+        "rule": "literal book, chapter and verse",
+        "why": "The guess took the tail for Isaiah 20:3."
+      },
+      {
+        "spoken": "James chapter one verse is two and three",
+        "book": "James",
+        "chapter": 1,
+        "verse": "2-3",
+        "rule": "literal book, chapter and verse",
+        "why": "The guess took the tail for Isaiah 2:3."
+      },
+      {
+        "spoken": "Psalm chapter twenty three verse is one and two",
+        "book": "Psalms",
+        "chapter": 23,
+        "verse": "1-2",
+        "rule": "literal book, chapter and verse",
+        "why": "The guess took the tail for Isaiah 1:2."
+      },
+      {
         "spoken": "Psalm forty six verse one",
         "book": "Psalms",
         "chapter": 46,

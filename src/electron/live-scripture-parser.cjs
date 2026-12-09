@@ -362,11 +362,14 @@ function createLiveScriptureParser({ verseIndex }) {
     if (!chapter || !start) return null;
     return normalizeRange(book, chapter, start, connector > 0 ? numberPhraseValue(endTokens) : null, versionId, reason);
   }
+  /** The tokens of an address that are numbers or a range word, in order. */
+  function numericTokens(tokens) {
+    return tokens.filter((token) => numberPhraseValue([token]) !== null || RANGE_CONNECTORS.has(normalize(token)));
+  }
   /** A chapter the operator named and no verse: context for a following "verse one". */
-  function chapterOnly(book, chapter, versionId, rule) {
+  function chapterOnly(book, chapter, versionId) {
     if (!chapter || !getBible(versionId)[book]?.[String(chapter)]) return null;
     referenceContext = { book, chapter, versionId, at: Date.now() };
-    debugRule(rule, `${book} ${chapter}`);
     return { book, chapter, versionId, contextOnly: true, reason: 'chapter-only' };
   }
   function resolveSpoken(book, rawTokens, versionId, reason = 'spoken-reference') {
@@ -375,7 +378,18 @@ function createLiveScriptureParser({ verseIndex }) {
     if (verseIndexAt > 0 && verseIndexAt < tokens.length - 1) {
       const chapterTokens = tokens.slice(0, verseIndexAt).filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
       const verseTokens = tokens.slice(verseIndexAt + 1);
-      return buildSpoken(book, chapterTokens, verseTokens, versionId, reason);
+      const spoken = buildSpoken(book, chapterTokens, verseTokens, versionId, reason);
+      if (spoken) return spoken;
+      /* A word the recogniser wrote between "verse" and the numbers is not
+         part of the address: "verse Vas is five and six" is verses 5 and 6.
+         This is the only repair the numbers get; the book is not guessed
+         again (see parseDirect). */
+      const cleaned = numericTokens(verseTokens);
+      if (cleaned.length && cleaned.length < verseTokens.length) {
+        const tolerant = buildSpoken(book, chapterTokens, cleaned, versionId, reason);
+        if (tolerant) return tolerant;
+      }
+      return null;
     }
     if (verseIndexAt >= 0) return null;
     const withoutChapter = tokens.filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
@@ -393,7 +407,7 @@ function createLiveScriptureParser({ verseIndex }) {
     for (let take = withoutChapter.length; take >= 1; take -= 1) {
       const chapter = numberPhraseValue(withoutChapter.slice(0, take));
       if (!chapter) continue;
-      const only = chapterOnly(book, chapter, versionId, 'chapter only (no verse marker was spoken)');
+      const only = chapterOnly(book, chapter, versionId);
       if (only) return only;
     }
     return null;
@@ -434,23 +448,48 @@ function createLiveScriptureParser({ verseIndex }) {
       const match = buildSpoken(context.book, [String(context.chapter)], standalone[1].split(/\s+/), versionId, 'context-verse-reference');
       if (match) return { ...match, confidence: 1.02 };
     }
+    /* A literal book name outranks any sound-alike guess, and this is the
+       whole of the rule: once one has been matched, the guess may not change
+       the book or add a second one in the same utterance. It may only help
+       with the numbers, and the numbers of that book are what resolveSpoken
+       already tried.
+
+       Without this, "Proverbs chapter three verse Vas is five and six" came
+       back as Isaiah 5:6: the literal book could not parse "Vas is", the guess
+       took "is ... five and six" for Isaiah, and Isaiah won. */
+    let literalSeen = false;
     for (const [alias, book] of aliasEntries) {
       const match = input.match(new RegExp(`(?:^|\\s)${escapeRegex(alias)}(?:\\s+(.+))$`, 'u'));
       if (!match) continue;
+      literalSeen = true;
       const rest = match[1].split(/\s+/).filter(Boolean);
       const direct = resolveSpoken(book, rest, versionId);
-      if (direct && direct.contextOnly) return { ...direct, confidence: 0.8 };
-      if (direct) { setContext(direct); return { ...direct, confidence: 1 }; }
+      if (direct && direct.contextOnly) {
+        /* Chapter only: the number named a chapter and no verse was spoken. */
+        debugRule('chapter only (no verse marker was spoken)', `${book} ${direct.chapter} (from "${rest.join(' ')}")`);
+        return { ...direct, confidence: 0.8 };
+      }
+      if (direct) {
+        setContext(direct);
+        debugRule('literal book, chapter and verse', `${book} ${direct.chapter}:${direct.verseStart}${direct.verseEnd > direct.verseStart ? `-${direct.verseEnd}` : ''} (from "${rest.join(' ')}")`);
+        return { ...direct, confidence: 1 };
+      }
     }
+    if (literalSeen) return null;
+
     const tokens = input.split(/\s+/);
     // The rolling transcript may contain lead-in sermon words. Try book starts near its tail.
     for (let start = Math.max(0, tokens.length - 12); start < tokens.length - 2; start++) {
       for (let count = 1; count <= Math.min(3, tokens.length - start - 2); count++) {
-        const book = findPhonetic(tokens.slice(start, start + count));
+        const heardAs = tokens.slice(start, start + count);
+        const book = findPhonetic(heardAs);
         if (!book) continue;
         const direct = resolveSpoken(book, tokens.slice(start + count), versionId, 'phonetic-reference');
+        /* A guess is not enough to open a chapter: only a verse from a guessed
+           book is a detection, and it is still the weakest one. */
         if (!direct || direct.contextOnly) continue;
         setContext(direct);
+        debugRule('phonetic book, chapter and verse', `${book} ${direct.chapter}:${direct.verseStart} (heard "${heardAs.join(' ')}")`);
         return { ...direct, confidence: 0.94 };
       }
     }
