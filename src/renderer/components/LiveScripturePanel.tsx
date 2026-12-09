@@ -1448,7 +1448,7 @@ export function LiveScripturePanel() {
                     Hardware device used for speech transcription
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 1, minWidth: 0 }}>
                   <CustomDropdown
                     value={live.selectedInputId}
                     onChange={async (val) => {
@@ -1462,7 +1462,7 @@ export function LiveScripturePanel() {
                         ? [{ value: '', label: t('live.noMic') }]
                         : devices.map((d) => ({ value: d.deviceId, label: d.label }))
                     }
-                    buttonStyle={{ width: 220, justifyContent: 'space-between' }}
+                    buttonStyle={{ width: 220, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between' }}
                     title={t('live.selectMic')}
                   />
                   <button
@@ -1558,7 +1558,7 @@ export function LiveScripturePanel() {
                           }
                         }}
                         options={modelOptions}
-                        buttonStyle={{ width: 260, justifyContent: 'space-between' }}
+                        buttonStyle={{ width: 260, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between' }}
                         title="Select AI Speech Model Engine"
                       />
                     </div>
@@ -1640,7 +1640,7 @@ export function LiveScripturePanel() {
                       label: `${v.abbreviation} - ${v.name}`,
                     })),
                   ]}
-                  buttonStyle={{ width: 220, justifyContent: 'space-between' }}
+                  buttonStyle={{ width: 220, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between' }}
                   title="Select Bible Version"
                 />
               </div>
