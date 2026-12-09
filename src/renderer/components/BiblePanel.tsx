@@ -73,6 +73,43 @@ function storePinnedVersions(ids: string[]) {
   } catch (_) { /* a full quota is not a reason to stop switching translations */ }
 }
 
+/**
+ * Where the dock was left: translation, book and chapter.
+ *
+ * The panel is created from scratch in a window of its own when it is popped
+ * out — and again when it is closed and reopened — so without this it opened
+ * on Genesis 1 KJV and the operator lost the passage they were reading. It is
+ * the same file both windows read, so both open on the same place.
+ */
+const POSITION_STORAGE_KEY = 'bsp_biblePosition';
+
+type BiblePosition = { version: string; book: string; chapter: number };
+
+function readBiblePosition(): Partial<BiblePosition> {
+  try {
+    const raw = localStorage.getItem(POSITION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const version = typeof parsed.version === 'string' && parsed.version ? parsed.version : undefined;
+    const book = typeof parsed.book === 'string' && parsed.book ? parsed.book : undefined;
+    const chapter = Number(parsed.chapter);
+    return {
+      ...(version ? { version } : {}),
+      ...(book ? { book } : {}),
+      ...(Number.isFinite(chapter) && chapter >= 1 ? { chapter: Math.floor(chapter) } : {}),
+    };
+  } catch (_) {
+    return {};
+  }
+}
+
+function storeBiblePosition(position: BiblePosition) {
+  try {
+    localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(position));
+  } catch (_) { /* a full quota is not a reason to move the dock */ }
+}
+
 function normalizeSearchText(value: string) {
   return value
     .normalize('NFD')
@@ -421,6 +458,8 @@ export function BiblePanel() {
   const setBibleOutputMode = useAppStore((s) => s.setBibleOutputMode);
   const operatingMode = useAppStore((s) => s.display.mode);
   const activeTheme = useAppStore((s) => s.activeTheme);
+  const currentBibleVersion = useAppStore((s) => s.currentBibleVersion);
+  const setCurrentBibleVersion = useAppStore((s) => s.setCurrentBibleVersion);
   const updateTheme = useAppStore((s) => s.updateTheme);
   const isThemeFsLtLinked = useAppStore((s) => s.isThemeFsLtLinked);
   const toggleThemeFsLtLinked = useAppStore((s) => s.toggleThemeFsLtLinked);
@@ -438,7 +477,12 @@ export function BiblePanel() {
 
   const [versions, setVersions] = useState<BibleVersion[]>([]);
   const [books, setBooks] = useState<BibleBook[]>([]);
-  const [selectedVersion, setSelectedVersion] = useState('KJV');
+  /* The store's shared choice first, then where this dock was left, then the
+     shipped default — so "Follow Bible" in Live follows the translation the
+     operator picked here, in either window. */
+  const [selectedVersion, setSelectedVersion] = useState(
+    () => currentBibleVersion?.id || readBiblePosition().version || 'KJV',
+  );
   const [secondaryVersion, setSecondaryVersion] = useState('ASV');
   const [dualVersion, setDualVersion] = useState(false);
   const [dualLayout, setDualLayout] = useState<'vertical' | 'horizontal'>(activeTheme?.bibleOptions?.dualLayout || 'vertical');
@@ -457,8 +501,8 @@ export function BiblePanel() {
       setDualLayout(activeTheme.bibleOptions.dualLayout);
     }
   }, [activeTheme?.bibleOptions?.dualLayout]);
-  const [selectedBook, setSelectedBook] = useState('Genesis');
-  const [chapter, setChapter] = useState(1);
+  const [selectedBook, setSelectedBook] = useState(() => readBiblePosition().book || 'Genesis');
+  const [chapter, setChapter] = useState(() => readBiblePosition().chapter || 1);
   const [query, setQuery] = useState('');
   /** Picker state for a part-typed book: which row is highlighted, which
       query the operator dismissed it with, and where it sits on screen. */
@@ -782,6 +826,16 @@ export function BiblePanel() {
   useEffect(() => {
     loadChapter();
   }, [selectedVersion, selectedBook, chapter]);
+
+  /* Where the dock is, kept for the next window that opens it, and the
+     translation announced to the store — live "Follow Bible" reads the store,
+     so picking a translation here has to reach it. */
+  useEffect(() => {
+    storeBiblePosition({ version: selectedVersion, book: selectedBook, chapter });
+    if (versions.length === 0) return;
+    const chosen = versions.find((v) => v.id === selectedVersion);
+    if (chosen && currentBibleVersion?.id !== chosen.id) setCurrentBibleVersion(chosen);
+  }, [selectedVersion, selectedBook, chapter, versions, currentBibleVersion?.id, setCurrentBibleVersion]);
 
   useEffect(() => {
     const normalized = normalizeSearchText(query);
