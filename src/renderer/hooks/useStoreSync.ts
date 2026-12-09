@@ -34,6 +34,16 @@ function takeSnapshot() {
     transcription: state.transcription,
     activeAlert: state.activeAlert,
     uiThemeMode: state.uiThemeMode,
+    /* Read by the panels themselves, so a popped-out dock that loses them
+       behaves like a default install: the FX settings a Songs or Bible dock
+       projects with, the double-click preference, and the UI language and
+       font its own chrome is drawn in. */
+    fxSettings: state.fxSettings,
+    slideFxSettings: state.slideFxSettings,
+    doubleClickToGoLive: state.doubleClickToGoLive,
+    uiLocale: state.uiLocale,
+    typingFont: state.typingFont,
+    isWorkspaceLocked: state.isWorkspaceLocked,
   };
 }
 
@@ -56,6 +66,12 @@ function applySnapshot(snapshot: ReturnType<typeof takeSnapshot>) {
     transcription: snapshot.transcription,
     activeAlert: snapshot.activeAlert,
     uiThemeMode: snapshot.uiThemeMode,
+    ...(snapshot.fxSettings !== undefined ? { fxSettings: snapshot.fxSettings } : {}),
+    ...(snapshot.slideFxSettings !== undefined ? { slideFxSettings: snapshot.slideFxSettings } : {}),
+    ...(snapshot.doubleClickToGoLive !== undefined ? { doubleClickToGoLive: snapshot.doubleClickToGoLive } : {}),
+    ...(snapshot.uiLocale !== undefined ? { uiLocale: snapshot.uiLocale } : {}),
+    ...(snapshot.typingFont !== undefined ? { typingFont: snapshot.typingFont } : {}),
+    ...(snapshot.isWorkspaceLocked !== undefined ? { isWorkspaceLocked: snapshot.isWorkspaceLocked } : {}),
   });
   applyingRemote = false;
 }
