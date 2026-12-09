@@ -802,12 +802,20 @@ async function main() {
     queueWindow ? 'popout is drawing the Queue' : 'no Queue popout window',
   );
 
-  const droppedThere = queueWindow ? await read(queueWindow, dropSongInto(draggedJson)) : false;
-  const queuedThere = await until(() => read(queueWindow, queueHas(queueTitle)).catch(() => false), 15000);
+  /* The queue is one queue in both windows now, so this popout is given the
+     item that is queued here. It used to start empty — the queue was that
+     window's own state — and an empty queue is the box that took the drop.
+     What the press below needs is the row, and where it came from is the
+     shared store, so that is what is held to. */
+  const queuedThere = queueWindow
+    ? await until(() => read(queueWindow, queueHas(queueTitle)).catch(() => false), 15000)
+    : null;
   check(
-    'the popped-out Queue takes the song it is given',
-    Boolean(droppedThere && queuedThere),
-    droppedThere ? `${queueTitle} is on the popout's queue` : 'the popout has no drop area',
+    'the popped-out Queue shows the item queued here',
+    Boolean(queuedThere),
+    queueWindow
+      ? (queuedThere ? `${queueTitle} is on the popout's queue` : 'the popout queue is empty')
+      : 'no Queue popout window',
   );
 
   const pressedInQueue = queueWindow ? await read(queueWindow, clickQueueRow(queueTitle)) : false;
