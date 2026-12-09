@@ -39,10 +39,31 @@ export function DockPopoutApp() {
     window.close();
   }, []);
 
+  /* Close Window closes the panel, the same as Close Panel does in a docked tab;
+     it used to close the window and let the panel dock itself back, which is
+     what Dock Back into Window already does. */
   const handleClose = useCallback(() => {
     setIsMenuOpen(false);
+    if (id && window.BSP?.dock?.discardPopout) {
+      void window.BSP.dock.discardPopout(id);
+      return;
+    }
     window.close();
-  }, []);
+  }, [id]);
+
+  /* Placed inside the window, not at the button. A popout can be dragged as
+     narrow as 340px, and a menu hung off the burger's right edge ran off the
+     window and was unreachable — the same clipping the docked tab menu keeps
+     off by clamping. */
+  const openMenuAt = (x: number, y: number) => {
+    const menuW = 190;
+    const menuH = 90;
+    setMenuPos({
+      top: Math.max(8, Math.min(y, window.innerHeight - menuH - 8)),
+      left: Math.max(8, Math.min(x, window.innerWidth - menuW - 8)),
+    });
+    setIsMenuOpen(true);
+  };
 
   const handleBurgerClick = (event: React.MouseEvent) => {
     event.stopPropagation();
@@ -53,12 +74,23 @@ export function DockPopoutApp() {
     }
     const rect = burgerBtnRef.current?.getBoundingClientRect();
     if (rect) {
-      setMenuPos({ top: rect.bottom + 4, left: Math.max(8, rect.left) });
+      openMenuAt(rect.left, rect.bottom + 4);
     } else {
-      setMenuPos({ top: event.clientY + 4, left: event.clientX });
+      openMenuAt(event.clientX, event.clientY + 4);
     }
-    setIsMenuOpen(true);
   };
+
+  /* Escape closes the menu, as it does in a docked tab's menu. */
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setIsMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMenuOpen]);
 
   if (!id) {
     return (
