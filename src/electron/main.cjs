@@ -1447,11 +1447,15 @@ function lockCrewLink() {
 }
 
 function pushCrewInbox() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.webContents.send('crew:changed', {
+  /* Every window: a popped-out Crew dock subscribes where it is, and it used to
+     sit frozen — no new message, no phone appearing — until it was reopened. */
+  const payload = {
     messages: crewInbox ? crewInbox.list() : [],
     devices: crewDeviceList(),
-  });
+  };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('crew:changed', payload);
+  }
 }
 
 function identifyCrewDevice(ws, payload) {
@@ -3077,8 +3081,15 @@ app.whenReady().then(async () => {
   crewDeviceStore = createCrewDeviceStore({ app });
   settingsService = createSettingsService({ app });
   deepgramService = createDeepgramService({
+    /* Every window, not just the operator's: the Live dock can be popped out
+       into a window of its own, and it subscribes to these from wherever it is.
+       It used to get nothing — no transcript, no state, no stall notice — while
+       the room was being transcribed. Only a Live panel listens, so the other
+       windows read and ignore. */
     emit: (event) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stt:event', event);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('stt:event', event);
+      }
     },
   });
   deepgramService.configure({
