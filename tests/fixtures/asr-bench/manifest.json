@@ -1,0 +1,438 @@
+{
+  "note": "Synthesised sermon-style speech (macOS say). Ground truth is the exact spoken text; the reference is the verse the clip names. Regenerate with scripts/make-asr-bench-fixtures.cjs.",
+  "sampleRate": 16000,
+  "clips": [
+    {
+      "file": "01-john-3-16.wav",
+      "voice": "Samantha",
+      "seconds": 7.21,
+      "bytes": 230724,
+      "text": "Turn with me to John chapter three, verse sixteen. For God so loved the world, that he gave. This is the word of the Lord.",
+      "reference": {
+        "book": "John",
+        "chapter": 3,
+        "verse": 16
+      }
+    },
+    {
+      "file": "02-psalms-23-1.wav",
+      "voice": "Daniel",
+      "seconds": 8.94,
+      "bytes": 286076,
+      "text": "The scripture says in Psalm twenty three, verse one. The LORD is my shepherd; I shall not want.. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Psalms",
+        "chapter": 23,
+        "verse": 1
+      }
+    },
+    {
+      "file": "03-romans-8-28.wav",
+      "voice": "Karen",
+      "seconds": 9.18,
+      "bytes": 293700,
+      "text": "Now hear Romans chapter eight, verse twenty eight. And we know that all things work together for good to them that love God. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Romans",
+        "chapter": 8,
+        "verse": 28
+      }
+    },
+    {
+      "file": "04-philippians-4-13.wav",
+      "voice": "Alex",
+      "seconds": 7.76,
+      "bytes": 248460,
+      "text": "Philippians chapter four, verse thirteen says this. I can do all things through Christ which strengtheneth me.. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Philippians",
+        "chapter": 4,
+        "verse": 13
+      }
+    },
+    {
+      "file": "05-genesis-1-1.wav",
+      "voice": "Samantha",
+      "seconds": 5.4,
+      "bytes": 172702,
+      "text": "Let us begin at Genesis chapter one, verse one. In the beginning God created the heaven and the. This is the word of the Lord.",
+      "reference": {
+        "book": "Genesis",
+        "chapter": 1,
+        "verse": 1
+      }
+    },
+    {
+      "file": "06-isaiah-40-31.wav",
+      "voice": "Moira",
+      "seconds": 9.73,
+      "bytes": 311382,
+      "text": "Isaiah chapter forty, verse thirty one. But they that wait upon the LORD shall renew their strength; they. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Isaiah",
+        "chapter": 40,
+        "verse": 31
+      }
+    },
+    {
+      "file": "07-jeremiah-29-11.wav",
+      "voice": "Daniel",
+      "seconds": 11.72,
+      "bytes": 374954,
+      "text": "Look with me at Jeremiah twenty nine, verse eleven. For I know the thoughts that I think toward you, saith the LORD, thoughts of. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Jeremiah",
+        "chapter": 29,
+        "verse": 11
+      }
+    },
+    {
+      "file": "08-matthew-5-14.wav",
+      "voice": "Karen",
+      "seconds": 8.58,
+      "bytes": 274632,
+      "text": "Jesus said in Matthew chapter five, verse fourteen. Ye are the light of the world. A city that is set on an hill cannot be hid.. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Matthew",
+        "chapter": 5,
+        "verse": 14
+      }
+    },
+    {
+      "file": "09-hebrews-11-1.wav",
+      "voice": "Alex",
+      "seconds": 6.25,
+      "bytes": 200130,
+      "text": "Hebrews eleven, verse one, tells us. Now faith is the substance of things hoped for. This is the word of the Lord.",
+      "reference": {
+        "book": "Hebrews",
+        "chapter": 11,
+        "verse": 1
+      }
+    },
+    {
+      "file": "10-psalms-46-1.wav",
+      "voice": "Tessa",
+      "seconds": 7.22,
+      "bytes": 231102,
+      "text": "Psalm forty six, verse one. God is our refuge and strength, a very present help in trouble.. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": 1
+      }
+    },
+    {
+      "file": "11-proverbs-3-5.wav",
+      "voice": "Samantha",
+      "seconds": 10.41,
+      "bytes": 333200,
+      "text": "Proverbs chapter three, verse five. Trust in the LORD with all thine heart; and lean not unto thine own understanding.. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": 5
+      }
+    },
+    {
+      "file": "12-ephesians-2-8.wav",
+      "voice": "Daniel",
+      "seconds": 10.31,
+      "bytes": 330020,
+      "text": "Ephesians chapter two, verse eight. For by grace are ye saved through faith; and that not of yourselves: it is the gift of. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Ephesians",
+        "chapter": 2,
+        "verse": 8
+      }
+    },
+    {
+      "file": "13-2-timothy-1-7.wav",
+      "voice": "Karen",
+      "seconds": 6.03,
+      "bytes": 193020,
+      "text": "Second Timothy chapter one, verse seven. For God hath not given us the spirit of. This is the word of the Lord.",
+      "reference": {
+        "book": "2 Timothy",
+        "chapter": 1,
+        "verse": 7
+      }
+    },
+    {
+      "file": "14-joshua-1-9.wav",
+      "voice": "Alex",
+      "seconds": 7.24,
+      "bytes": 231708,
+      "text": "Joshua chapter one, verse nine. Have not I commanded thee? Be strong and of a good courage. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Joshua",
+        "chapter": 1,
+        "verse": 9
+      }
+    },
+    {
+      "file": "15-galatians-5-22.wav",
+      "voice": "Moira",
+      "seconds": 9.76,
+      "bytes": 312432,
+      "text": "Galatians five, verse twenty two. But the fruit of the Spirit is love, joy, peace, longsuffering, gentleness, goodness, faith. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Galatians",
+        "chapter": 5,
+        "verse": 22
+      }
+    },
+    {
+      "file": "16-1-corinthians-13-4.wav",
+      "voice": "Tessa",
+      "seconds": 13.95,
+      "bytes": 446290,
+      "text": "First Corinthians thirteen, verse four. Charity suffereth long, and is kind; charity envieth not; charity vaunteth not itself, is not puffed up. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "1 Corinthians",
+        "chapter": 13,
+        "verse": 4
+      }
+    },
+    {
+      "file": "17-revelation-21-4.wav",
+      "voice": "Samantha",
+      "seconds": 6.8,
+      "bytes": 217574,
+      "text": "Revelation chapter twenty one, verse four. And God shall wipe away all tears from their. This is the word of the Lord.",
+      "reference": {
+        "book": "Revelation",
+        "chapter": 21,
+        "verse": 4
+      }
+    },
+    {
+      "file": "18-luke-2-14.wav",
+      "voice": "Daniel",
+      "seconds": 8.04,
+      "bytes": 257218,
+      "text": "Luke chapter two, verse fourteen. Glory to God in the highest, and on earth peace, good will. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Luke",
+        "chapter": 2,
+        "verse": 14
+      }
+    },
+    {
+      "file": "19-acts-1-8.wav",
+      "voice": "Karen",
+      "seconds": 8.55,
+      "bytes": 273746,
+      "text": "Acts chapter one, verse eight. But ye shall receive power, after that the Holy Ghost is come upon you: and. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Acts",
+        "chapter": 1,
+        "verse": 8
+      }
+    },
+    {
+      "file": "20-mark-10-27.wav",
+      "voice": "Alex",
+      "seconds": 8.33,
+      "bytes": 266562,
+      "text": "Mark chapter ten, verse twenty seven. And Jesus looking upon them saith, With men it is impossible, but not with God: for with God. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Mark",
+        "chapter": 10,
+        "verse": 27
+      }
+    },
+    {
+      "file": "21-deuteronomy-6-5.wav",
+      "voice": "Moira",
+      "seconds": 7.16,
+      "bytes": 229238,
+      "text": "Deuteronomy chapter six, verse five. And thou shalt love the LORD thy God with. This is the word of the Lord.",
+      "reference": {
+        "book": "Deuteronomy",
+        "chapter": 6,
+        "verse": 5
+      }
+    },
+    {
+      "file": "22-psalms-119-105.wav",
+      "voice": "Tessa",
+      "seconds": 10.28,
+      "bytes": 329046,
+      "text": "Psalm one hundred nineteen, verse one hundred five. Thy word is a lamp unto my feet, and a light unto. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": 105
+      }
+    },
+    {
+      "file": "23-micah-6-8.wav",
+      "voice": "Samantha",
+      "seconds": 9.43,
+      "bytes": 301890,
+      "text": "Micah chapter six, verse eight. He hath shewed thee, O man, what is good; and what doth the LORD require. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Micah",
+        "chapter": 6,
+        "verse": 8
+      }
+    },
+    {
+      "file": "24-zechariah-4-6.wav",
+      "voice": "Daniel",
+      "seconds": 9.35,
+      "bytes": 299400,
+      "text": "Zechariah chapter four, verse six. Then he answered and spake unto me, saying, This is the word of the LORD unto Zerubbabel, saying. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Zechariah",
+        "chapter": 4,
+        "verse": 6
+      }
+    },
+    {
+      "file": "25-lamentations-3-22.wav",
+      "voice": "Karen",
+      "seconds": 4.67,
+      "bytes": 149604,
+      "text": "Lamentations three, verse twenty two. It is of the LORD's mercies that we are. This is the word of the Lord.",
+      "reference": {
+        "book": "Lamentations",
+        "chapter": 3,
+        "verse": 22
+      }
+    },
+    {
+      "file": "26-nehemiah-8-10.wav",
+      "voice": "Alex",
+      "seconds": 9.13,
+      "bytes": 292118,
+      "text": "Nehemiah chapter eight, verse ten. Then he said unto them, Go your way, eat the fat, and. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Nehemiah",
+        "chapter": 8,
+        "verse": 10
+      }
+    },
+    {
+      "file": "27-exodus-14-14.wav",
+      "voice": "Moira",
+      "seconds": 9.72,
+      "bytes": 311002,
+      "text": "Exodus fourteen, verse fourteen. The LORD shall fight for you, and ye shall hold your peace.. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Exodus",
+        "chapter": 14,
+        "verse": 14
+      }
+    },
+    {
+      "file": "28-numbers-6-24.wav",
+      "voice": "Tessa",
+      "seconds": 7.51,
+      "bytes": 240338,
+      "text": "Numbers chapter six, verse twenty four. The LORD bless thee, and keep thee. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Numbers",
+        "chapter": 6,
+        "verse": 24
+      }
+    },
+    {
+      "file": "29-ruth-1-16.wav",
+      "voice": "Samantha",
+      "seconds": 5.34,
+      "bytes": 170878,
+      "text": "Ruth chapter one, verse sixteen. And Ruth said, Intreat me not to leave thee. This is the word of the Lord.",
+      "reference": {
+        "book": "Ruth",
+        "chapter": 1,
+        "verse": 16
+      }
+    },
+    {
+      "file": "30-job-19-25.wav",
+      "voice": "Daniel",
+      "seconds": 6.85,
+      "bytes": 219394,
+      "text": "Job chapter nineteen, verse twenty five. For I know that my redeemer liveth, and that he shall stand. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "Job",
+        "chapter": 19,
+        "verse": 25
+      }
+    },
+    {
+      "file": "31-ecclesiastes-3-1.wav",
+      "voice": "Karen",
+      "seconds": 10.28,
+      "bytes": 329022,
+      "text": "Ecclesiastes chapter three, verse one. To every thing there is a season, and a time to every purpose under the. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "Ecclesiastes",
+        "chapter": 3,
+        "verse": 1
+      }
+    },
+    {
+      "file": "32-1-john-4-8.wav",
+      "voice": "Alex",
+      "seconds": 8.58,
+      "bytes": 274486,
+      "text": "First John chapter four, verse eight. He that loveth not knoweth not God; for God is love.. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "1 John",
+        "chapter": 4,
+        "verse": 8
+      }
+    },
+    {
+      "file": "33-james-1-5.wav",
+      "voice": "Moira",
+      "seconds": 6.1,
+      "bytes": 195276,
+      "text": "James chapter one, verse five. If any of you lack wisdom, let him ask. This is the word of the Lord.",
+      "reference": {
+        "book": "James",
+        "chapter": 1,
+        "verse": 5
+      }
+    },
+    {
+      "file": "34-1-peter-5-7.wav",
+      "voice": "Tessa",
+      "seconds": 7.63,
+      "bytes": 244296,
+      "text": "First Peter chapter five, verse seven. Casting all your care upon him; for he careth for you.. Let the word of God speak to your heart today.",
+      "reference": {
+        "book": "1 Peter",
+        "chapter": 5,
+        "verse": 7
+      }
+    },
+    {
+      "file": "35-2-chronicles-7-14.wav",
+      "voice": "Samantha",
+      "seconds": 8.92,
+      "bytes": 285600,
+      "text": "Second Chronicles seven, verse fourteen. If my people, which are called by my name, shall humble themselves, and pray, and. Listen carefully, church, and take this into this week.",
+      "reference": {
+        "book": "2 Chronicles",
+        "chapter": 7,
+        "verse": 14
+      }
+    },
+    {
+      "file": "36-daniel-3-17.wav",
+      "voice": "Daniel",
+      "seconds": 10.58,
+      "bytes": 338542,
+      "text": "Daniel chapter three, verse seventeen. If it be so, our God whom we serve is able to deliver us from the burning fiery. Write it down, and let it stay with you.",
+      "reference": {
+        "book": "Daniel",
+        "chapter": 3,
+        "verse": 17
+      }
+    }
+  ]
+}
