@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-09T18:39:46.487Z",
+  "at": "2026-12-09T18:58:26.648Z",
   "denoised": false,
   "audioDir": "/Users/explorer02/Music/Audio Hijack/Test Recordings BSP",
   "matcher": "bm25+embeddings",
@@ -33,18 +33,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 183.7,
-      "loadMs": 3156,
+      "loadMs": 2810,
       "werPass": 0.09280154191306152,
       "werLive": 0.5214614103217045,
       "firstVerseMs": 8000,
-      "chunkMeanMs": 367.72006659782613,
-      "chunkWorstMs": 1248.585798,
-      "rtf": 0.1839278958251279,
+      "chunkMeanMs": 149.54647682608703,
+      "chunkWorstMs": 252.484123,
+      "rtf": 0.07480807835485934,
       "top1": 0.9166666666666666,
       "top5": 1,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 431.45322848192774,
+      "detectionMs": 219.23602738554206,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -113,7 +113,7 @@
           "matches": 25,
           "werPass": 0.12,
           "werLive": 0.28,
-          "top1": 64,
+          "top1": 62,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -143,7 +143,7 @@
           "matches": 25,
           "werPass": 0.08,
           "werLive": 0.28,
-          "top1": 96,
+          "top1": 94,
           "top5": true,
           "passAnswer": "Romans 8:28",
           "passTop1": true,
@@ -247,15 +247,6 @@
           "nextVerse": "Isaiah 41:10"
         },
         {
-          "at": 60,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "For i am thy god I was strengthened deep D. Now, john chapter 3, Beginning at verse 16.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
           "at": 76,
           "fired": "John 3:15",
           "confidence": 0.88,
@@ -272,15 +263,6 @@
           "heard": "also Whoever believeth in him, Should not perish well Have everlasting life Even And look at verse 17.",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:17"
-        },
-        {
-          "at": 92,
-          "fired": "Romans 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "condemn But at the World Tour we here Might be see Eve. Romans chapter 3. 8 verse 28.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Romans 8:28"
         },
         {
           "at": 138,
@@ -340,24 +322,11 @@
           "verse": "John 3:16",
           "at": [
             62,
-            64,
             70
           ],
           "top1": [
-            "John 3",
             "John 3:16",
             "John 3:15"
-          ]
-        },
-        {
-          "verse": "Romans 8:28",
-          "at": [
-            94,
-            96
-          ],
-          "top1": [
-            "Romans 3",
-            "Romans 8:28"
           ]
         },
         {
@@ -420,18 +389,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 183.7,
-      "loadMs": 12226,
+      "loadMs": 3909,
       "werPass": 0.08724378177196805,
       "werLive": 0.5545111154731251,
       "firstVerseMs": 8000,
-      "chunkMeanMs": 544.6840910434786,
-      "chunkWorstMs": 1505.436859,
-      "rtf": 0.2728111758398337,
+      "chunkMeanMs": 277.6065112826089,
+      "chunkWorstMs": 321.611423,
+      "rtf": 0.1390380115051151,
       "top1": 0.75,
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 513.1661919516129,
+      "detectionMs": 285.54780812903226,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -500,7 +469,7 @@
           "matches": 25,
           "werPass": 0,
           "werLive": 0.44,
-          "top1": 72,
+          "top1": 62,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -616,15 +585,6 @@
       ],
       "falseDetections": [
         {
-          "at": 2,
-          "fired": "Amos 5:23",
-          "confidence": 0.64,
-          "mode": "semantic",
-          "heard": "Take one. Bible Song Pro Studio",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 23:1"
-        },
-        {
           "at": 40,
           "fired": "Job 38:17",
           "confidence": 0.92,
@@ -635,21 +595,12 @@
         },
         {
           "at": 42,
-          "fired": "Job 38:17",
+          "fired": "Isaiah 9:2",
           "confidence": 0.92,
           "mode": "verbatim",
           "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "at": 60,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "thy God. I was strengthen D. Ye are we helped Now John chapter three. beginning at verse sixteen.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
         },
         {
           "at": 76,
@@ -745,7 +696,7 @@
             50
           ],
           "top1": [
-            "Isaiah 41",
+            "Isaiah 43:5",
             "Isaiah 41:10"
           ]
         },
@@ -757,7 +708,7 @@
             72
           ],
           "top1": [
-            "John 3",
+            "John 3:16",
             "John 3:15",
             "John 3:16"
           ]
@@ -816,18 +767,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 188,
-      "loadMs": 5083,
+      "loadMs": 2321,
       "werPass": 0.11871042651067161,
       "werLive": 0.5750998400201831,
       "firstVerseMs": 12000,
-      "chunkMeanMs": 355.3366373936171,
-      "chunkWorstMs": 1048.102066,
-      "rtf": 0.1776786302626799,
+      "chunkMeanMs": 163.07422635106386,
+      "chunkWorstMs": 339.725848,
+      "rtf": 0.081540667867666,
       "top1": 0.9166666666666666,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 349.68424670114956,
+      "detectionMs": 174.98440533333326,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1201,18 +1152,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 188,
-      "loadMs": 5593,
+      "loadMs": 3805,
       "werPass": 0.08885160545699762,
       "werLive": 0.6079852652340397,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 904.6055244574466,
-      "chunkWorstMs": 4768.201414,
-      "rtf": 0.4524617669809262,
+      "chunkMeanMs": 301.06632076595747,
+      "chunkWorstMs": 600.390196,
+      "rtf": 0.15054945873210832,
       "top1": 0.75,
       "top5": 0.75,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 710.2503365066669,
+      "detectionMs": 248.1619929066667,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1424,15 +1375,6 @@
           "nextVerse": "Matthew 11:28"
         },
         {
-          "at": 136,
-          "fired": "Matthew 11",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "the lord Matthew chapter 11 ¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
           "at": 138,
           "fired": "Proverbs 3:5-6",
           "confidence": 1,
@@ -1465,11 +1407,7 @@
         {
           "reference": "Matthew 11:28",
           "at": 126,
-          "answers": [
-            "Matthew 11 at 128.0 s",
-            "Matthew 11 at 130.0 s",
-            "Matthew 11 at 134.0 s"
-          ]
+          "answers": []
         }
       ],
       "jumps": [
@@ -1525,18 +1463,18 @@
       "microphone": "Rode microphone",
       "engine": "moonshine-base",
       "seconds": 181.5,
-      "loadMs": 3471,
+      "loadMs": 2566,
       "werPass": 0.17170592774146698,
       "werLive": 0.5607297384441993,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 293.1161873186812,
-      "chunkWorstMs": 832.262398,
-      "rtf": 0.14696268439530535,
-      "top1": 1,
-      "top5": 1,
+      "chunkMeanMs": 208.0272195824176,
+      "chunkWorstMs": 1112.61582,
+      "rtf": 0.10420320227711742,
+      "top1": 0.9166666666666666,
+      "top5": 0.9166666666666666,
       "passTop1": 0.8333333333333334,
       "passTop5": 0.8333333333333334,
-      "detectionMs": 386.623853807229,
+      "detectionMs": 294.0368636265061,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1605,7 +1543,7 @@
           "matches": 25,
           "werPass": 0,
           "werLive": 0.48,
-          "top1": 68,
+          "top1": 66,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -1635,7 +1573,7 @@
           "matches": 25,
           "werPass": 0.08,
           "werLive": 0.24,
-          "top1": 96,
+          "top1": 94,
           "top5": true,
           "passAnswer": "Romans 8:28",
           "passTop1": true,
@@ -1695,7 +1633,7 @@
           "matches": 20,
           "werPass": 0,
           "werLive": 0.4286,
-          "top1": 162,
+          "top1": 160,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -1710,8 +1648,8 @@
           "matches": 11,
           "werPass": 0.3333,
           "werLive": 1,
-          "top1": 172,
-          "top5": true,
+          "top1": null,
+          "top5": false,
           "passAnswer": "Psalms 46:1",
           "passTop1": true,
           "passTop5": true,
@@ -1757,24 +1695,6 @@
           "nextVerse": "John 3:16"
         },
         {
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "at": 64,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter At verse 16.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
           "at": 78,
           "fired": "John 3:15",
           "confidence": 0.88,
@@ -1782,15 +1702,6 @@
           "heard": "ever believeth in the name of God He should not perish. But have ever Lasting life Amen. Amen.",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:17"
-        },
-        {
-          "at": 92,
-          "fired": "Romans 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "condemn the world but by the The word through him my Received. Romans chapter 3. 8 verse 28.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Romans 8:28"
         },
         {
           "at": 104,
@@ -1820,33 +1731,6 @@
           "nextVerse": "Matthew 11:28"
         },
         {
-          "at": 134,
-          "fired": "Proverbs 11",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "ever seen a bird in Add in and I will give you rest. St. Proverbs chapter 11, verses",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "at": 136,
-          "fired": "Proverbs 11",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "in and I will give you rest. St. Proverbs chapter 11, verses Step 3, verses 5 and 6.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "at": 158,
-          "fired": "2 Timothy 1",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "way, It's acknowledge in. And he shall direct Die parts. 2 Timothy chapter 1. The one verse seven.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "2 Timothy 1:7"
-        },
-        {
           "at": 170,
           "fired": "Psalms 116:15",
           "confidence": 0.88,
@@ -1856,7 +1740,13 @@
           "nextVerse": "Psalms 46:1"
         }
       ],
-      "misses": [],
+      "misses": [
+        {
+          "reference": "Psalms 46:1",
+          "at": 172,
+          "answers": []
+        }
+      ],
       "jumps": [
         {
           "verse": "Psalms 23:2-3",
@@ -1899,11 +1789,9 @@
           "verse": "John 3:16",
           "at": [
             66,
-            68,
             74
           ],
           "top1": [
-            "John 3",
             "John 3:16",
             "John 3:15"
           ]
@@ -1922,25 +1810,12 @@
           ]
         },
         {
-          "verse": "Romans 8:28",
-          "at": [
-            94,
-            96
-          ],
-          "top1": [
-            "Romans 3",
-            "Romans 8:28"
-          ]
-        },
-        {
           "verse": "Philippians 4:6-7",
           "at": [
-            106,
             108,
             116
           ],
           "top1": [
-            "Romans 8:28",
             "Philippians 4:6",
             "Philippians 4:7"
           ]
@@ -1961,29 +1836,16 @@
         {
           "verse": "Proverbs 3:5-6",
           "at": [
-            138,
             140,
             144,
             146,
             148
           ],
           "top1": [
-            "Proverbs 11",
             "Proverbs 3:5",
             "Matthew 22:37",
             "Proverbs 3:5",
             "Proverbs 3:6"
-          ]
-        },
-        {
-          "verse": "2 Timothy 1:7",
-          "at": [
-            160,
-            162
-          ],
-          "top1": [
-            "2 Timothy 1",
-            "2 Timothy 1:7"
           ]
         }
       ]
@@ -1994,18 +1856,18 @@
       "microphone": "Rode microphone",
       "engine": "parakeet",
       "seconds": 181.5,
-      "loadMs": 8145,
+      "loadMs": 3609,
       "werPass": 0.0711537144319007,
       "werLive": 0.6209006115072291,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 543.417572098901,
-      "chunkWorstMs": 1256.975906,
-      "rtf": 0.2735245033048517,
+      "chunkMeanMs": 288.28849782417586,
+      "chunkWorstMs": 333.781289,
+      "rtf": 0.1445905095162966,
       "top1": 0.8333333333333334,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 519.45458034375,
+      "detectionMs": 272.4250719999999,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -2059,7 +1921,7 @@
           "matches": 23,
           "werPass": 0.08,
           "werLive": 0.6,
-          "top1": 54,
+          "top1": 48,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -2074,7 +1936,7 @@
           "matches": 25,
           "werPass": 0.04,
           "werLive": 0.72,
-          "top1": 80,
+          "top1": 66,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -2199,33 +2061,6 @@
           "nextVerse": "Isaiah 41:10"
         },
         {
-          "at": 42,
-          "fired": "Isaiah 41",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "the shell. For Down. Thy Lord and I star. Turn with me to Isaiah. Isaiah chapter forty one.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "at": 78,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:17"
-        },
-        {
           "at": 126,
           "fired": "Matthew 11:28",
           "confidence": 1,
@@ -2321,28 +2156,6 @@
           ]
         },
         {
-          "verse": "Isaiah 41:10",
-          "at": [
-            44,
-            54
-          ],
-          "top1": [
-            "Isaiah 41",
-            "Isaiah 41:10"
-          ]
-        },
-        {
-          "verse": "John 3:16",
-          "at": [
-            66,
-            80
-          ],
-          "top1": [
-            "John 3",
-            "John 3:16"
-          ]
-        },
-        {
           "verse": "John 3:17",
           "at": [
             82,
@@ -2390,16 +2203,16 @@
       "takes": 3,
       "werPass": 0.12774444444444447,
       "werLive": 0.5524388888888888,
-      "top1": 0.9444444444444444,
-      "top5": 0.9722222222222222,
+      "top1": 0.9166666666666666,
+      "top5": 0.9444444444444444,
       "passTop1": 0.8888888888888888,
       "passTop5": 0.8888888888888888,
-      "chunkMeanMs": 338.7242971033748,
-      "chunkWorstMs": 1248.585798,
-      "rtf": 0.16952307016103774,
+      "chunkMeanMs": 173.54930758652281,
+      "chunkWorstMs": 1112.61582,
+      "rtf": 0.08685064949988092,
       "firstVerseMs": 10000,
-      "loadMs": 3903.3333333333335,
-      "detectionMs": 389.2537763301021,
+      "loadMs": 2565.6666666666665,
+      "detectionMs": 229.4190987817938,
       "falseDetections": [
         {
           "take": "Take A",
@@ -2423,16 +2236,6 @@
         },
         {
           "take": "Take A",
-          "at": 60,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "For i am thy god I was strengthened deep D. Now, john chapter 3, Beginning at verse 16.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "take": "Take A",
           "at": 76,
           "fired": "John 3:15",
           "confidence": 0.88,
@@ -2450,16 +2253,6 @@
           "heard": "also Whoever believeth in him, Should not perish well Have everlasting life Even And look at verse 17.",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:17"
-        },
-        {
-          "take": "Take A",
-          "at": 92,
-          "fired": "Romans 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "condemn But at the World Tour we here Might be see Eve. Romans chapter 3. 8 verse 28.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Romans 8:28"
         },
         {
           "take": "Take A",
@@ -2603,26 +2396,6 @@
         },
         {
           "take": "Take C",
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "take": "Take C",
-          "at": 64,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter At verse 16.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "take": "Take C",
           "at": 78,
           "fired": "John 3:15",
           "confidence": 0.88,
@@ -2630,16 +2403,6 @@
           "heard": "ever believeth in the name of God He should not perish. But have ever Lasting life Amen. Amen.",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:17"
-        },
-        {
-          "take": "Take C",
-          "at": 92,
-          "fired": "Romans 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "condemn the world but by the The word through him my Received. Romans chapter 3. 8 verse 28.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Romans 8:28"
         },
         {
           "take": "Take C",
@@ -2660,36 +2423,6 @@
           "heard": "start. Only one person can keep your heart. Our minds through crises. Yes, the Lord is the Lord.",
           "kind": "lead-in-wrong",
           "nextVerse": "Matthew 11:28"
-        },
-        {
-          "take": "Take C",
-          "at": 134,
-          "fired": "Proverbs 11",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "ever seen a bird in Add in and I will give you rest. St. Proverbs chapter 11, verses",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "take": "Take C",
-          "at": 136,
-          "fired": "Proverbs 11",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "in and I will give you rest. St. Proverbs chapter 11, verses Step 3, verses 5 and 6.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "take": "Take C",
-          "at": 158,
-          "fired": "2 Timothy 1",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "way, It's acknowledge in. And he shall direct Die parts. 2 Timothy chapter 1. The one verse seven.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "2 Timothy 1:7"
         },
         {
           "take": "Take C",
@@ -2749,6 +2482,12 @@
           "reference": "Psalms 23:1",
           "at": 6,
           "answers": []
+        },
+        {
+          "take": "Take C",
+          "reference": "Psalms 46:1",
+          "at": 172,
+          "answers": []
         }
       ],
       "jumps": [
@@ -2783,25 +2522,11 @@
           "verse": "John 3:16",
           "at": [
             62,
-            64,
             70
           ],
           "top1": [
-            "John 3",
             "John 3:16",
             "John 3:15"
-          ]
-        },
-        {
-          "take": "Take A",
-          "verse": "Romans 8:28",
-          "at": [
-            94,
-            96
-          ],
-          "top1": [
-            "Romans 3",
-            "Romans 8:28"
           ]
         },
         {
@@ -2995,11 +2720,9 @@
           "verse": "John 3:16",
           "at": [
             66,
-            68,
             74
           ],
           "top1": [
-            "John 3",
             "John 3:16",
             "John 3:15"
           ]
@@ -3020,26 +2743,12 @@
         },
         {
           "take": "Take C",
-          "verse": "Romans 8:28",
-          "at": [
-            94,
-            96
-          ],
-          "top1": [
-            "Romans 3",
-            "Romans 8:28"
-          ]
-        },
-        {
-          "take": "Take C",
           "verse": "Philippians 4:6-7",
           "at": [
-            106,
             108,
             116
           ],
           "top1": [
-            "Romans 8:28",
             "Philippians 4:6",
             "Philippians 4:7"
           ]
@@ -3062,30 +2771,16 @@
           "take": "Take C",
           "verse": "Proverbs 3:5-6",
           "at": [
-            138,
             140,
             144,
             146,
             148
           ],
           "top1": [
-            "Proverbs 11",
             "Proverbs 3:5",
             "Matthew 22:37",
             "Proverbs 3:5",
             "Proverbs 3:6"
-          ]
-        },
-        {
-          "take": "Take C",
-          "verse": "2 Timothy 1:7",
-          "at": [
-            160,
-            162
-          ],
-          "top1": [
-            "2 Timothy 1",
-            "2 Timothy 1:7"
           ]
         }
       ],
@@ -3100,23 +2795,13 @@
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "chunkMeanMs": 664.235729199942,
-      "chunkWorstMs": 4768.201414,
-      "rtf": 0.33293248204187054,
+      "chunkMeanMs": 288.98710995758074,
+      "chunkWorstMs": 600.390196,
+      "rtf": 0.14472599325117333,
       "firstVerseMs": 9333.333333333334,
-      "loadMs": 8654.666666666666,
-      "detectionMs": 580.9570362673433,
+      "loadMs": 3774.3333333333335,
+      "detectionMs": 268.71162434523296,
       "falseDetections": [
-        {
-          "take": "Take A",
-          "at": 2,
-          "fired": "Amos 5:23",
-          "confidence": 0.64,
-          "mode": "semantic",
-          "heard": "Take one. Bible Song Pro Studio",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 23:1"
-        },
         {
           "take": "Take A",
           "at": 40,
@@ -3130,22 +2815,12 @@
         {
           "take": "Take A",
           "at": 42,
-          "fired": "Job 38:17",
+          "fired": "Isaiah 9:2",
           "confidence": 0.92,
           "mode": "verbatim",
           "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take A",
-          "at": 60,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "thy God. I was strengthen D. Ye are we helped Now John chapter three. beginning at verse sixteen.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
         },
         {
           "take": "Take A",
@@ -3188,16 +2863,6 @@
           "nextVerse": "Matthew 11:28"
         },
         {
-          "take": "Take B",
-          "at": 136,
-          "fired": "Matthew 11",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "the lord Matthew chapter 11 ¿Cómo? to me, oh yeah We give you rest. Proverbs chapter three verse",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
           "take": "Take C",
           "at": 40,
           "fired": "Psalms 84:6",
@@ -3206,36 +2871,6 @@
           "heard": "through the valley of the shell. For Down. Thy Lord and I star. Turn with me to Isaiah.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take C",
-          "at": 42,
-          "fired": "Isaiah 41",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "the shell. For Down. Thy Lord and I star. Turn with me to Isaiah. Isaiah chapter forty one.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take C",
-          "at": 62,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:16"
-        },
-        {
-          "take": "Take C",
-          "at": 78,
-          "fired": "John 3",
-          "confidence": 0.9,
-          "mode": "direct",
-          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:17"
         },
         {
           "take": "Take C",
@@ -3407,11 +3042,7 @@
           "take": "Take B",
           "reference": "Matthew 11:28",
           "at": 126,
-          "answers": [
-            "Matthew 11 at 128.0 s",
-            "Matthew 11 at 130.0 s",
-            "Matthew 11 at 134.0 s"
-          ]
+          "answers": []
         },
         {
           "take": "Take C",
@@ -3452,7 +3083,7 @@
             50
           ],
           "top1": [
-            "Isaiah 41",
+            "Isaiah 43:5",
             "Isaiah 41:10"
           ]
         },
@@ -3465,7 +3096,7 @@
             72
           ],
           "top1": [
-            "John 3",
+            "John 3:16",
             "John 3:15",
             "John 3:16"
           ]
@@ -3590,30 +3221,6 @@
           "top1": [
             "Psalms 23:3",
             "Psalms 84:6"
-          ]
-        },
-        {
-          "take": "Take C",
-          "verse": "Isaiah 41:10",
-          "at": [
-            44,
-            54
-          ],
-          "top1": [
-            "Isaiah 41",
-            "Isaiah 41:10"
-          ]
-        },
-        {
-          "take": "Take C",
-          "verse": "John 3:16",
-          "at": [
-            66,
-            80
-          ],
-          "top1": [
-            "John 3",
-            "John 3:16"
           ]
         },
         {

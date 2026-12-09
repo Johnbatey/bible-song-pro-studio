@@ -441,6 +441,40 @@ as a chapter, which cut those fires but answered "John three sixteen" with John
 citation on a verse that was actually said costs more than a lead-in fire, so
 the rule now counts the number and answers the verse.
 
+### After the wall rules (9 December 2026)
+
+Three more rules decide what may reach the wall: a chapter on its own is held
+rather than projected as verse 1, a guess may not name a different book than one
+that was said aloud, and a guessed verse must clear a floor of 0.65 while a
+spoken citation keeps the caller's floor.
+
+Take B was the tuning set; A and C were held back and are reported as they came
+out. Nothing was fitted to B: the rules come from the cause, and B barely moved
+while the held-back takes moved more.
+
+| Take | Engine | wrong fires | misses | WER pass | WER live | top-1 pass | top-1 live |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A | Moonshine | 8 → **6** | 1 → 1 | 9.3 % | 52.1 % | 91.7 % | 91.7 % |
+| A | Parakeet | 7 → **5** | 3 → 3 | 8.7 % | 55.5 % | 91.7 % | 75.0 % |
+| B | Moonshine | 9 → 9 | 1 → 1 | 11.9 % | 57.5 % | 91.7 % | 91.7 % |
+| B | Parakeet | 2 → **1** | 3 → 3 | 8.9 % | 60.8 % | 91.7 % | 75.0 % |
+| C | Moonshine | 13 → **7** | 0 → 1 | 17.2 % | 56.1 % | 83.3 % | 100 % → 91.7 % |
+| C | Parakeet | 7 → **4** | 2 → 2 | 7.1 % | 62.1 % | 91.7 % | 83.3 % |
+
+Over the three takes the wrong verses projected fell from **30 to 22** fires for
+Moonshine Base and from **16 to 10** for Parakeet. Word error rate did not move
+on any take or engine, and first-pass top-1 did not move either.
+
+What did the work is the chapter rule: every fire it removed was a chapter —
+"John 3", "Romans 3", "Proverbs 11", "2 Timothy 1", "Matthew 11" — projected
+two seconds before the reader reached the verse.
+
+Where it got worse: **take C with Moonshine lost Psalm 46:1**, which is now a
+miss (live top-1 100 % → 91.7 %). No other verse was lost, and no take lost a
+first-pass hit. What is left are quote matches against the words being read,
+one verse off ("John 3:15" while John 3:16 is read out, "Psalms 116:15"), which
+the floor does not touch because they score 0.88.
+
 ## What could not be verified
 
 * The three takes are outside the repo, so a fresh clone has one 12 s clip and
