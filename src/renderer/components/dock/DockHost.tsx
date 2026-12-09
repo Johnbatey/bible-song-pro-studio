@@ -177,6 +177,12 @@ function buildDefaultLayout(api: DockviewApi) {
   } catch {
     // If deserialization fails, fallback to fresh API clears
   }
+  /* A dock in a window of its own is not part of this layout. Rebuilding it
+     here put a second copy of the panel on screen — its own state beside the
+     popout's — and the operator had closed it in this window on purpose. */
+  for (const id of useAppStore.getState().poppedOutDockIds) {
+    api.getPanel(id)?.api.close();
+  }
 }
 
 export function DockHost() {
