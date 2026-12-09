@@ -428,10 +428,18 @@ outranks a sound-alike guess. Transcripts are untouched by a parser
 rule, so the word error rates are the same to the digit (Moonshine 12.8 % pass,
 55.2 % live; Parakeet 8.2 % / 59.4 %), the verse hits are the same (88.9 / 88.9
 and 91.7 / 91.7 pass, 94.4 / 97.2 and 77.8 / 83.3 live), and the misses are the
-same (2 and 8). What changed is the wrong verses projected: fires fell from
-**30 to 28** for Moonshine Base and from **19 to 14** for Parakeet, with no new
-miss. `tests/fixtures/asr-real/results.json` is that run; the latencies in it are
-from a busier machine and are not comparable with the table above.
+same (2 and 8). The wrong verses projected stand at **30 fires for Moonshine
+Base and 16 for Parakeet** (they were 30 and 19 before the fixes).
+`tests/fixtures/asr-real/results.json` is that run; the latencies in it are from
+a busier machine and are not comparable with the table above.
+
+The two fires above the earlier strict rule are chapter-level: "John 3" during
+the "John chapter 3, beginning at verse 16" lead-in, before the verse is read,
+and one "Isaiah 13:15" on Moonshine. That rule counted every number after a book
+as a chapter, which cut those fires but answered "John three sixteen" with John
+3 — the panel opened on the chapter when the operator meant the verse. A missed
+citation on a verse that was actually said costs more than a lead-in fire, so
+the rule now counts the number and answers the verse.
 
 ## What could not be verified
 

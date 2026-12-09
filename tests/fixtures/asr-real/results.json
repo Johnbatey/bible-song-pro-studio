@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-09T16:39:21.150Z",
+  "at": "2026-12-09T18:39:46.487Z",
   "denoised": false,
   "audioDir": "/Users/explorer02/Music/Audio Hijack/Test Recordings BSP",
   "matcher": "bm25+embeddings",
@@ -33,18 +33,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 183.7,
-      "loadMs": 2724,
+      "loadMs": 3156,
       "werPass": 0.09280154191306152,
       "werLive": 0.5214614103217045,
       "firstVerseMs": 8000,
-      "chunkMeanMs": 168.9327824347826,
-      "chunkWorstMs": 305.671078,
-      "rtf": 0.08452862848081842,
+      "chunkMeanMs": 367.72006659782613,
+      "chunkWorstMs": 1248.585798,
+      "rtf": 0.1839278958251279,
       "top1": 0.9166666666666666,
       "top5": 1,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 222.48480256626505,
+      "detectionMs": 431.45322848192774,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -420,18 +420,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 183.7,
-      "loadMs": 3678,
+      "loadMs": 12226,
       "werPass": 0.08724378177196805,
       "werLive": 0.5545111154731251,
       "firstVerseMs": 8000,
-      "chunkMeanMs": 294.9117228369565,
-      "chunkWorstMs": 343.56801,
-      "rtf": 0.1477037094184783,
+      "chunkMeanMs": 544.6840910434786,
+      "chunkWorstMs": 1505.436859,
+      "rtf": 0.2728111758398337,
       "top1": 0.75,
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 307.33911,
+      "detectionMs": 513.1661919516129,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -745,7 +745,7 @@
             50
           ],
           "top1": [
-            "Isaiah 43:5",
+            "Isaiah 41",
             "Isaiah 41:10"
           ]
         },
@@ -816,18 +816,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 188,
-      "loadMs": 4837,
+      "loadMs": 5083,
       "werPass": 0.11871042651067161,
       "werLive": 0.5750998400201831,
       "firstVerseMs": 12000,
-      "chunkMeanMs": 285.6735837340425,
-      "chunkWorstMs": 557.050389,
-      "rtf": 0.14284228591328174,
+      "chunkMeanMs": 355.3366373936171,
+      "chunkWorstMs": 1048.102066,
+      "rtf": 0.1776786302626799,
       "top1": 0.9166666666666666,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 331.67647083908054,
+      "detectionMs": 349.68424670114956,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1201,18 +1201,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 188,
-      "loadMs": 4203,
+      "loadMs": 5593,
       "werPass": 0.08885160545699762,
       "werLive": 0.6079852652340397,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 391.7387581382977,
-      "chunkWorstMs": 644.969808,
-      "rtf": 0.1958942348804535,
+      "chunkMeanMs": 904.6055244574466,
+      "chunkWorstMs": 4768.201414,
+      "rtf": 0.4524617669809262,
       "top1": 0.75,
       "top5": 0.75,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 341.87478052,
+      "detectionMs": 710.2503365066669,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1466,9 +1466,9 @@
           "reference": "Matthew 11:28",
           "at": 126,
           "answers": [
-            "Philippians 4:7 at 128.0 s",
-            "Philippians 4:7 at 130.0 s",
-            "1 Corinthians 16:23 at 134.0 s"
+            "Matthew 11 at 128.0 s",
+            "Matthew 11 at 130.0 s",
+            "Matthew 11 at 134.0 s"
           ]
         }
       ],
@@ -1507,17 +1507,6 @@
           ]
         },
         {
-          "verse": "Matthew 11:28",
-          "at": [
-            128,
-            134
-          ],
-          "top1": [
-            "Philippians 4:7",
-            "1 Corinthians 16:23"
-          ]
-        },
-        {
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
@@ -1536,18 +1525,18 @@
       "microphone": "Rode microphone",
       "engine": "moonshine-base",
       "seconds": 181.5,
-      "loadMs": 3859,
+      "loadMs": 3471,
       "werPass": 0.17170592774146698,
       "werLive": 0.5607297384441993,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 324.6289634065934,
-      "chunkWorstMs": 1740.957411,
-      "rtf": 0.16317844845350232,
+      "chunkMeanMs": 293.1161873186812,
+      "chunkWorstMs": 832.262398,
+      "rtf": 0.14696268439530535,
       "top1": 1,
       "top5": 1,
       "passTop1": 0.8333333333333334,
       "passTop5": 0.8333333333333334,
-      "detectionMs": 459.4080428313254,
+      "detectionMs": 386.623853807229,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1601,7 +1590,7 @@
           "matches": 23,
           "werPass": 0.12,
           "werLive": 1.2,
-          "top1": 48,
+          "top1": 44,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -1732,6 +1721,15 @@
       ],
       "falseDetections": [
         {
+          "at": 40,
+          "fired": "Isaiah 13:15",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "who is Me thy lord and i start Have they comfort me? Turn with me to Isaiah 13:15",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
           "at": 42,
           "fired": "Isaiah 41:10",
           "confidence": 0.98,
@@ -1755,6 +1753,15 @@
           "confidence": 0.88,
           "mode": "quoted-verse-phrase",
           "heard": "will keep the i will keep the i will keep the And I'll do the last one. E-F-D.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:16"
         },
@@ -1878,7 +1885,7 @@
         {
           "verse": "Isaiah 41:10",
           "at": [
-            48,
+            44,
             52,
             54
           ],
@@ -1987,18 +1994,18 @@
       "microphone": "Rode microphone",
       "engine": "parakeet",
       "seconds": 181.5,
-      "loadMs": 24787,
+      "loadMs": 8145,
       "werPass": 0.0711537144319007,
       "werLive": 0.6209006115072291,
       "firstVerseMs": 10000,
-      "chunkMeanMs": 742.5146104615384,
-      "chunkWorstMs": 4286.755906,
-      "rtf": 0.37200593894127987,
+      "chunkMeanMs": 543.417572098901,
+      "chunkWorstMs": 1256.975906,
+      "rtf": 0.2735245033048517,
       "top1": 0.8333333333333334,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 573.18047246875,
+      "detectionMs": 519.45458034375,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -2067,7 +2074,7 @@
           "matches": 25,
           "werPass": 0.04,
           "werLive": 0.72,
-          "top1": 66,
+          "top1": 80,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -2201,6 +2208,24 @@
           "nextVerse": "Isaiah 41:10"
         },
         {
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "at": 78,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
           "at": 126,
           "fired": "Matthew 11:28",
           "confidence": 1,
@@ -2217,6 +2242,15 @@
           "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
           "kind": "lead-in-reference",
           "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "at": 158,
+          "fired": "2 Timothy 1:7",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "and six. Trust in the law? Acknowledge him. And E Shadows Oh. Uh Second Timothy Chapter one seven.",
+          "kind": "lead-in-reference",
+          "nextVerse": "2 Timothy 1:7"
         },
         {
           "at": 176,
@@ -2298,6 +2332,17 @@
           ]
         },
         {
+          "verse": "John 3:16",
+          "at": [
+            66,
+            80
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16"
+          ]
+        },
+        {
           "verse": "John 3:17",
           "at": [
             82,
@@ -2349,12 +2394,12 @@
       "top5": 0.9722222222222222,
       "passTop1": 0.8888888888888888,
       "passTop5": 0.8888888888888888,
-      "chunkMeanMs": 259.74510985847286,
-      "chunkWorstMs": 1740.957411,
-      "rtf": 0.13018312094920084,
+      "chunkMeanMs": 338.7242971033748,
+      "chunkWorstMs": 1248.585798,
+      "rtf": 0.16952307016103774,
       "firstVerseMs": 10000,
-      "loadMs": 3806.6666666666665,
-      "detectionMs": 337.856438745557,
+      "loadMs": 3903.3333333333335,
+      "detectionMs": 389.2537763301021,
       "falseDetections": [
         {
           "take": "Take A",
@@ -2528,6 +2573,16 @@
         },
         {
           "take": "Take C",
+          "at": 40,
+          "fired": "Isaiah 13:15",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "who is Me thy lord and i start Have they comfort me? Turn with me to Isaiah 13:15",
+          "kind": "lead-in-wrong",
+          "nextVerse": "Isaiah 41:10"
+        },
+        {
+          "take": "Take C",
           "at": 56,
           "fired": "Psalms 119:115",
           "confidence": 0.88,
@@ -2543,6 +2598,16 @@
           "confidence": 0.88,
           "mode": "quoted-verse-phrase",
           "heard": "will keep the i will keep the i will keep the And I'll do the last one. E-F-D.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "keep the And I'll do the last one. E-F-D. Now John chapter 3, beginning of 1 John chapter",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:16"
         },
@@ -2915,7 +2980,7 @@
           "take": "Take C",
           "verse": "Isaiah 41:10",
           "at": [
-            48,
+            44,
             52,
             54
           ],
@@ -3035,12 +3100,12 @@
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "chunkMeanMs": 476.38836381226423,
-      "chunkWorstMs": 4286.755906,
-      "rtf": 0.2385346277467372,
+      "chunkMeanMs": 664.235729199942,
+      "chunkWorstMs": 4768.201414,
+      "rtf": 0.33293248204187054,
       "firstVerseMs": 9333.333333333334,
-      "loadMs": 10889.333333333334,
-      "detectionMs": 407.46478766291665,
+      "loadMs": 8654.666666666666,
+      "detectionMs": 580.9570362673433,
       "falseDetections": [
         {
           "take": "Take A",
@@ -3154,6 +3219,26 @@
         },
         {
           "take": "Take C",
+          "at": 62,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "we keep D. Oh that last part though. Yeah, I we Ep D. Now John chapter three begins.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:16"
+        },
+        {
+          "take": "Take C",
+          "at": 78,
+          "fired": "John 3",
+          "confidence": 0.9,
+          "mode": "direct",
+          "heard": "Now John chapter three begins. For God so loved the wall that But I've ever Lasting life. Amen.",
+          "kind": "lead-in-wrong",
+          "nextVerse": "John 3:17"
+        },
+        {
+          "take": "Take C",
           "at": 176,
           "fired": "2 Timothy 1:7",
           "confidence": 0.88,
@@ -3263,6 +3348,16 @@
           "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
           "kind": "lead-in-reference",
           "nextVerse": "Proverbs 3:5-6"
+        },
+        {
+          "take": "Take C",
+          "at": 158,
+          "fired": "2 Timothy 1:7",
+          "confidence": 1,
+          "mode": "spoken-reference",
+          "heard": "and six. Trust in the law? Acknowledge him. And E Shadows Oh. Uh Second Timothy Chapter one seven.",
+          "kind": "lead-in-reference",
+          "nextVerse": "2 Timothy 1:7"
         }
       ],
       "misses": [
@@ -3313,9 +3408,9 @@
           "reference": "Matthew 11:28",
           "at": 126,
           "answers": [
-            "Philippians 4:7 at 128.0 s",
-            "Philippians 4:7 at 130.0 s",
-            "1 Corinthians 16:23 at 134.0 s"
+            "Matthew 11 at 128.0 s",
+            "Matthew 11 at 130.0 s",
+            "Matthew 11 at 134.0 s"
           ]
         },
         {
@@ -3357,7 +3452,7 @@
             50
           ],
           "top1": [
-            "Isaiah 43:5",
+            "Isaiah 41",
             "Isaiah 41:10"
           ]
         },
@@ -3463,18 +3558,6 @@
         },
         {
           "take": "Take B",
-          "verse": "Matthew 11:28",
-          "at": [
-            128,
-            134
-          ],
-          "top1": [
-            "Philippians 4:7",
-            "1 Corinthians 16:23"
-          ]
-        },
-        {
-          "take": "Take B",
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
@@ -3519,6 +3602,18 @@
           "top1": [
             "Isaiah 41",
             "Isaiah 41:10"
+          ]
+        },
+        {
+          "take": "Take C",
+          "verse": "John 3:16",
+          "at": [
+            66,
+            80
+          ],
+          "top1": [
+            "John 3",
+            "John 3:16"
           ]
         },
         {
