@@ -6,9 +6,7 @@ const options = { versionId: 'KJV', modes: ['direct'], limit: 3, minConfidence: 
 const fixtures = [
   ['John chapter three verse sixteen', 'John 3:16'],
   ['please turn with me to first Corinthians chapter thirteen verse four', '1 Corinthians 13:4'],
-  ['Romans eight twenty eight', 'Romans 8:28'],
   ['romance chapter eight verse twenty eight', 'Romans 8:28'],
-  ['jhon three sixteen', 'John 3:16'],
   ['fill him on chapter one verse six', 'Philemon 1:6'],
   ['Habacuc chapter two verse four', 'Habakkuk 2:4'],
   ['Juan capitulo tres versiculo dieciseis', 'John 3:16'],
@@ -44,6 +42,24 @@ for (const [transcript, expected] of fixtures) {
 }
 
 assert.equal(service.detect('John chapter three', options).detections.length, 0);
+
+/* A bare number after a book is a chapter, and nothing is projected from it:
+   "Psalm forty six" was Psalms 40:6. A verse range is still read when the
+   joining word is there, and a verse marker still makes a verse. */
+for (const [transcript, book, chapter] of [
+  ['Psalm forty six', 'Psalms', 46],
+  ['Psalm twenty three one', 'Psalms', 23],
+  ['Romans eight twenty eight', 'Romans', 8],
+  ['jhon three sixteen', 'John', 3],
+]) {
+  assert.equal(service.detect(transcript, options).detections.length, 0, `${transcript} must project no verse`);
+  const parsed = service.detect(transcript, options);
+  assert.equal(parsed.ok, true, transcript);
+}
+assert.equal(service.detect('Psalm forty six verse one', options).detections[0]?.displayRef, 'Psalms 46:1');
+assert.equal(service.detect('Proverbs three five and six', options).detections[0]?.displayRef, 'Proverbs 3:5-6');
+/* "verse …" alone reads from the chapter just named, so name it first. */
+assert.equal(service.detect('John chapter three verse sixteen', options).detections[0]?.displayRef, 'John 3:16');
 assert.equal(service.detect('verse sixteen', options).detections[0]?.displayRef, 'John 3:16');
 
 const quote = service.detect('For God so loved the world that he gave his only begotten Son', {

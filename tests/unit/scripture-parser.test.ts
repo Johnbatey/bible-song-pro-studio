@@ -3,6 +3,9 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 
 const { createVerseDetectionService } = require('../../src/electron/verse-detection-service.cjs');
+const { createLiveScriptureParser } = require('../../src/electron/live-scripture-parser.cjs');
+const bible = require('../../src/electron/bible-service.cjs');
+const manifest = require('../fixtures/asr-real/manifest.json');
 
 describe('Live Scripture Parser & Speech Detection', () => {
   const service = createVerseDetectionService();
@@ -11,9 +14,7 @@ describe('Live Scripture Parser & Speech Detection', () => {
   const fixtures = [
     ['John chapter three verse sixteen', 'John 3:16'],
     ['please turn with me to first Corinthians chapter thirteen verse four', '1 Corinthians 13:4'],
-    ['Romans eight twenty eight', 'Romans 8:28'],
     ['romance chapter eight verse twenty eight', 'Romans 8:28'],
-    ['jhon three sixteen', 'John 3:16'],
     ['fill him on chapter one verse six', 'Philemon 1:6'],
     ['Habacuc chapter two verse four', 'Habakkuk 2:4'],
     ['Juan capitulo tres versiculo dieciseis', 'John 3:16'],
@@ -59,5 +60,53 @@ describe('Live Scripture Parser & Speech Detection', () => {
       isFinal: true,
     });
     expect(sermon.detections.length).toBe(0);
+  });
+});
+
+/*
+ * The two faults heard on the real takes, and the near misses around them. The
+ * sentences live in tests/fixtures/asr-real/manifest.json beside the words that
+ * were heard in the takes, so the suite and the replay share one list and a
+ * parser change cannot bring the wrong verses back without a red test.
+ *
+ * - A bare number after a book name is a chapter. It is a verse only when a
+ *   verse marker was spoken, or a joining word pairs two verse numbers.
+ * - Once a literal book is matched, the sound-alike guess may not change the
+ *   book or add a second one in the same utterance.
+ */
+describe('a spoken address holds only what was said', () => {
+  const detectionService = createVerseDetectionService();
+  const parser = createLiveScriptureParser({
+    verseIndex: { tokenize: () => [], getIndex: () => ({ postings: new Map(), docs: [] }) },
+  });
+  const directOnly = { versionId: 'KJV', modes: ['direct'], limit: 3, minConfidence: 0.3 };
+
+  for (const item of manifest.parserCases.cases) {
+    const expected = item.verse === null
+      ? `${item.book} ${item.chapter}, chapter only`
+      : `${item.book} ${item.chapter}:${item.verse}`;
+    it(`${JSON.stringify(item.spoken)} -> ${expected}`, () => {
+      const parsed = parser.parseDirect(item.spoken, 'KJV');
+      expect(parsed?.book, item.why).toBe(item.book);
+      expect(parsed?.chapter, item.why).toBe(item.chapter);
+      if (item.verse === null) {
+        /* Chapter only: the parser names the chapter and no verse, so the
+           detection path projects nothing from the number. */
+        expect(parsed?.contextOnly, item.why).toBe(true);
+        expect(parsed?.reason, item.why).toBe('chapter-only');
+        expect(detectionService.detect(item.spoken, directOnly).detections[0], item.why).toBeUndefined();
+      } else {
+        expect(parsed?.verseStart, item.why).toBe(Number(String(item.verse).split('-')[0]));
+        const shown = detectionService.detect(item.spoken, directOnly).detections[0]?.displayRef;
+        expect(shown, item.why).toBe(expected);
+      }
+    });
+  }
+
+  it('keeps the rule on the typed path too: a typed bare number is a chapter', () => {
+    const typed = bible.parseReference('Psalm 46');
+    expect(typed.verseGiven).toBe(false);
+    expect([typed.book, typed.chapter, typed.verseStart]).toEqual(['Psalms', 46, 1]);
+    expect(bible.parseReference('Psalm 23:1').verseGiven).toBe(true);
   });
 });

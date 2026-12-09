@@ -213,6 +213,19 @@ function expandHyphenatedNumber(token) {
   return out;
 }
 
+/**
+ * Which rule answered, at debug level only (`BSP_DEBUG_PARSER=1`).
+ *
+ * An operator never needs this. A person reading a wrong verse on the wall
+ * does: "chapter and verse, literal book" is a different fault from "chapter
+ * only" or from "a phonetic guess named the book".
+ */
+function debugRule(rule, detail) {
+  if (process.env.BSP_DEBUG_PARSER !== '1') return;
+  // eslint-disable-next-line no-console
+  console.debug(`[scripture-parser] ${rule} — ${detail}`);
+}
+
 function parseNumber(tokens) {
   const parts = (Array.isArray(tokens) ? tokens : String(tokens || '').split(/\s+/))
     .map(normalizeNumberToken)
@@ -244,6 +257,56 @@ function parseNumber(tokens) {
   }
   return current || null;
 }
+/**
+ * A spoken number as speech forms it: hundreds, one tens word, one unit.
+ *
+ * parseNumber adds whatever it is given, so "twenty three one" comes out as
+ * 24. Nobody says that, and reading it as one number is how "Psalm twenty
+ * three one" became 23:1 and "Psalm forty six" became 40:6 — the chapter was
+ * shorter than the phrase and the rest was taken as a verse.
+ *
+ * A phrase with two units, or a unit after a tens-and-unit pair, is not a
+ * number: it is a chapter followed by something else. That "something else"
+ * is only a verse when a verse marker or a joining word said so.
+ */
+function numberPhraseValue(tokens) {
+  const parts = (Array.isArray(tokens) ? tokens : String(tokens || '').split(/\s+/))
+    .map(normalizeNumberToken)
+    /* French writes its compounds with hyphens: "vingt-trois" is one token and
+       still means 23. */
+    .flatMap((token) => (token.includes('-') ? expandHyphenatedNumber(token) : [token]))
+    .filter((token) => token && token !== 'and');
+  if (!parts.length) return null;
+  if (parts.length === 1 && /^\d+$/.test(parts[0])) {
+    const value = Number(parts[0]);
+    return value > 0 ? value : null;
+  }
+  let total = 0;
+  let tens = 0;
+  let unit = 0;
+  for (const token of parts) {
+    if (/^\d+$/.test(token)) return null;
+    const value = NUMBER_WORDS[token];
+    if (value === undefined) return null;
+    if (value === 100) {
+      /* "one hundred" is 100: a unit directly before it multiplies, and a
+         hundreds word on its own is one hundred. */
+      total += (unit || 1) * 100;
+      unit = 0;
+      continue;
+    }
+    if (value >= 20) {
+      if (tens) return null;
+      tens = value;
+      continue;
+    }
+    if (unit) return null;
+    unit = value;
+  }
+  const result = total + tens + unit;
+  return result > 0 ? result : null;
+}
+
 function levenshtein(left, right) {
   const row = Array.from({ length: right.length + 1 }, (_, i) => i);
   for (let i = 1; i <= left.length; i++) {
@@ -294,24 +357,46 @@ function createLiveScriptureParser({ verseIndex }) {
     const width = connector >= 0 ? rangeWidth(verseTokens, connector) : 0;
     const startTokens = connector > 0 ? verseTokens.slice(0, connector) : verseTokens;
     const endTokens = connector > 0 ? verseTokens.slice(connector + width) : [];
-    return normalizeRange(book, parseNumber(chapterTokens), parseNumber(startTokens), parseNumber(endTokens), versionId, reason);
+    const chapter = numberPhraseValue(chapterTokens);
+    const start = numberPhraseValue(startTokens);
+    if (!chapter || !start) return null;
+    return normalizeRange(book, chapter, start, connector > 0 ? numberPhraseValue(endTokens) : null, versionId, reason);
+  }
+  /** A chapter the operator named and no verse: context for a following "verse one". */
+  function chapterOnly(book, chapter, versionId, rule) {
+    if (!chapter || !getBible(versionId)[book]?.[String(chapter)]) return null;
+    referenceContext = { book, chapter, versionId, at: Date.now() };
+    debugRule(rule, `${book} ${chapter}`);
+    return { book, chapter, versionId, contextOnly: true, reason: 'chapter-only' };
   }
   function resolveSpoken(book, rawTokens, versionId, reason = 'spoken-reference') {
     const tokens = rawTokens.filter((token) => token && !FILLERS.has(normalize(token)));
     const verseIndexAt = tokens.findIndex((token) => VERSE_MARKERS.has(normalize(token)));
     if (verseIndexAt > 0 && verseIndexAt < tokens.length - 1) {
-      return buildSpoken(book, tokens.slice(0, verseIndexAt).filter((token) => !CHAPTER_MARKERS.has(normalize(token))), tokens.slice(verseIndexAt + 1), versionId, reason);
+      const chapterTokens = tokens.slice(0, verseIndexAt).filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
+      const verseTokens = tokens.slice(verseIndexAt + 1);
+      return buildSpoken(book, chapterTokens, verseTokens, versionId, reason);
     }
     if (verseIndexAt >= 0) return null;
     const withoutChapter = tokens.filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
-    const candidates = [];
-    for (let split = 1; split < withoutChapter.length; split++) {
-      const candidate = buildSpoken(book, withoutChapter.slice(0, split), withoutChapter.slice(split), versionId, reason);
-      if (!candidate) continue;
-      const chapterWords = withoutChapter.slice(0, split).filter((token) => normalize(token) !== 'and').length;
-      candidates.push({ candidate, score: (chapterWords === 1 ? 3 : chapterWords === 2 ? 1 : 0) + (candidate.chapter <= 150 ? 1 : 0) });
+    /* No verse marker: two verse numbers joined by "and"/"to" after the
+       chapter are a verse range — "Proverbs three five and six". */
+    for (let split = withoutChapter.length - 2; split >= 1; split -= 1) {
+      const rest = withoutChapter.slice(split);
+      if (rangeWidth(rest, 1) === 0) continue;
+      const candidate = buildSpoken(book, withoutChapter.slice(0, split), rest, versionId, reason);
+      if (candidate) return candidate;
     }
-    return candidates.sort((a, b) => b.score - a.score)[0]?.candidate || null;
+    /* A bare number after a book name is the chapter. The longest phrase that
+       is a number speech says wins, so "forty six" is 46 and the stray "one"
+       in "twenty three one" is not read as a verse. */
+    for (let take = withoutChapter.length; take >= 1; take -= 1) {
+      const chapter = numberPhraseValue(withoutChapter.slice(0, take));
+      if (!chapter) continue;
+      const only = chapterOnly(book, chapter, versionId, 'chapter only (no verse marker was spoken)');
+      if (only) return only;
+    }
+    return null;
   }
   function findPhonetic(tokens) {
     const raw = tokens.join(' ');
@@ -354,12 +439,8 @@ function createLiveScriptureParser({ verseIndex }) {
       if (!match) continue;
       const rest = match[1].split(/\s+/).filter(Boolean);
       const direct = resolveSpoken(book, rest, versionId);
+      if (direct && direct.contextOnly) return { ...direct, confidence: 0.8 };
       if (direct) { setContext(direct); return { ...direct, confidence: 1 }; }
-      const chapterOnly = parseNumber(rest.filter((token) => !CHAPTER_MARKERS.has(normalize(token))));
-      if (chapterOnly && getBible(versionId)[book]?.[String(chapterOnly)]) {
-        referenceContext = { book, chapter: chapterOnly, versionId, at: Date.now() };
-        return { book, chapter: chapterOnly, versionId, contextOnly: true, reason: 'chapter-context', confidence: 0.8 };
-      }
     }
     const tokens = input.split(/\s+/);
     // The rolling transcript may contain lead-in sermon words. Try book starts near its tail.
@@ -368,7 +449,9 @@ function createLiveScriptureParser({ verseIndex }) {
         const book = findPhonetic(tokens.slice(start, start + count));
         if (!book) continue;
         const direct = resolveSpoken(book, tokens.slice(start + count), versionId, 'phonetic-reference');
-        if (direct) { setContext(direct); return { ...direct, confidence: 0.94 }; }
+        if (!direct || direct.contextOnly) continue;
+        setContext(direct);
+        return { ...direct, confidence: 0.94 };
       }
     }
     return null;
@@ -440,7 +523,7 @@ function createLiveScriptureParser({ verseIndex }) {
         confidence: Math.min(0.98, exact ? 0.98 : prefix ? 0.92 : maxContiguous >= 4 ? 0.88 : 0.50 + Math.min(0.38, score * 0.22)), excerpt: doc.text,
       }));
   }
-  return { parseDirect, quoteCandidates, normalize, parseNumber, aliases, cleanSermonUtterance, lemmatize };
+  return { parseDirect, quoteCandidates, normalize, parseNumber, numberPhraseValue, aliases, cleanSermonUtterance, lemmatize };
 }
 
 module.exports = { createLiveScriptureParser };
