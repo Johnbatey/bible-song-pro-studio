@@ -257,6 +257,18 @@ export function LiveScripturePanel() {
       window.removeEventListener('bsp:live-transcription-stop', stopFromTranscriptPanel);
       window.removeEventListener('bsp:settings-updated', onSettingsCustomEvent);
       window.removeEventListener('focus', refreshSettings);
+      /* A closed dock must not keep listening. Closing the panel — or popping
+         it out, which closes it here — used to leave the microphone, the audio
+         pump and the pending detection running from an instance nobody can
+         see, and it went on projecting verses. Only the instance that opened
+         the microphone speaks for the session, so only it reports the stop. */
+      const ownedCapture = Boolean(captureRef.current);
+      teardownCapture();
+      if (detectTimerRef.current) {
+        clearTimeout(detectTimerRef.current);
+        detectTimerRef.current = null;
+      }
+      if (ownedCapture) setLive({ isActive: false });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -277,8 +289,12 @@ export function LiveScripturePanel() {
   }, [engine, localModelOnDisk, warmLocalModel]);
 
   async function refreshInputs() {
+    /* The device labels need one open capture to be readable, and that capture
+       was never released: every mount of this dock held a live microphone on
+       until the window closed, with the recording indicator lit. */
+    let probe: MediaStream | null = null;
     try {
-      await navigator.mediaDevices?.getUserMedia({ audio: true });
+      probe = (await navigator.mediaDevices?.getUserMedia({ audio: true })) || null;
       const all = await navigator.mediaDevices.enumerateDevices();
       const inputs = all
         .filter((device) => device.kind === 'audioinput')
@@ -289,6 +305,8 @@ export function LiveScripturePanel() {
     } catch {
       setDevices([]);
       reportFault('Microphone access was denied. Grant it in System Settings → Privacy → Microphone.');
+    } finally {
+      probe?.getTracks().forEach((track) => track.stop());
     }
   }
 
