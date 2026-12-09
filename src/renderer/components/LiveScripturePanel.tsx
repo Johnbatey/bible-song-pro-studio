@@ -4,6 +4,7 @@ import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHan
 import { createLiveAudioPump } from '../services/live-audio-pump';
 import { passOutcome } from '../services/live-pass';
 import { createDetectionGate } from '../services/detection-gate';
+import { handoffOnReplacement, rememberCloseMatch, type BestSlot, type CloseMatch } from '../services/close-match-history';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
 import { useSpeechModels } from '../hooks/useSpeechModels';
 import { requestBibleSync } from '../utils/bible-sync';
@@ -15,6 +16,7 @@ import { CustomDropdown } from './CustomDropdown';
 import { AppleToggle } from './AppleToggle';
 import { PanelSplitter } from './PanelSplitter';
 import { SongDeck } from './song/SongDeck';
+import { CloseMatchHistory } from './CloseMatchHistory';
 import { AudioDspPopover } from './AudioDspPopover';
 import { useBarPosition, MoveBarButton } from '../hooks/useBarPosition';
 import { detectSongs, type SongDetection } from '../utils/song-detection';
@@ -80,6 +82,12 @@ export function LiveScripturePanel() {
      under Best Match all read them, and a popped-out Live dock used to have
      none of it until a detection happened in that window. */
   const rankedDetections: VerseDetection[] = live.detections || [];
+  /* Verses that were best match and then were replaced. Panel history only:
+     it is never cleared by a window, a new best match or a wall change, and
+     only the cap pushes a row out. See services/close-match-history. */
+  const [closeMatches, setCloseMatches] = useState<CloseMatch[]>([]);
+  const [clockMs, setClockMs] = useState(() => Date.now());
+  const lastBestSlotRef = useRef<BestSlot | null>(null);
   const detectionIsFinal = Boolean(live.detectionsAreFinal);
   const [detectionLatencyMs, setDetectionLatencyMs] = useState(0);
   const [songMatches, setSongMatches] = useState<SongDetection[]>([]);
@@ -190,6 +198,14 @@ export function LiveScripturePanel() {
       run: (text, isFinal) => detectFromTextRef.current(text, isFinal),
     });
   }
+
+  /* The age on each Close Match row moves on its own, and only while there is
+     a row to show it on. */
+  useEffect(() => {
+    if (!closeMatches.length) return undefined;
+    const id = setInterval(() => setClockMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [closeMatches.length]);
 
   useEffect(() => {
     refreshInputs();
@@ -519,6 +535,27 @@ export function LiveScripturePanel() {
 
     lastDetectionTextRef.current = transcriptKey;
     setDetectionLatencyMs(Math.max(0, Math.round(performance.now() - detectionStartedAt)));
+
+    /* A new best match takes the slot, so the verse that just lost it moves
+       into Close Match with the score it held and the time it was there. The
+       same verse again is not a replacement, and a window with no detection
+       leaves the slot — and so the list — exactly as it was. */
+    const handoff = handoffOnReplacement(lastBestSlotRef.current, topHit?.reference ?? null);
+    if (handoff) setCloseMatches((prev) => rememberCloseMatch(prev, handoff));
+    if (topHit) {
+      lastBestSlotRef.current = {
+        reference: topHit.reference,
+        book: topHit.book,
+        chapter: topHit.chapter,
+        verse: topHit.verse,
+        text: topHit.text,
+        version: topHit.version,
+        score: effectiveDetections[0]?.confidence ?? null,
+        mode: String(effectiveDetections[0]?.mode ?? '') || null,
+        at: now,
+      };
+    }
+
     setLive({
       bestHit: topHit,
       suggestions: effectiveSuggestions,
@@ -1918,6 +1955,14 @@ export function LiveScripturePanel() {
             tools={<span style={styles.countBadge}>{Math.max(0, live.suggestions.length - 1)} matches</span>}
             bodyStyle={{ display: 'flex', flexDirection: 'column' }}
           >
+            <CloseMatchHistory
+              rows={closeMatches}
+              now={clockMs}
+              onPick={(row) => sendHit(
+                { reference: row.reference, text: row.text, book: row.book, chapter: row.chapter, verse: row.verse, version: row.version },
+                { goLive: true, confidence: row.score ?? undefined, sourceMode: row.mode ?? undefined },
+              )}
+            />
             {live.suggestions.length > 1 ? (
               <div style={styles.suggestions}>
                 {live.suggestions.slice(1).map((hit, index) => {
@@ -1947,9 +1992,9 @@ export function LiveScripturePanel() {
                   );
                 })}
               </div>
-            ) : (
+            ) : closeMatches.length === 0 ? (
               <div style={styles.placeholder}>Close matches will be indexed here as words arrive.</div>
-            )}
+            ) : null}
           </Block>
         </div>
       )}
