@@ -2583,6 +2583,16 @@ function revealOutputWindow(win) {
   });
 }
 
+/** The stage screen's copy: same rule, its own state and lamp. */
+function revealStageWindow(win) {
+  revealWindowWhenReady(win, () => {
+    win.show();
+    win.webContents.send('display:message', { type: 'display:update', state: displayState });
+    if (Object.keys(stageState).length > 0) win.webContents.send('stage:message', stageState);
+    broadcastStageWindows();
+  });
+}
+
 
 let stageDisplayWindow = null;
 
@@ -2740,14 +2750,9 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
          screen, whoever asked for it. */
       stageFollow.placed(target.id);
       if (showWindow) {
-        stageDisplayWindow.show();
-        stageDisplayWindow.webContents.send('display:message', { type: 'display:update', state: displayState });
-        if (Object.keys(stageState).length > 0) stageDisplayWindow.webContents.send('stage:message', stageState);
+        revealStageWindow(stageDisplayWindow);
       } else {
-        if (stageDisplayWindow.isFullScreen()) {
-          stageDisplayWindow.setFullScreen(false);
-        }
-        stageDisplayWindow.hide();
+        hideOutputWindow(stageDisplayWindow, broadcastStageWindows);
       }
       broadcastStageWindows();
       return stageDisplayWindow;
@@ -2781,6 +2786,9 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
   });
 
   win.__isFrameless = isFullScreen;
+  win.__leavingFullScreen = false;
+  win.on('leave-full-screen', () => { win.__leavingFullScreen = false; });
+  win.on('enter-full-screen', () => { win.__leavingFullScreen = false; });
 
   if (isFullScreen) {
     win.setBounds(target.bounds);
@@ -2801,11 +2809,11 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
   win.on('close', (e) => {
     if (!app.isQuitting) {
       e.preventDefault();
-      win.hide();
       /* Closed by the operator, so it is no longer wanted anywhere and must
-         not come back with a monitor. */
+         not come back with a monitor. The hide waits for full screen to be
+         left, or the transition puts the window back on the screen. */
       stageFollow.closed();
-      broadcastStageWindows();
+      hideOutputWindow(win, broadcastStageWindows);
     }
   });
 
@@ -3491,20 +3499,17 @@ app.whenReady().then(async () => {
      lamp for "the stage is up", so the off state it promises has to be the
      whole of it. `close`, not `destroy` — the window's own teardown runs. */
   ipcMain.handle('stage-display:close', () => {
-    /* Deliberately closed: a monitor plugged in later must not undo it. */
+    /* Deliberately closed: a monitor plugged in later must not undo it. Every
+       stage screen is taken down, and each hide waits for full screen to be
+       left: hiding a full-screen window is undone when the transition lands,
+       which put a closed stage screen back on the wall. */
     stageFollow.closed();
-    if (stageDisplayWindow && !stageDisplayWindow.isDestroyed()) {
-      if (stageDisplayWindow.isFullScreen()) {
-        stageDisplayWindow.setFullScreen(false);
-      }
-      stageDisplayWindow.hide();
+    const windows = new Set();
+    if (stageDisplayWindow && !stageDisplayWindow.isDestroyed()) windows.add(stageDisplayWindow);
+    for (const win of liveStageWindows()) {
+      if (win && !win.isDestroyed()) windows.add(win);
     }
-    for (const win of [...liveStageWindows()]) {
-      if (win && !win.isDestroyed()) {
-        if (win.isFullScreen()) win.setFullScreen(false);
-        win.hide();
-      }
-    }
+    for (const win of windows) hideOutputWindow(win, () => {});
     broadcastStageWindows();
     return { ok: true, open: false };
   });
