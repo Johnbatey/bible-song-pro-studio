@@ -475,6 +475,43 @@ first-pass hit. What is left are quote matches against the words being read,
 one verse off ("John 3:15" while John 3:16 is read out, "Psalms 116:15"), which
 the floor does not touch because they score 0.88.
 
+### After the two-look rule (9 December 2026)
+
+A guessed verse — a quote match or a paraphrase, with no spoken citation behind
+it — must now be seen in two windows running before the wall shows it. A spoken
+citation still goes up on the first window. Take B was again the tuning set; A
+and C were held back and are reported as they came out.
+
+| Take | Engine | wrong fires | misses | WER pass | WER live | top-1 pass | top-1 live |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A | Moonshine | 6 → 6 | 1 → 1 | 9.3 % | 52.1 % | 91.7 % | 91.7 % |
+| A | Parakeet | 5 → **3** | 3 → 3 | 8.7 % | 55.5 % | 91.7 % | 75.0 % |
+| B | Moonshine | 9 → **6** | 1 → 1 | 11.9 % | 57.5 % | 91.7 % | 91.7 % |
+| B | Parakeet | 1 → **0** | 3 → 4 | 8.9 % | 60.8 % | 91.7 % | 75.0 % → 66.7 % |
+| C | Moonshine | 7 → **5** | 1 → 1 | 17.2 % | 56.1 % | 83.3 % | 91.7 % |
+| C | Parakeet | 4 → 4 | 2 → 3 | 7.1 % | 62.1 % | 91.7 % | 83.3 % → 75.0 % |
+
+Over the three takes: wrong-verse fires **22 → 17** for Moonshine Base and
+**10 → 7** for Parakeet. Word error rate and first-pass top-1 did not move.
+
+Where it got worse: **Parakeet lost two verses** — Psalm 23:1 on take B and John
+3:17 on take C — so its live top-1 fell from 77.8 % to 72.2 %. Moonshine lost
+none. The first verse also arrives later: 10.0 → 12.0 s (Moonshine) and 9.3 →
+12.7 s (Parakeet), which is the second window the rule asks for. What still
+fires are quote matches that survive both looks (0.88 each); the rule only
+stops the ones that do not repeat.
+
+The single-pass check now asks for the verse twice, because a single call scores
+a state the app is never in: the first call arms the guess the way the first
+live window does, and only the second is scored.
+
+**Psalm 46:1 on take C with Moonshine**, the one verse lost to the previous
+change, was not held by a score. Its window heard only "Psalm 46", with no verse
+number, so the chapter rule held it, and the words that followed were transcribed
+as "All these are refuge of strengths if Very present elb in troop" — too mangled
+for any quote match to stand behind the chapter. That is the recogniser and these
+words, not a general fault, so nothing was changed for it.
+
 ## What could not be verified
 
 * The three takes are outside the repo, so a fresh clone has one 12 s clip and

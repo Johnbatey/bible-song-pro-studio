@@ -1,5 +1,5 @@
 {
-  "at": "2026-12-09T18:58:26.648Z",
+  "at": "2026-12-09T19:49:11.275Z",
   "denoised": false,
   "audioDir": "/Users/explorer02/Music/Audio Hijack/Test Recordings BSP",
   "matcher": "bm25+embeddings",
@@ -33,18 +33,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 183.7,
-      "loadMs": 2810,
+      "loadMs": 2540,
       "werPass": 0.09280154191306152,
       "werLive": 0.5214614103217045,
-      "firstVerseMs": 8000,
-      "chunkMeanMs": 149.54647682608703,
-      "chunkWorstMs": 252.484123,
-      "rtf": 0.07480807835485934,
+      "firstVerseMs": 10000,
+      "chunkMeanMs": 146.69591730434783,
+      "chunkWorstMs": 279.145215,
+      "rtf": 0.0733921691026215,
       "top1": 0.9166666666666666,
-      "top5": 1,
+      "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 219.23602738554206,
+      "detectionMs": 213.43380659036146,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -53,7 +53,7 @@
           "matches": 9,
           "werPass": 0,
           "werLive": 0.5556,
-          "top1": 8,
+          "top1": 10,
           "top5": true,
           "passAnswer": "Psalms 23:1",
           "passTop1": true,
@@ -68,7 +68,7 @@
           "matches": 31,
           "werPass": 0.1563,
           "werLive": 0.8125,
-          "top1": 16,
+          "top1": 18,
           "top5": true,
           "passAnswer": "Psalms 23:3",
           "passTop1": true,
@@ -83,7 +83,7 @@
           "matches": 30,
           "werPass": 0.0667,
           "werLive": 0.3667,
-          "top1": 32,
+          "top1": 34,
           "top5": true,
           "passAnswer": "Job 38:17",
           "passTop1": false,
@@ -98,7 +98,7 @@
           "matches": 19,
           "werPass": 0.2,
           "werLive": 0.32,
-          "top1": 52,
+          "top1": 56,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -113,7 +113,7 @@
           "matches": 25,
           "werPass": 0.12,
           "werLive": 0.28,
-          "top1": 62,
+          "top1": 64,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -128,7 +128,7 @@
           "matches": 21,
           "werPass": 0,
           "werLive": 0.3636,
-          "top1": 82,
+          "top1": 84,
           "top5": true,
           "passAnswer": "John 3:17",
           "passTop1": true,
@@ -143,7 +143,7 @@
           "matches": 25,
           "werPass": 0.08,
           "werLive": 0.28,
-          "top1": 94,
+          "top1": 96,
           "top5": true,
           "passAnswer": "Romans 8:28",
           "passTop1": true,
@@ -158,7 +158,7 @@
           "matches": 39,
           "werPass": 0.125,
           "werLive": 0.75,
-          "top1": 108,
+          "top1": 110,
           "top5": true,
           "passAnswer": "Philippians 4:7",
           "passTop1": true,
@@ -174,7 +174,7 @@
           "werPass": 0.0588,
           "werLive": 0.8824,
           "top1": null,
-          "top5": true,
+          "top5": false,
           "passAnswer": "Matthew 11:28",
           "passTop1": true,
           "passTop5": true,
@@ -188,7 +188,7 @@
           "matches": 23,
           "werPass": 0.2593,
           "werLive": 0.7778,
-          "top1": 150,
+          "top1": 152,
           "top5": true,
           "passAnswer": "Proverbs 3:5",
           "passTop1": true,
@@ -203,7 +203,7 @@
           "matches": 21,
           "werPass": 0.0476,
           "werLive": 0.619,
-          "top1": 160,
+          "top1": 162,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -218,7 +218,7 @@
           "matches": 12,
           "werPass": 0,
           "werLive": 0.25,
-          "top1": 170,
+          "top1": 172,
           "top5": true,
           "passAnswer": "Psalms 46:1",
           "passTop1": true,
@@ -287,30 +287,16 @@
         {
           "reference": "Matthew 11:28",
           "at": 132,
-          "answers": [
-            "Exodus 15:18 at 134.0 s",
-            "Genesis 30:28 at 136.0 s"
-          ]
+          "answers": []
         }
       ],
       "jumps": [
         {
-          "verse": "Psalms 23:1",
-          "at": [
-            6,
-            8
-          ],
-          "top1": [
-            "Psalms 118:14",
-            "Psalms 23:1"
-          ]
-        },
-        {
           "verse": "Isaiah 41:10",
           "at": [
             46,
-            48,
-            52
+            50,
+            56
           ],
           "top1": [
             "Isaiah 40:11",
@@ -321,8 +307,8 @@
         {
           "verse": "John 3:16",
           "at": [
-            62,
-            70
+            64,
+            72
           ],
           "top1": [
             "John 3:16",
@@ -332,9 +318,9 @@
         {
           "verse": "Philippians 4:6-7",
           "at": [
-            108,
-            120,
-            124
+            110,
+            122,
+            126
           ],
           "top1": [
             "Philippians 4:6",
@@ -343,42 +329,14 @@
           ]
         },
         {
-          "verse": "Matthew 11:28",
-          "at": [
-            134,
-            136
-          ],
-          "top1": [
-            "Exodus 15:18",
-            "Genesis 30:28"
-          ]
-        },
-        {
           "verse": "Proverbs 3:5-6",
           "at": [
-            142,
-            144,
-            146,
-            150
+            148,
+            152
           ],
           "top1": [
-            "Psalms 115:11",
-            "Psalms 115:10",
             "Matthew 22:37",
             "Proverbs 3:6"
-          ]
-        },
-        {
-          "verse": "2 Timothy 1:7",
-          "at": [
-            156,
-            158,
-            160
-          ],
-          "top1": [
-            "Acts 5:40",
-            "Acts 4:18",
-            "2 Timothy 1:7"
           ]
         }
       ]
@@ -389,18 +347,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 183.7,
-      "loadMs": 3909,
+      "loadMs": 3514,
       "werPass": 0.08724378177196805,
       "werLive": 0.5545111154731251,
-      "firstVerseMs": 8000,
-      "chunkMeanMs": 277.6065112826089,
-      "chunkWorstMs": 321.611423,
-      "rtf": 0.1390380115051151,
+      "firstVerseMs": 12000,
+      "chunkMeanMs": 278.59409107608684,
+      "chunkWorstMs": 325.459034,
+      "rtf": 0.139530524826087,
       "top1": 0.75,
       "top5": 0.8333333333333334,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 285.54780812903226,
+      "detectionMs": 278.4535392096774,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -409,7 +367,7 @@
           "matches": 9,
           "werPass": 0.1111,
           "werLive": 0.4444,
-          "top1": 8,
+          "top1": 12,
           "top5": true,
           "passAnswer": "Psalms 23:1",
           "passTop1": true,
@@ -454,7 +412,7 @@
           "matches": 19,
           "werPass": 0.2,
           "werLive": 0.32,
-          "top1": 50,
+          "top1": 52,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -469,7 +427,7 @@
           "matches": 25,
           "werPass": 0,
           "werLive": 0.44,
-          "top1": 62,
+          "top1": 68,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -484,7 +442,7 @@
           "matches": 21,
           "werPass": 0,
           "werLive": 0.6818,
-          "top1": 82,
+          "top1": 88,
           "top5": true,
           "passAnswer": "John 3:17",
           "passTop1": true,
@@ -499,7 +457,7 @@
           "matches": 25,
           "werPass": 0.08,
           "werLive": 0.6,
-          "top1": 94,
+          "top1": 98,
           "top5": true,
           "passAnswer": "Romans 8:28",
           "passTop1": true,
@@ -514,7 +472,7 @@
           "matches": 39,
           "werPass": 0.15,
           "werLive": 0.675,
-          "top1": 110,
+          "top1": 118,
           "top5": true,
           "passAnswer": "Philippians 4:7",
           "passTop1": true,
@@ -559,7 +517,7 @@
           "matches": 21,
           "werPass": 0,
           "werLive": 0.4762,
-          "top1": 158,
+          "top1": 162,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -574,7 +532,7 @@
           "matches": 12,
           "werPass": 0.0833,
           "werLive": 0.3333,
-          "top1": 174,
+          "top1": 176,
           "top5": true,
           "passAnswer": "Psalms 46:1",
           "passTop1": true,
@@ -590,15 +548,6 @@
           "confidence": 0.92,
           "mode": "verbatim",
           "heard": "do I Walk through the valley of the shadow of death. They comfort me. Four Tong with me.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "at": 42,
-          "fired": "Isaiah 9:2",
-          "confidence": 0.92,
-          "mode": "verbatim",
-          "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
         },
@@ -621,15 +570,6 @@
           "nextVerse": "John 3:17"
         },
         {
-          "at": 106,
-          "fired": "Acts 13:23",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "know that all things God According to his power. Look at that. Philippians four Vasi six and seven.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Philippians 4:6-7"
-        },
-        {
           "at": 130,
           "fired": "Matthew 11:28",
           "confidence": 1,
@@ -637,15 +577,6 @@
           "heard": "of God. Uh Mind to Christ Jesus. Yeah, the Lord in my Matthew chapter eleven verse twenty eight.",
           "kind": "lead-in-reference",
           "nextVerse": "Matthew 11:28"
-        },
-        {
-          "at": 154,
-          "fired": "2 Timothy 1:7",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "the Lord. Lean not unto thy own understanding. in all thy ways. Con Timothy chapter one verse seven.",
-          "kind": "lead-in-reference",
-          "nextVerse": "2 Timothy 1:7"
         }
       ],
       "misses": [
@@ -663,7 +594,6 @@
           "answers": [
             "Psalms 23:1 at 28.0 s",
             "Psalms 23:1 at 30.0 s",
-            "Job 38:17 at 32.0 s",
             "Job 38:17 at 38.0 s"
           ]
         },
@@ -671,9 +601,7 @@
           "reference": "Proverbs 3:5-6",
           "at": 142,
           "answers": [
-            "Matthew 11:28 at 142.0 s",
-            "Matthew 11:28 at 146.0 s",
-            "Psalms 91:11 at 148.0 s"
+            "Matthew 11:28 at 146.0 s"
           ]
         }
       ],
@@ -682,7 +610,7 @@
           "verse": "Psalms 23:4",
           "at": [
             28,
-            32
+            38
           ],
           "top1": [
             "Psalms 23:1",
@@ -692,8 +620,8 @@
         {
           "verse": "Isaiah 41:10",
           "at": [
-            46,
-            50
+            48,
+            52
           ],
           "top1": [
             "Isaiah 43:5",
@@ -701,24 +629,11 @@
           ]
         },
         {
-          "verse": "John 3:16",
-          "at": [
-            62,
-            70,
-            72
-          ],
-          "top1": [
-            "John 3:16",
-            "John 3:15",
-            "John 3:16"
-          ]
-        },
-        {
           "verse": "Philippians 4:6-7",
           "at": [
             108,
-            110,
-            126
+            118,
+            128
           ],
           "top1": [
             "Acts 13:23",
@@ -727,32 +642,10 @@
           ]
         },
         {
-          "verse": "Proverbs 3:5-6",
-          "at": [
-            142,
-            148
-          ],
-          "top1": [
-            "Matthew 11:28",
-            "Psalms 91:11"
-          ]
-        },
-        {
-          "verse": "2 Timothy 1:7",
-          "at": [
-            156,
-            158
-          ],
-          "top1": [
-            "Proverbs 3:6",
-            "2 Timothy 1:7"
-          ]
-        },
-        {
           "verse": "Psalms 46:1",
           "at": [
             170,
-            174
+            176
           ],
           "top1": [
             "2 Timothy 1:7",
@@ -767,18 +660,18 @@
       "microphone": "Mac microphone",
       "engine": "moonshine-base",
       "seconds": 188,
-      "loadMs": 2321,
+      "loadMs": 2311,
       "werPass": 0.11871042651067161,
       "werLive": 0.5750998400201831,
-      "firstVerseMs": 12000,
-      "chunkMeanMs": 163.07422635106386,
-      "chunkWorstMs": 339.725848,
-      "rtf": 0.081540667867666,
+      "firstVerseMs": 14000,
+      "chunkMeanMs": 165.78843853191495,
+      "chunkWorstMs": 288.418206,
+      "rtf": 0.08289826394519664,
       "top1": 0.9166666666666666,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 174.98440533333326,
+      "detectionMs": 171.41339685057466,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -802,7 +695,7 @@
           "matches": 28,
           "werPass": 0.0938,
           "werLive": 0.6563,
-          "top1": 12,
+          "top1": 14,
           "top5": true,
           "passAnswer": "Psalms 23:3",
           "passTop1": true,
@@ -817,7 +710,7 @@
           "matches": 29,
           "werPass": 0.0333,
           "werLive": 0.1,
-          "top1": 26,
+          "top1": 28,
           "top5": true,
           "passAnswer": "Job 38:17",
           "passTop1": false,
@@ -832,7 +725,7 @@
           "matches": 22,
           "werPass": 0,
           "werLive": 0.48,
-          "top1": 44,
+          "top1": 46,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -847,7 +740,7 @@
           "matches": 24,
           "werPass": 0.08,
           "werLive": 0.56,
-          "top1": 56,
+          "top1": 58,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -862,7 +755,7 @@
           "matches": 21,
           "werPass": 0.0455,
           "werLive": 0.3182,
-          "top1": 74,
+          "top1": 76,
           "top5": true,
           "passAnswer": "John 3:17",
           "passTop1": true,
@@ -892,7 +785,7 @@
           "matches": 39,
           "werPass": 0.275,
           "werLive": 1,
-          "top1": 112,
+          "top1": 114,
           "top5": true,
           "passAnswer": "Philippians 4:7",
           "passTop1": true,
@@ -907,7 +800,7 @@
           "matches": 15,
           "werPass": 0.2353,
           "werLive": 0.5294,
-          "top1": 132,
+          "top1": 134,
           "top5": true,
           "passAnswer": "Matthew 11:28",
           "passTop1": true,
@@ -922,7 +815,7 @@
           "matches": 24,
           "werPass": 0.1852,
           "werLive": 0.3704,
-          "top1": 150,
+          "top1": 152,
           "top5": true,
           "passAnswer": "Proverbs 3:6",
           "passTop1": true,
@@ -937,7 +830,7 @@
           "matches": 21,
           "werPass": 0.0476,
           "werLive": 0.5714,
-          "top1": 166,
+          "top1": 168,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -981,24 +874,6 @@
           "nextVerse": "John 3:16"
         },
         {
-          "at": 66,
-          "fired": "John 3:15",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "ever believe it in a new Him should not perish but I've ever lost it 1999. A. 199",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:17"
-        },
-        {
-          "at": 124,
-          "fired": "Genesis 11:11",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "understanding. Shark. Keep your hearts and Our minds trope our minds. Rise Jesus. Imagine chapter 11, verse 11.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Matthew 11:28"
-        },
-        {
           "at": 136,
           "fired": "Proverbs 3:10",
           "confidence": 1,
@@ -1015,15 +890,6 @@
           "heard": "And are heavy-laden and are And give your list. Proverbs chapter 3 verse 10. Verses five and six.",
           "kind": "lead-in-wrong",
           "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "at": 160,
-          "fired": "Psalms 37:38",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "He shall die thy Red ipods This is the end of the story. 20 motil 1 vah japa",
-          "kind": "lead-in-wrong",
-          "nextVerse": "2 Timothy 1:7"
         },
         {
           "at": 162,
@@ -1064,8 +930,8 @@
         {
           "verse": "Psalms 23:2-3",
           "at": [
-            12,
-            20
+            14,
+            22
           ],
           "top1": [
             "Psalms 23:2",
@@ -1076,7 +942,7 @@
           "verse": "Psalms 23:4",
           "at": [
             24,
-            26
+            28
           ],
           "top1": [
             "Psalms 23:3",
@@ -1087,7 +953,7 @@
           "verse": "John 3:16",
           "at": [
             54,
-            56
+            58
           ],
           "top1": [
             "John 3:10",
@@ -1098,7 +964,7 @@
           "verse": "Matthew 11:28",
           "at": [
             126,
-            132
+            134
           ],
           "top1": [
             "Philippians 4:7",
@@ -1109,39 +975,15 @@
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
-            142,
-            146,
-            150
+            144,
+            148,
+            152
           ],
           "top1": [
             "Proverbs 3:10",
             "Matthew 22:37",
             "Deuteronomy 10:12",
             "Proverbs 3:6"
-          ]
-        },
-        {
-          "verse": "2 Timothy 1:7",
-          "at": [
-            164,
-            166
-          ],
-          "top1": [
-            "Nehemiah 12:43",
-            "2 Timothy 1:7"
-          ]
-        },
-        {
-          "verse": "Psalms 46:1",
-          "at": [
-            178,
-            180,
-            182
-          ],
-          "top1": [
-            "Psalms 46:1",
-            "Psalms 62:8",
-            "Psalms 46:1"
           ]
         }
       ]
@@ -1152,18 +994,18 @@
       "microphone": "Mac microphone",
       "engine": "parakeet",
       "seconds": 188,
-      "loadMs": 3805,
+      "loadMs": 3344,
       "werPass": 0.08885160545699762,
       "werLive": 0.6079852652340397,
-      "firstVerseMs": 10000,
-      "chunkMeanMs": 301.06632076595747,
-      "chunkWorstMs": 600.390196,
-      "rtf": 0.15054945873210832,
-      "top1": 0.75,
-      "top5": 0.75,
+      "firstVerseMs": 14000,
+      "chunkMeanMs": 282.3994918829789,
+      "chunkWorstMs": 569.089248,
+      "rtf": 0.1412150007520954,
+      "top1": 0.6666666666666666,
+      "top5": 0.6666666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 248.1619929066667,
+      "detectionMs": 230.68134087999996,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1172,8 +1014,8 @@
           "matches": 0,
           "werPass": 0.1111,
           "werLive": 0.4444,
-          "top1": 10,
-          "top5": true,
+          "top1": null,
+          "top5": false,
           "passAnswer": "Psalms 23:1",
           "passTop1": true,
           "passTop5": true,
@@ -1187,7 +1029,7 @@
           "matches": 28,
           "werPass": 0.1875,
           "werLive": 0.5313,
-          "top1": 12,
+          "top1": 14,
           "top5": true,
           "passAnswer": "Psalms 23:3",
           "passTop1": true,
@@ -1202,7 +1044,7 @@
           "matches": 29,
           "werPass": 0.0333,
           "werLive": 0.1667,
-          "top1": 28,
+          "top1": 30,
           "top5": true,
           "passAnswer": "Job 38:17",
           "passTop1": false,
@@ -1322,7 +1164,7 @@
           "matches": 21,
           "werPass": 0.0476,
           "werLive": 0.6667,
-          "top1": 168,
+          "top1": 172,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -1357,24 +1199,6 @@
           "nextVerse": "Isaiah 41:10"
         },
         {
-          "at": 100,
-          "fired": "Philippians 4:6",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "according to Popular. Bequa filip Oh hey dude that's like my favorite little works Be careful for nothing.",
-          "kind": "lead-in-reference",
-          "nextVerse": "Philippians 4:6-7"
-        },
-        {
-          "at": 122,
-          "fired": "Colossians 1:3",
-          "confidence": 0.88,
-          "mode": "quoted-verse-bm25",
-          "heard": "God. And the piece of gold we pass it on. Keep your hearts. Christ Jesus Yeah the lord",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Matthew 11:28"
-        },
-        {
           "at": 138,
           "fired": "Proverbs 3:5-6",
           "confidence": 1,
@@ -1395,6 +1219,11 @@
       ],
       "misses": [
         {
+          "reference": "Psalms 23:1",
+          "at": 6,
+          "answers": []
+        },
+        {
           "reference": "John 3:16",
           "at": 54,
           "answers": []
@@ -1414,8 +1243,8 @@
         {
           "verse": "Psalms 23:2-3",
           "at": [
-            12,
-            20
+            14,
+            22
           ],
           "top1": [
             "Psalms 23:2",
@@ -1426,7 +1255,7 @@
           "verse": "Psalms 23:4",
           "at": [
             24,
-            28
+            30
           ],
           "top1": [
             "Psalms 23:3",
@@ -1437,7 +1266,7 @@
           "verse": "Philippians 4:6-7",
           "at": [
             102,
-            116
+            120
           ],
           "top1": [
             "Philippians 4:6",
@@ -1448,7 +1277,7 @@
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
-            144
+            146
           ],
           "top1": [
             "Proverbs 3:5-6",
@@ -1463,18 +1292,18 @@
       "microphone": "Rode microphone",
       "engine": "moonshine-base",
       "seconds": 181.5,
-      "loadMs": 2566,
+      "loadMs": 2440,
       "werPass": 0.17170592774146698,
       "werLive": 0.5607297384441993,
-      "firstVerseMs": 10000,
-      "chunkMeanMs": 208.0272195824176,
-      "chunkWorstMs": 1112.61582,
-      "rtf": 0.10420320227711742,
+      "firstVerseMs": 12000,
+      "chunkMeanMs": 161.30634192307693,
+      "chunkWorstMs": 278.025441,
+      "rtf": 0.08076945668386035,
       "top1": 0.9166666666666666,
       "top5": 0.9166666666666666,
       "passTop1": 0.8333333333333334,
       "passTop5": 0.8333333333333334,
-      "detectionMs": 294.0368636265061,
+      "detectionMs": 243.83597442168676,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1483,7 +1312,7 @@
           "matches": 9,
           "werPass": 1,
           "werLive": 0,
-          "top1": 10,
+          "top1": 12,
           "top5": true,
           "passAnswer": "(nothing)",
           "passTop1": false,
@@ -1498,7 +1327,7 @@
           "matches": 32,
           "werPass": 0.0938,
           "werLive": 0.4063,
-          "top1": 18,
+          "top1": 20,
           "top5": true,
           "passAnswer": "Psalms 23:2",
           "passTop1": true,
@@ -1513,7 +1342,7 @@
           "matches": 30,
           "werPass": 0.0667,
           "werLive": 0.4667,
-          "top1": 32,
+          "top1": 34,
           "top5": true,
           "passAnswer": "Job 38:17",
           "passTop1": false,
@@ -1543,7 +1372,7 @@
           "matches": 25,
           "werPass": 0,
           "werLive": 0.48,
-          "top1": 66,
+          "top1": 68,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -1558,7 +1387,7 @@
           "matches": 19,
           "werPass": 0,
           "werLive": 0.4545,
-          "top1": 86,
+          "top1": 88,
           "top5": true,
           "passAnswer": "John 3:17",
           "passTop1": true,
@@ -1573,7 +1402,7 @@
           "matches": 25,
           "werPass": 0.08,
           "werLive": 0.24,
-          "top1": 94,
+          "top1": 96,
           "top5": true,
           "passAnswer": "Romans 8:28",
           "passTop1": true,
@@ -1588,7 +1417,7 @@
           "matches": 37,
           "werPass": 0.175,
           "werLive": 0.8,
-          "top1": 108,
+          "top1": 110,
           "top5": true,
           "passAnswer": "Philippians 4:7",
           "passTop1": true,
@@ -1618,7 +1447,7 @@
           "matches": 25,
           "werPass": 0.0741,
           "werLive": 0.3704,
-          "top1": 140,
+          "top1": 142,
           "top5": true,
           "passAnswer": "Proverbs 3:6",
           "passTop1": true,
@@ -1633,7 +1462,7 @@
           "matches": 20,
           "werPass": 0,
           "werLive": 0.4286,
-          "top1": 160,
+          "top1": 162,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -1713,15 +1542,6 @@
           "nextVerse": "Philippians 4:6-7"
         },
         {
-          "at": 124,
-          "fired": "Psalms 116:15",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "start. Only one person can keep your heart. Our minds through crises. Yes, the Lord is the Lord.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Matthew 11:28"
-        },
-        {
           "at": 126,
           "fired": "Matthew 11:28",
           "confidence": 1,
@@ -1729,15 +1549,6 @@
           "heard": "heart. Our minds through crises. Yes, the Lord is the Lord. Matthew chapter 11 verse 28. Matthew chapter",
           "kind": "lead-in-reference",
           "nextVerse": "Matthew 11:28"
-        },
-        {
-          "at": 170,
-          "fired": "Psalms 116:15",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "The Lord is the Lord. Love and of his sound man Psalm 46 1. Verse 1. Go. Go.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 46:1"
         }
       ],
       "misses": [
@@ -1752,8 +1563,8 @@
           "verse": "Psalms 23:2-3",
           "at": [
             14,
-            18,
-            24
+            20,
+            26
           ],
           "top1": [
             "Psalms 23:1",
@@ -1765,7 +1576,7 @@
           "verse": "Psalms 23:4",
           "at": [
             28,
-            32
+            34
           ],
           "top1": [
             "Psalms 23:3",
@@ -1773,23 +1584,10 @@
           ]
         },
         {
-          "verse": "Isaiah 41:10",
-          "at": [
-            44,
-            52,
-            54
-          ],
-          "top1": [
-            "Isaiah 41:10",
-            "Psalms 36:12",
-            "Psalms 119:115"
-          ]
-        },
-        {
           "verse": "John 3:16",
           "at": [
-            66,
-            74
+            68,
+            76
           ],
           "top1": [
             "John 3:16",
@@ -1800,20 +1598,18 @@
           "verse": "John 3:17",
           "at": [
             82,
-            84,
-            86
+            88
           ],
           "top1": [
             "John 3:15",
-            "John 3:16",
             "John 3:17"
           ]
         },
         {
           "verse": "Philippians 4:6-7",
           "at": [
-            108,
-            116
+            110,
+            118
           ],
           "top1": [
             "Philippians 4:6",
@@ -1821,29 +1617,12 @@
           ]
         },
         {
-          "verse": "Matthew 11:28",
-          "at": [
-            128,
-            130,
-            132
-          ],
-          "top1": [
-            "Matthew 11:28",
-            "Matthew 22:38",
-            "Matthew 11:28"
-          ]
-        },
-        {
           "verse": "Proverbs 3:5-6",
           "at": [
-            140,
-            144,
-            146,
-            148
+            142,
+            150
           ],
           "top1": [
-            "Proverbs 3:5",
-            "Matthew 22:37",
             "Proverbs 3:5",
             "Proverbs 3:6"
           ]
@@ -1856,18 +1635,18 @@
       "microphone": "Rode microphone",
       "engine": "parakeet",
       "seconds": 181.5,
-      "loadMs": 3609,
+      "loadMs": 3520,
       "werPass": 0.0711537144319007,
       "werLive": 0.6209006115072291,
-      "firstVerseMs": 10000,
-      "chunkMeanMs": 288.28849782417586,
-      "chunkWorstMs": 333.781289,
-      "rtf": 0.1445905095162966,
-      "top1": 0.8333333333333334,
+      "firstVerseMs": 12000,
+      "chunkMeanMs": 275.5144481648351,
+      "chunkWorstMs": 335.102898,
+      "rtf": 0.13819360338596093,
+      "top1": 0.75,
       "top5": 0.9166666666666666,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "detectionMs": 272.4250719999999,
+      "detectionMs": 252.45225615624994,
       "spans": [
         {
           "reference": "Psalms 23:1",
@@ -1876,7 +1655,7 @@
           "matches": 9,
           "werPass": 0,
           "werLive": 0.4444,
-          "top1": 10,
+          "top1": 12,
           "top5": true,
           "passAnswer": "Psalms 23:1",
           "passTop1": true,
@@ -1891,7 +1670,7 @@
           "matches": 32,
           "werPass": 0.1563,
           "werLive": 0.4063,
-          "top1": 24,
+          "top1": 26,
           "top5": true,
           "passAnswer": "Psalms 23:3",
           "passTop1": true,
@@ -1921,7 +1700,7 @@
           "matches": 23,
           "werPass": 0.08,
           "werLive": 0.6,
-          "top1": 48,
+          "top1": 50,
           "top5": true,
           "passAnswer": "Isaiah 41:10",
           "passTop1": true,
@@ -1936,7 +1715,7 @@
           "matches": 25,
           "werPass": 0.04,
           "werLive": 0.72,
-          "top1": 66,
+          "top1": 74,
           "top5": true,
           "passAnswer": "John 3:16",
           "passTop1": true,
@@ -1951,7 +1730,7 @@
           "matches": 19,
           "werPass": 0.1364,
           "werLive": 0.7727,
-          "top1": 92,
+          "top1": null,
           "top5": true,
           "passAnswer": "John 3:17",
           "passTop1": true,
@@ -1966,7 +1745,7 @@
           "matches": 25,
           "werPass": 0,
           "werLive": 0.56,
-          "top1": 94,
+          "top1": 100,
           "top5": true,
           "passAnswer": "Romans 8:28",
           "passTop1": true,
@@ -1981,7 +1760,7 @@
           "matches": 37,
           "werPass": 0.075,
           "werLive": 0.45,
-          "top1": 108,
+          "top1": 110,
           "top5": true,
           "passAnswer": "Philippians 4:7",
           "passTop1": true,
@@ -2026,7 +1805,7 @@
           "matches": 20,
           "werPass": 0,
           "werLive": 0.6667,
-          "top1": 160,
+          "top1": 166,
           "top5": true,
           "passAnswer": "2 Timothy 1:7",
           "passTop1": true,
@@ -2068,15 +1847,6 @@
           "heard": "of God. Uh. our minds through Christ Jesus. Yeah the Lord in Matthew chapter eleven verse twenty eight.",
           "kind": "lead-in-reference",
           "nextVerse": "Matthew 11:28"
-        },
-        {
-          "at": 136,
-          "fired": "Proverbs 3:5-6",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
-          "kind": "lead-in-reference",
-          "nextVerse": "Proverbs 3:5-6"
         },
         {
           "at": 158,
@@ -2122,8 +1892,15 @@
           "answers": [
             "Psalms 23:3 at 28.0 s",
             "Psalms 23:3 at 30.0 s",
-            "Psalms 23:3 at 34.0 s",
-            "Psalms 84:6 at 36.0 s"
+            "Psalms 23:3 at 34.0 s"
+          ]
+        },
+        {
+          "reference": "John 3:17",
+          "at": 82,
+          "answers": [
+            "John 3:16 at 82.0 s",
+            "1 John 5:12 at 88.0 s"
           ]
         },
         {
@@ -2137,7 +1914,7 @@
           "verse": "Psalms 23:2-3",
           "at": [
             16,
-            24
+            26
           ],
           "top1": [
             "Psalms 23:1",
@@ -2145,53 +1922,27 @@
           ]
         },
         {
-          "verse": "Psalms 23:4",
-          "at": [
-            28,
-            36
-          ],
-          "top1": [
-            "Psalms 23:3",
-            "Psalms 84:6"
-          ]
-        },
-        {
           "verse": "John 3:17",
           "at": [
             82,
-            84,
-            92
+            88
           ],
           "top1": [
             "John 3:16",
-            "1 John 5:12",
-            "John 3:17"
+            "1 John 5:12"
           ]
         },
         {
           "verse": "Philippians 4:6-7",
           "at": [
             106,
-            108,
-            122
+            110,
+            124
           ],
           "top1": [
             "Romans 8:28",
             "Philippians 4:6",
             "Philippians 4:7"
-          ]
-        },
-        {
-          "verse": "Proverbs 3:5-6",
-          "at": [
-            138,
-            146,
-            156
-          ],
-          "top1": [
-            "Proverbs 3:5",
-            "Matthew 11:28",
-            "Proverbs 3:5"
           ]
         }
       ]
@@ -2204,15 +1955,15 @@
       "werPass": 0.12774444444444447,
       "werLive": 0.5524388888888888,
       "top1": 0.9166666666666666,
-      "top5": 0.9444444444444444,
+      "top5": 0.9166666666666666,
       "passTop1": 0.8888888888888888,
       "passTop5": 0.8888888888888888,
-      "chunkMeanMs": 173.54930758652281,
-      "chunkWorstMs": 1112.61582,
-      "rtf": 0.08685064949988092,
-      "firstVerseMs": 10000,
-      "loadMs": 2565.6666666666665,
-      "detectionMs": 229.4190987817938,
+      "chunkMeanMs": 157.93023258644658,
+      "chunkWorstMs": 288.418206,
+      "rtf": 0.07901996324389284,
+      "firstVerseMs": 12000,
+      "loadMs": 2430.3333333333335,
+      "detectionMs": 209.56105928754096,
       "falseDetections": [
         {
           "take": "Take A",
@@ -2296,26 +2047,6 @@
         },
         {
           "take": "Take B",
-          "at": 66,
-          "fired": "John 3:15",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "ever believe it in a new Him should not perish but I've ever lost it 1999. A. 199",
-          "kind": "lead-in-wrong",
-          "nextVerse": "John 3:17"
-        },
-        {
-          "take": "Take B",
-          "at": 124,
-          "fired": "Genesis 11:11",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "understanding. Shark. Keep your hearts and Our minds trope our minds. Rise Jesus. Imagine chapter 11, verse 11.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Matthew 11:28"
-        },
-        {
-          "take": "Take B",
           "at": 136,
           "fired": "Proverbs 3:10",
           "confidence": 1,
@@ -2333,16 +2064,6 @@
           "heard": "And are heavy-laden and are And give your list. Proverbs chapter 3 verse 10. Verses five and six.",
           "kind": "lead-in-wrong",
           "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "take": "Take B",
-          "at": 160,
-          "fired": "Psalms 37:38",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "He shall die thy Red ipods This is the end of the story. 20 motil 1 vah japa",
-          "kind": "lead-in-wrong",
-          "nextVerse": "2 Timothy 1:7"
         },
         {
           "take": "Take B",
@@ -2413,26 +2134,6 @@
           "heard": "that love God To them who are the code According to his purpose. Philippians 4 verse 15. Philippians",
           "kind": "lead-in-wrong",
           "nextVerse": "Philippians 4:6-7"
-        },
-        {
-          "take": "Take C",
-          "at": 124,
-          "fired": "Psalms 116:15",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "start. Only one person can keep your heart. Our minds through crises. Yes, the Lord is the Lord.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Matthew 11:28"
-        },
-        {
-          "take": "Take C",
-          "at": 170,
-          "fired": "Psalms 116:15",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "The Lord is the Lord. Love and of his sound man Psalm 46 1. Verse 1. Go. Go.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Psalms 46:1"
         }
       ],
       "leadInReferences": [
@@ -2472,10 +2173,7 @@
           "take": "Take A",
           "reference": "Matthew 11:28",
           "at": 132,
-          "answers": [
-            "Exodus 15:18 at 134.0 s",
-            "Genesis 30:28 at 136.0 s"
-          ]
+          "answers": []
         },
         {
           "take": "Take B",
@@ -2493,23 +2191,11 @@
       "jumps": [
         {
           "take": "Take A",
-          "verse": "Psalms 23:1",
-          "at": [
-            6,
-            8
-          ],
-          "top1": [
-            "Psalms 118:14",
-            "Psalms 23:1"
-          ]
-        },
-        {
-          "take": "Take A",
           "verse": "Isaiah 41:10",
           "at": [
             46,
-            48,
-            52
+            50,
+            56
           ],
           "top1": [
             "Isaiah 40:11",
@@ -2521,8 +2207,8 @@
           "take": "Take A",
           "verse": "John 3:16",
           "at": [
-            62,
-            70
+            64,
+            72
           ],
           "top1": [
             "John 3:16",
@@ -2533,9 +2219,9 @@
           "take": "Take A",
           "verse": "Philippians 4:6-7",
           "at": [
-            108,
-            120,
-            124
+            110,
+            122,
+            126
           ],
           "top1": [
             "Philippians 4:6",
@@ -2545,52 +2231,22 @@
         },
         {
           "take": "Take A",
-          "verse": "Matthew 11:28",
-          "at": [
-            134,
-            136
-          ],
-          "top1": [
-            "Exodus 15:18",
-            "Genesis 30:28"
-          ]
-        },
-        {
-          "take": "Take A",
           "verse": "Proverbs 3:5-6",
           "at": [
-            142,
-            144,
-            146,
-            150
+            148,
+            152
           ],
           "top1": [
-            "Psalms 115:11",
-            "Psalms 115:10",
             "Matthew 22:37",
             "Proverbs 3:6"
-          ]
-        },
-        {
-          "take": "Take A",
-          "verse": "2 Timothy 1:7",
-          "at": [
-            156,
-            158,
-            160
-          ],
-          "top1": [
-            "Acts 5:40",
-            "Acts 4:18",
-            "2 Timothy 1:7"
           ]
         },
         {
           "take": "Take B",
           "verse": "Psalms 23:2-3",
           "at": [
-            12,
-            20
+            14,
+            22
           ],
           "top1": [
             "Psalms 23:2",
@@ -2602,7 +2258,7 @@
           "verse": "Psalms 23:4",
           "at": [
             24,
-            26
+            28
           ],
           "top1": [
             "Psalms 23:3",
@@ -2614,7 +2270,7 @@
           "verse": "John 3:16",
           "at": [
             54,
-            56
+            58
           ],
           "top1": [
             "John 3:10",
@@ -2626,7 +2282,7 @@
           "verse": "Matthew 11:28",
           "at": [
             126,
-            132
+            134
           ],
           "top1": [
             "Philippians 4:7",
@@ -2638,9 +2294,9 @@
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
-            142,
-            146,
-            150
+            144,
+            148,
+            152
           ],
           "top1": [
             "Proverbs 3:10",
@@ -2650,38 +2306,12 @@
           ]
         },
         {
-          "take": "Take B",
-          "verse": "2 Timothy 1:7",
-          "at": [
-            164,
-            166
-          ],
-          "top1": [
-            "Nehemiah 12:43",
-            "2 Timothy 1:7"
-          ]
-        },
-        {
-          "take": "Take B",
-          "verse": "Psalms 46:1",
-          "at": [
-            178,
-            180,
-            182
-          ],
-          "top1": [
-            "Psalms 46:1",
-            "Psalms 62:8",
-            "Psalms 46:1"
-          ]
-        },
-        {
           "take": "Take C",
           "verse": "Psalms 23:2-3",
           "at": [
             14,
-            18,
-            24
+            20,
+            26
           ],
           "top1": [
             "Psalms 23:1",
@@ -2694,7 +2324,7 @@
           "verse": "Psalms 23:4",
           "at": [
             28,
-            32
+            34
           ],
           "top1": [
             "Psalms 23:3",
@@ -2703,24 +2333,10 @@
         },
         {
           "take": "Take C",
-          "verse": "Isaiah 41:10",
-          "at": [
-            44,
-            52,
-            54
-          ],
-          "top1": [
-            "Isaiah 41:10",
-            "Psalms 36:12",
-            "Psalms 119:115"
-          ]
-        },
-        {
-          "take": "Take C",
           "verse": "John 3:16",
           "at": [
-            66,
-            74
+            68,
+            76
           ],
           "top1": [
             "John 3:16",
@@ -2732,12 +2348,10 @@
           "verse": "John 3:17",
           "at": [
             82,
-            84,
-            86
+            88
           ],
           "top1": [
             "John 3:15",
-            "John 3:16",
             "John 3:17"
           ]
         },
@@ -2745,8 +2359,8 @@
           "take": "Take C",
           "verse": "Philippians 4:6-7",
           "at": [
-            108,
-            116
+            110,
+            118
           ],
           "top1": [
             "Philippians 4:6",
@@ -2755,30 +2369,12 @@
         },
         {
           "take": "Take C",
-          "verse": "Matthew 11:28",
-          "at": [
-            128,
-            130,
-            132
-          ],
-          "top1": [
-            "Matthew 11:28",
-            "Matthew 22:38",
-            "Matthew 11:28"
-          ]
-        },
-        {
-          "take": "Take C",
           "verse": "Proverbs 3:5-6",
           "at": [
-            140,
-            144,
-            146,
-            148
+            142,
+            150
           ],
           "top1": [
-            "Proverbs 3:5",
-            "Matthew 22:37",
             "Proverbs 3:5",
             "Proverbs 3:6"
           ]
@@ -2791,16 +2387,16 @@
       "takes": 3,
       "werPass": 0.08241944444444446,
       "werLive": 0.5944638888888887,
-      "top1": 0.7777777777777778,
-      "top5": 0.8333333333333334,
+      "top1": 0.7222222222222222,
+      "top5": 0.8055555555555556,
       "passTop1": 0.9166666666666666,
       "passTop5": 0.9166666666666666,
-      "chunkMeanMs": 288.98710995758074,
-      "chunkWorstMs": 600.390196,
-      "rtf": 0.14472599325117333,
-      "firstVerseMs": 9333.333333333334,
-      "loadMs": 3774.3333333333335,
-      "detectionMs": 268.71162434523296,
+      "chunkMeanMs": 278.8360103746336,
+      "chunkWorstMs": 569.089248,
+      "rtf": 0.1396463763213811,
+      "firstVerseMs": 12666.666666666666,
+      "loadMs": 3459.3333333333335,
+      "detectionMs": 253.86237874864244,
       "falseDetections": [
         {
           "take": "Take A",
@@ -2809,16 +2405,6 @@
           "confidence": 0.92,
           "mode": "verbatim",
           "heard": "do I Walk through the valley of the shadow of death. They comfort me. Four Tong with me.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take A",
-          "at": 42,
-          "fired": "Isaiah 9:2",
-          "confidence": 0.92,
-          "mode": "verbatim",
-          "heard": "valley of the shadow of death. They comfort me. Four Tong with me. To Isaiah chapter forty one.",
           "kind": "lead-in-wrong",
           "nextVerse": "Isaiah 41:10"
         },
@@ -2841,26 +2427,6 @@
           "heard": "whoever believeth in him Should not perish. But I've everlasting life. Thanks. Amen. And look at verse seventeen.",
           "kind": "lead-in-wrong",
           "nextVerse": "John 3:17"
-        },
-        {
-          "take": "Take A",
-          "at": 106,
-          "fired": "Acts 13:23",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "know that all things God According to his power. Look at that. Philippians four Vasi six and seven.",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Philippians 4:6-7"
-        },
-        {
-          "take": "Take B",
-          "at": 122,
-          "fired": "Colossians 1:3",
-          "confidence": 0.88,
-          "mode": "quoted-verse-bm25",
-          "heard": "God. And the piece of gold we pass it on. Keep your hearts. Christ Jesus Yeah the lord",
-          "kind": "lead-in-wrong",
-          "nextVerse": "Matthew 11:28"
         },
         {
           "take": "Take C",
@@ -2915,16 +2481,6 @@
           "nextVerse": "Matthew 11:28"
         },
         {
-          "take": "Take A",
-          "at": 154,
-          "fired": "2 Timothy 1:7",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "the Lord. Lean not unto thy own understanding. in all thy ways. Con Timothy chapter one verse seven.",
-          "kind": "lead-in-reference",
-          "nextVerse": "2 Timothy 1:7"
-        },
-        {
           "take": "Take B",
           "at": 38,
           "fired": "Isaiah 41:10",
@@ -2933,16 +2489,6 @@
           "heard": "me. Thy road and thy staff. They comfort me. Point me to Isaiah. chapter forty one verse ten.",
           "kind": "lead-in-reference",
           "nextVerse": "Isaiah 41:10"
-        },
-        {
-          "take": "Take B",
-          "at": 100,
-          "fired": "Philippians 4:6",
-          "confidence": 0.88,
-          "mode": "quoted-verse-phrase",
-          "heard": "according to Popular. Bequa filip Oh hey dude that's like my favorite little works Be careful for nothing.",
-          "kind": "lead-in-reference",
-          "nextVerse": "Philippians 4:6-7"
         },
         {
           "take": "Take B",
@@ -2976,16 +2522,6 @@
         },
         {
           "take": "Take C",
-          "at": 136,
-          "fired": "Proverbs 3:5-6",
-          "confidence": 0.94,
-          "mode": "phonetic-reference",
-          "heard": "ye the Libana every in and I will give you rest. Prova chapter three verses five and six.",
-          "kind": "lead-in-reference",
-          "nextVerse": "Proverbs 3:5-6"
-        },
-        {
-          "take": "Take C",
           "at": 158,
           "fired": "2 Timothy 1:7",
           "confidence": 1,
@@ -3012,7 +2548,6 @@
           "answers": [
             "Psalms 23:1 at 28.0 s",
             "Psalms 23:1 at 30.0 s",
-            "Job 38:17 at 32.0 s",
             "Job 38:17 at 38.0 s"
           ]
         },
@@ -3021,10 +2556,14 @@
           "reference": "Proverbs 3:5-6",
           "at": 142,
           "answers": [
-            "Matthew 11:28 at 142.0 s",
-            "Matthew 11:28 at 146.0 s",
-            "Psalms 91:11 at 148.0 s"
+            "Matthew 11:28 at 146.0 s"
           ]
+        },
+        {
+          "take": "Take B",
+          "reference": "Psalms 23:1",
+          "at": 6,
+          "answers": []
         },
         {
           "take": "Take B",
@@ -3051,8 +2590,16 @@
           "answers": [
             "Psalms 23:3 at 28.0 s",
             "Psalms 23:3 at 30.0 s",
-            "Psalms 23:3 at 34.0 s",
-            "Psalms 84:6 at 36.0 s"
+            "Psalms 23:3 at 34.0 s"
+          ]
+        },
+        {
+          "take": "Take C",
+          "reference": "John 3:17",
+          "at": 82,
+          "answers": [
+            "John 3:16 at 82.0 s",
+            "1 John 5:12 at 88.0 s"
           ]
         },
         {
@@ -3068,7 +2615,7 @@
           "verse": "Psalms 23:4",
           "at": [
             28,
-            32
+            38
           ],
           "top1": [
             "Psalms 23:1",
@@ -3079,8 +2626,8 @@
           "take": "Take A",
           "verse": "Isaiah 41:10",
           "at": [
-            46,
-            50
+            48,
+            52
           ],
           "top1": [
             "Isaiah 43:5",
@@ -3089,25 +2636,11 @@
         },
         {
           "take": "Take A",
-          "verse": "John 3:16",
-          "at": [
-            62,
-            70,
-            72
-          ],
-          "top1": [
-            "John 3:16",
-            "John 3:15",
-            "John 3:16"
-          ]
-        },
-        {
-          "take": "Take A",
           "verse": "Philippians 4:6-7",
           "at": [
             108,
-            110,
-            126
+            118,
+            128
           ],
           "top1": [
             "Acts 13:23",
@@ -3117,34 +2650,10 @@
         },
         {
           "take": "Take A",
-          "verse": "Proverbs 3:5-6",
-          "at": [
-            142,
-            148
-          ],
-          "top1": [
-            "Matthew 11:28",
-            "Psalms 91:11"
-          ]
-        },
-        {
-          "take": "Take A",
-          "verse": "2 Timothy 1:7",
-          "at": [
-            156,
-            158
-          ],
-          "top1": [
-            "Proverbs 3:6",
-            "2 Timothy 1:7"
-          ]
-        },
-        {
-          "take": "Take A",
           "verse": "Psalms 46:1",
           "at": [
             170,
-            174
+            176
           ],
           "top1": [
             "2 Timothy 1:7",
@@ -3155,8 +2664,8 @@
           "take": "Take B",
           "verse": "Psalms 23:2-3",
           "at": [
-            12,
-            20
+            14,
+            22
           ],
           "top1": [
             "Psalms 23:2",
@@ -3168,7 +2677,7 @@
           "verse": "Psalms 23:4",
           "at": [
             24,
-            28
+            30
           ],
           "top1": [
             "Psalms 23:3",
@@ -3180,7 +2689,7 @@
           "verse": "Philippians 4:6-7",
           "at": [
             102,
-            116
+            120
           ],
           "top1": [
             "Philippians 4:6",
@@ -3192,7 +2701,7 @@
           "verse": "Proverbs 3:5-6",
           "at": [
             140,
-            144
+            146
           ],
           "top1": [
             "Proverbs 3:5-6",
@@ -3204,7 +2713,7 @@
           "verse": "Psalms 23:2-3",
           "at": [
             16,
-            24
+            26
           ],
           "top1": [
             "Psalms 23:1",
@@ -3213,28 +2722,14 @@
         },
         {
           "take": "Take C",
-          "verse": "Psalms 23:4",
-          "at": [
-            28,
-            36
-          ],
-          "top1": [
-            "Psalms 23:3",
-            "Psalms 84:6"
-          ]
-        },
-        {
-          "take": "Take C",
           "verse": "John 3:17",
           "at": [
             82,
-            84,
-            92
+            88
           ],
           "top1": [
             "John 3:16",
-            "1 John 5:12",
-            "John 3:17"
+            "1 John 5:12"
           ]
         },
         {
@@ -3242,27 +2737,13 @@
           "verse": "Philippians 4:6-7",
           "at": [
             106,
-            108,
-            122
+            110,
+            124
           ],
           "top1": [
             "Romans 8:28",
             "Philippians 4:6",
             "Philippians 4:7"
-          ]
-        },
-        {
-          "take": "Take C",
-          "verse": "Proverbs 3:5-6",
-          "at": [
-            138,
-            146,
-            156
-          ],
-          "top1": [
-            "Proverbs 3:5",
-            "Matthew 11:28",
-            "Proverbs 3:5"
           ]
         }
       ],

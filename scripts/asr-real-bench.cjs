@@ -715,6 +715,13 @@ async function main() {
       for (let index = 0; index < spans.length; index += 1) {
         const text = sliceCuts[index];
         if (!text) { sliceHits.push({ top1: false, top5: false, answer: '(nothing)' }); continue; }
+        /* The detection service lets a guessed verse through only on the
+           second look, because that is what the wall needs to stop showing a
+           quote match one verse off. A single call here would score a state
+           the app is never in, so this check asks twice: the first call arms
+           the guess the way the first live window does, and the second is the
+           one the wall would see. Only the second call is scored. */
+        await detect(matcher, hybrid, text);
         const { result } = await detect(matcher, hybrid, text);
         const list = (result && result.detections) || [];
         const keys = list.map((hit) => `${hit.book}|${hit.chapter}|${hit.verseStart}`);
