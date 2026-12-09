@@ -97,24 +97,27 @@ async function main() {
   if (!op) throw new Error('the operator window never exposed the bridge');
 
   /* A fresh profile opens on the welcome canvas; open the panels the way a
-     first-launch operator does. */
-  await run(op, `(() => {
+     first-launch operator does.
+
+     Clicked as a state: the bridge answers before React has mounted the
+     canvas, so a press fired on the frame the window stopped loading could
+     land on nothing, and the check then reported a Bible panel that was never
+     asked for. It waits for the tab it wants, pressing the chip until the tab
+     is there or a layout is already open. */
+  const tabbed = await until(() => run(op, `(() => {
+    const tabs = Array.from(document.querySelectorAll('.dv-tab'));
+    const bible = tabs.find((el) => (el.textContent || '').trim() === 'Bible');
+    if (bible) { bible.click(); return 'the Bible tab drew'; }
     const restore = document.querySelector('[data-testid="dock-empty"] .dock-empty__chip--primary');
-    if (restore) { restore.click(); return true; }
-    const chip = Array.from(document.querySelectorAll('.dock-empty__chip'))
-      .find((el) => (el.textContent || '').trim() === 'Bible');
-    if (chip) { chip.click(); return true; }
+    if (restore) restore.click();
+    else {
+      const chip = Array.from(document.querySelectorAll('.dock-empty__chip'))
+        .find((el) => (el.textContent || '').trim() === 'Bible');
+      if (chip) chip.click();
+    }
     return false;
-  })()`);
-  await wait(700);
-  const tabbed = await run(op, `(() => {
-    const tab = Array.from(document.querySelectorAll('.dv-tab'))
-      .find((el) => (el.textContent || '').trim() === 'Bible');
-    if (!tab) return false;
-    tab.click();
-    return true;
-  })()`);
-  check('the Bible tab draws its panel', tabbed);
+  })()`).catch(() => null), 30000, 300);
+  check('the Bible tab draws its panel', Boolean(tabbed), String(tabbed || 'the Bible tab never drew'));
 
   const box = await until(() => run(op, `(() => {
     const input = document.querySelector('[data-bible-search]');
