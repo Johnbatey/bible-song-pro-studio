@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHandle, type AudioDspOptions } from '../services/audio-capture';
 import { createLiveAudioPump } from '../services/live-audio-pump';
+import { passOutcome } from '../services/live-pass';
 import { createDetectionGate } from '../services/detection-gate';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
 import { useSpeechModels } from '../hooks/useSpeechModels';
@@ -171,8 +172,12 @@ export function LiveScripturePanel() {
             audioData: audio,
             language: sermonLanguageRef.current,
           });
-          if (result?.ok && result.text?.trim()) handleTranscriptRef.current(result.text.trim(), true);
-          else if (result && !result.ok) reportFault(result.error || 'Local transcription failed');
+          /* A pass with no words changes nothing: the verse on screen is the
+             last one that was heard, and a silent two seconds must not blank
+             it. See services/live-pass.ts. */
+          const outcome = passOutcome(result);
+          if (outcome.kind === 'text') handleTranscriptRef.current(outcome.text, true);
+          else if (outcome.kind === 'fault') reportFault(outcome.error);
         } catch (err) {
           reportFault(err instanceof Error ? err.message : String(err));
         }
