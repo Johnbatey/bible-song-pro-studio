@@ -228,6 +228,12 @@ function mintCrewInvite() {
      different credentials, and two strings of equal length invite a comparison
      that a stale pin of crypto.randomBytes can turn into an equality. */
   crewInvite = { token: crypto.randomBytes(24).toString('hex'), expiresAt: Date.now() + CREW_INVITE_MS };
+  /* Every mint is announced. The panel that counts the code down arms its
+     renewal from this, so a mint no window hears about leaves that panel with
+     no expiry and no timer, and the code on screen quietly stops pairing —
+     which is what happened: a status read minted a replacement, nothing was
+     told, and the drawn code was dead until the next poll redrew it. */
+  announceCrewPaired();
   return crewInvite;
 }
 
