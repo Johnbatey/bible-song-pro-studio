@@ -4,6 +4,7 @@ import { Block, BlockButton } from './Block';
 import { CrewPairingCode } from './CrewPairingCode';
 import { useAppStore } from '../stores/appStore';
 import { openDock } from './dock/dockController';
+import { requestMessageSync } from '../utils/message-sync';
 import { type, fontWeight } from '../styles/type';
 import type { CrewDevice, CrewMessage } from '../types';
 
@@ -101,13 +102,13 @@ export function CrewPanel() {
   const toAnnounce = (message: CrewMessage) => {
     const text = (message.text || '').trim();
     if (!text) return;
-    window.dispatchEvent(new CustomEvent('bsp:sync-message', {
-      detail: {
-        title: message.fromName ? `From ${message.fromName}` : 'From the crew',
-        text,
-        type: 'slide',
-      },
-    }));
+    /* Through the shared request: an Announce dock in a window of its own still
+       gets the text, where the bare event used to stop at the boundary. */
+    requestMessageSync({
+      title: message.fromName ? `From ${message.fromName}` : 'From the crew',
+      text,
+      type: 'slide',
+    });
     openDock('messages');
     notify('Loaded into Announce');
   };

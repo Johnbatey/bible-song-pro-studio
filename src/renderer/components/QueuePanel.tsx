@@ -8,6 +8,7 @@ import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE } from '../utils/fxDefaults';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
 import { requestBibleSync } from '../utils/bible-sync';
 import { requestSongSync } from '../utils/song-sync';
+import { requestMessageSync } from '../utils/message-sync';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
 
@@ -39,16 +40,14 @@ function syncQueueItemToPanel(item: QueueItem) {
       text: item.text,
     });
   } else if (item.type === 'ticker' || item.type === 'nursery' || item.type === 'slide' || item.alertConfig) {
-    window.dispatchEvent(
-      new CustomEvent('bsp:sync-message', {
-        detail: {
-          title: item.reference,
-          text: item.text,
-          type: item.type,
-          alertConfig: item.alertConfig,
-        },
-      })
-    );
+    /* Through the shared request, so an Announce dock in a window of its own
+       still gets the text — the event alone stops at the boundary. */
+    requestMessageSync({
+      title: item.reference,
+      text: item.text,
+      type: item.type,
+      alertConfig: item.alertConfig,
+    });
   }
 }
 

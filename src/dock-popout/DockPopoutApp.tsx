@@ -4,6 +4,7 @@ import { useAppStore } from '../renderer/stores/appStore';
 import { useStoreSync } from '../renderer/hooks/useStoreSync';
 import { useBibleSyncBridge } from '../renderer/hooks/useBibleSyncBridge';
 import { useSongSyncBridge } from '../renderer/hooks/useSongSyncBridge';
+import { useMessageSyncBridge } from '../renderer/hooks/useMessageSyncBridge';
 import { createPortal } from 'react-dom';
 
 function dockIdFromUrl(): DockId | null {
@@ -21,6 +22,7 @@ export function DockPopoutApp() {
   // A Bible or Songs panel can live in a popped-out dock too, so this window listens.
   useBibleSyncBridge();
   useSongSyncBridge();
+  useMessageSyncBridge();
 
   useEffect(() => {
     const mode = uiThemeMode || 'dark';

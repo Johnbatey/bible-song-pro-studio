@@ -390,6 +390,18 @@ contextBridge.exposeInMainWorld('BSP', {
       ipcRenderer.on('song:sync-remote', handler);
       return () => ipcRenderer.removeListener('song:sync-remote', handler);
     },
+    /* bsp:sync-message has the same boundary: a Queue row or a crew message
+       loads text into Announce, which can be in a window of its own. */
+    relayMessageSync: (detail) => {
+      if (detail && (detail.text || detail.title)) {
+        ipcRenderer.send('message:sync', detail);
+      }
+    },
+    onMessageSync: (cb) => {
+      const handler = (_event, detail) => cb(detail);
+      ipcRenderer.on('message:sync-remote', handler);
+      return () => ipcRenderer.removeListener('message:sync-remote', handler);
+    },
     onPopoutsChanged: (cb) => {
       const handler = (_, ids, closed) => cb(ids, closed);
       ipcRenderer.on('dock:popouts', handler);

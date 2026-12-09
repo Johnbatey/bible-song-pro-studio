@@ -3206,6 +3206,17 @@ app.whenReady().then(async () => {
     }
   });
 
+  /* And the message hand-off, for the same reason: a Queue row or a crew
+     message loads text into Announce, which may be in a window of its own. */
+  ipcMain.on('message:sync', (event, detail) => {
+    if (!detail || (!detail.text && !detail.title)) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('message:sync-remote', detail);
+      }
+    }
+  });
+
   /* bsp:sync-song is the same story: a Queue click takes the Songs panel with
      it, and once either dock is in a window of its own the click stops at the
      boundary. Relayed the way the Bible move is. */

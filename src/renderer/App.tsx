@@ -20,6 +20,7 @@ import { useOutputNotices } from './hooks/useOutputNotices';
 import { useStoreSync } from './hooks/useStoreSync';
 import { useBibleSyncBridge } from './hooks/useBibleSyncBridge';
 import { useSongSyncBridge } from './hooks/useSongSyncBridge';
+import { useMessageSyncBridge } from './hooks/useMessageSyncBridge';
 import { refreshMediaLibrary } from './hooks/useMediaLibrary';
 /* Flattening for the browser display lives in its own module: it is pure, it
    is the only description of what that page shows, and a check can call it
@@ -350,6 +351,7 @@ export function App() {
   // Carries dock moves asked for in a popped-out window into this one's panels.
   useBibleSyncBridge();
   useSongSyncBridge();
+  useMessageSyncBridge();
 
   useEffect(() => {
     if (!window.BSP?.display?.sendState) return;
