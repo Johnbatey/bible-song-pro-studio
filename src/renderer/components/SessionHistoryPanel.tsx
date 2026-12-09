@@ -26,7 +26,30 @@ export function SessionHistoryPanel() {
     return () => { if (typeof off === 'function') off(); };
   }, []);
 
+  /* Which session's entries are on screen. A reply for a session the operator
+     has already moved off must not replace the one they are looking at. */
+  const selectedSessionRef = useRef('');
+
   useEffect(() => { refresh(); }, []);
+
+  /* A service started, ended or renamed — from the desk, from the phone, or in
+     another window. Nothing told this panel before, so an open History kept
+     "Recording" and the old name until someone pressed refresh. */
+  useEffect(() => {
+    const off = window.BSP?.session?.onChanged?.((payload) => {
+      if (payload?.status) {
+        setStatus(payload.status);
+        setEndArmed(Boolean(payload.status.endArm?.armed));
+        if (!payload.status.active) nameDirty.current = false;
+      }
+      if (Array.isArray(payload?.sessions)) setSessions(payload.sessions);
+      const id = selectedSessionRef.current
+        || (payload?.sessions && payload.sessions[0] && payload.sessions[0].id)
+        || '';
+      if (id) void loadSession(id);
+    });
+    return () => { if (typeof off === 'function') off(); };
+  }, []);
 
   useEffect(() => {
     const live = status?.session?.name;
@@ -73,8 +96,13 @@ export function SessionHistoryPanel() {
   }
 
   async function loadSession(id: string) {
-    const data = await window.BSP?.session?.get(id).catch(() => null);
+    /* The selection moves at once and the reply is dropped if a newer one
+       arrived: picking session A then B used to leave A's entries under B's
+       label. */
     setSelectedSession(id);
+    selectedSessionRef.current = id;
+    const data = await window.BSP?.session?.get(id).catch(() => null);
+    if (selectedSessionRef.current !== id) return;
     setSessionData(data?.session || null);
   }
 

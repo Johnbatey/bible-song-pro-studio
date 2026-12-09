@@ -263,7 +263,27 @@ function endArmState() {
 function broadcastEndArm() {
   const payload = { type: 'endArm', ...endArmState() };
   if (wss) wss.clients.forEach((c) => { if (c.readyState === 1) c.send(JSON.stringify(payload)); });
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('session:end-arm', payload);
+  /* Every window, because the History dock can be popped out and its End button
+     arms the same window main owns. */
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('session:end-arm', payload);
+  }
+}
+
+/**
+ * A service starting, ending or being renamed changes what the History dock
+ * shows, and nothing told it: an open History kept "Recording" (or kept the
+ * old name) until the operator pressed refresh, and a popped-out one could not
+ * even see the phone ending the service.
+ */
+function broadcastSessionChanged() {
+  const payload = {
+    status: { ...(sessionHistory?.getStatus() || { ok: false }), endArm: endArmState() },
+    sessions: sessionHistory?.listSessions() || [],
+  };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('session:changed', payload);
+  }
 }
 
 function setEndArm(armed) {
@@ -1851,15 +1871,29 @@ const apiHandlers = {
   'POST /api/crew/messages': ({ body }) => postCrewMessage(body),
   'POST /api/crew/messages/edit': ({ body }) => editCrewFromPhone(body),
   'POST /api/crew/messages/remove': ({ body }) => removeCrewFromPhone(body),
+  /* The phone drives the same service the desk does, so what it changes is
+     broadcast the same way — a History open on the desk used to keep the old
+     state when the phone started or ended the service. */
   'POST /api/session/start': ({ body }) => {
     setEndArm(false);
-    return sessionHistory?.startSession(body?.name);
+    const result = sessionHistory?.startSession(body?.name);
+    broadcastSessionChanged();
+    return result;
   },
-  'POST /api/session/end': () => { setEndArm(false); return sessionHistory?.endSession(); },
+  'POST /api/session/end': () => {
+    setEndArm(false);
+    const result = sessionHistory?.endSession();
+    broadcastSessionChanged();
+    return result;
+  },
   /* Arming is kept in main, not in either page, so one surface's first tap is
      visible on the other before the second tap lands. */
   'POST /api/session/end/arm': ({ body }) => ({ ok: true, ...setEndArm(body?.armed !== false) }),
-  'POST /api/session/rename': ({ body }) => sessionHistory?.renameSession(body?.name),
+  'POST /api/session/rename': ({ body }) => {
+    const result = sessionHistory?.renameSession(body?.name);
+    broadcastSessionChanged();
+    return result;
+  },
   'GET /api/session/list': () => ({ ok: true, sessions: sessionHistory?.listSessions() || [] }),
   'GET /api/session/export': ({ query }) => sessionHistory?.exportSession(query?.id, query?.format || 'json'),
   'POST /api/ndi/start': () => {
@@ -3254,8 +3288,15 @@ app.whenReady().then(async () => {
     else setDisplayState({ blackout: !displayState.blackout });
   });
   globalShortcut.register('CommandOrControl+Shift+N', () => { ndiService?.start(DEFAULT_NDI_NAME); });
-  globalShortcut.register('CommandOrControl+Shift+E', () => { setEndArm(false); sessionHistory?.endSession(); });
-  globalShortcut.register('CommandOrControl+Shift+P', () => { sessionHistory?.startSession(); });
+  globalShortcut.register('CommandOrControl+Shift+E', () => {
+    setEndArm(false);
+    sessionHistory?.endSession();
+    broadcastSessionChanged();
+  });
+  globalShortcut.register('CommandOrControl+Shift+P', () => {
+    sessionHistory?.startSession();
+    broadcastSessionChanged();
+  });
   globalShortcut.register('F5', () => { if (displayWindow && !displayWindow.isDestroyed()) displayWindow.reload(); });
 
   // ── IPC ──
@@ -3734,10 +3775,27 @@ app.whenReady().then(async () => {
     return { ok: true, ...crewPairedState() };
   });
   ipcMain.handle('crew:lock', () => ({ ok: true, removed: lockCrewLink(), ...crewPairedState() }));
-  ipcMain.handle('session:start', (_, p) => sessionHistory?.startSession(p?.name));
-  ipcMain.handle('session:rename', (_, p) => sessionHistory?.renameSession(p?.name));
-  ipcMain.handle('session:armEnd', (_, p) => ({ ok: true, ...setEndArm(p?.armed !== false) }));
-  ipcMain.handle('session:end', () => { setEndArm(false); return sessionHistory?.endSession(); });
+  ipcMain.handle('session:start', (_, p) => {
+    const result = sessionHistory?.startSession(p?.name);
+    broadcastSessionChanged();
+    return result;
+  });
+  ipcMain.handle('session:rename', (_, p) => {
+    const result = sessionHistory?.renameSession(p?.name);
+    broadcastSessionChanged();
+    return result;
+  });
+  ipcMain.handle('session:armEnd', (_, p) => {
+    const result = { ok: true, ...setEndArm(p?.armed !== false) };
+    broadcastSessionChanged();
+    return result;
+  });
+  ipcMain.handle('session:end', () => {
+    setEndArm(false);
+    const result = sessionHistory?.endSession();
+    broadcastSessionChanged();
+    return result;
+  });
   ipcMain.handle('session:addEntry', (_, p) => {
     const r = sessionHistory?.addEntry(p);
     if (p?.reference) setDisplayState({ scene: { content: { text: p.text, reference: p.reference, version: p.version || 'KJV' } }, type: 'verse' });

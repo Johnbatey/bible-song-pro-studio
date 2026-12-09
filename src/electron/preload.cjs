@@ -183,6 +183,13 @@ contextBridge.exposeInMainWorld('BSP', {
     get: (id) => ipcRenderer.invoke('session:get', id),
     export: (payload) => ipcRenderer.invoke('session:export', payload),
     status: () => ipcRenderer.invoke('session:status'),
+    /* A service started, ended, was renamed, or the end-arm changed — in
+       another window, from the phone, or from a popped-out History. */
+    onChanged: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on('session:changed', handler);
+      return () => ipcRenderer.removeListener('session:changed', handler);
+    },
   },
 
   song: {
