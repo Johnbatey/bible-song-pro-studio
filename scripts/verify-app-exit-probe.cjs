@@ -52,8 +52,9 @@ global.setTimeout = function (fn, delay, ...args) {
 require('../src/electron/main.cjs');
 
 const delayMs = Number(process.env.BSP_CI_SHUTDOWN_DELAY_MS) || 4000;
-/* macOS deliberately keeps the app alive with no windows, so a local run asks
-   for the quit the Windows handler sends itself. CI never sets this. */
+/* macOS deliberately keeps the app alive with no windows, so the run asks for
+   the quit the Dock icon and Quit send there. verify-app-exit.cjs sets this on
+   macOS by itself; other platforms never need it. */
 const expectQuit = process.env.BSP_CI_SHUTDOWN_EXPECT_QUIT === '1';
 /* The Windows branch of the teardown is the one #24 broke, and a local machine
    is usually not Windows. BSP_CI_SIMULATE_WIN32=1 takes that branch here; the
@@ -63,10 +64,11 @@ const simulateWindows = process.env.BSP_CI_SIMULATE_WIN32 === '1';
 /* The leak #24 reported is not "the process outlived its window" — a stranded
    window keeps window-all-closed from firing, and the app then only leaves
    because something quit for it. Assert the real invariant: when the quit
-   starts, every window is already gone. Checked only where the app's own
-   Windows teardown runs; macOS keeps its windows on close by design. */
+   starts, every window is already gone. Checked where the app's own Windows
+   teardown runs and whenever this probe starts the quit itself, which is the
+   one case the invariant is about on every platform. */
 app.on('before-quit', () => {
-  if (!(simulateWindows || process.platform === 'win32')) return;
+  if (!(simulateWindows || process.platform === 'win32' || expectQuit)) return;
   const open = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
   if (!open.length) return;
   const described = open

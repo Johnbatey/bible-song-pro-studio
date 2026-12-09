@@ -69,9 +69,17 @@ function fail(message, output) {
       ...process.env,
       BSP_CI_SHUTDOWN_DELAY_MS: String(probeDelayMs),
       ELECTRON_ENABLE_LOGGING: '1',
-      /* Never inherit a harness value from the shell: CI must test the app's own
-         quit, not a forced one. */
-      BSP_CI_SHUTDOWN_EXPECT_QUIT: process.env.BSP_CI_SHUTDOWN_EXPECT_QUIT === '1' ? '1' : '0',
+      /* Never inherit a harness value from the shell by accident: CI must test
+         the app's own quit, not a forced one. macOS is the exception, because
+         there is no window-all-closed quit to test — the app keeps running
+         with no windows on purpose, and ends from the Dock icon or Quit, which
+         is a real quit. The probe starts that one so this check measures the
+         teardown on every platform instead of measuring the desktop. Set
+         BSP_CI_SHUTDOWN_EXPECT_QUIT=0 to watch the platform's own behaviour. */
+      BSP_CI_SHUTDOWN_EXPECT_QUIT: process.env.BSP_CI_SHUTDOWN_EXPECT_QUIT === '1'
+        || (process.platform === 'darwin' && process.env.BSP_CI_SHUTDOWN_EXPECT_QUIT !== '0')
+        ? '1'
+        : '0',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
