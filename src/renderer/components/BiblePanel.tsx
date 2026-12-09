@@ -497,6 +497,15 @@ export function BiblePanel() {
   const bgPickerRef = useRef<HTMLButtonElement>(null);
   const [isLoading, setIsLoading] = useState(false);
   const searchTimerRef = useRef<number | null>(null);
+  /* Only the newest chapter read may take the body. A click and a spoken
+     reference can both be in flight, and the slower, older reply used to land
+     last — the header showed the new chapter over the previous one's verses. */
+  const chapterLoadSeqRef = useRef(0);
+  /* Search results belong to the text in the box, not to whichever reply
+     arrives last. */
+  const searchSeqRef = useRef(0);
+  /* The scroll-to-verse retry chain: cancelled by the next jump and on close. */
+  const focusVerseTimerRef = useRef<number | null>(null);
 
   const reloadVersions = async (selectVersionId?: string) => {
     try {
@@ -873,8 +882,27 @@ export function BiblePanel() {
       setChapterVerses([]);
       return;
     }
-    const verses = await window.BSP.bible.getChapter({ versionId: selectedVersion, book: selectedBook, chapter }).catch(() => []);
+    await fetchChapter(selectedVersion, selectedBook, chapter);
+  }
+
+  /**
+   * Reads a chapter and keeps it only if it is the newest read asked for.
+   *
+   * Returns the verses it applied, or null when a newer read replaced it or
+   * the read failed. A failed read keeps the rows that are already on screen
+   * instead of blanking the dock — a chapter that went empty on one refused
+   * call never came back until the operator moved to another book.
+   */
+  async function fetchChapter(versionId: string, book: string, targetChapter: number) {
+    if (!window.BSP?.bible) return null;
+    const seq = ++chapterLoadSeqRef.current;
+    const verses = await window.BSP.bible
+      .getChapter({ versionId, book, chapter: targetChapter })
+      .catch(() => null);
+    if (seq !== chapterLoadSeqRef.current) return null;
+    if (!verses) return null;
     setChapterVerses(verses);
+    return verses;
   }
 
   /** Every verse a parsed reference covers, across the chapters a range spans. */
@@ -899,6 +927,7 @@ export function BiblePanel() {
 
   async function runSearch(nextQuery = query) {
     if (!window.BSP?.bible) return [];
+    const seq = ++searchSeqRef.current;
     setIsLoading(true);
     const found = await window.BSP.bible.search({
       versionId: selectedVersion,
@@ -906,6 +935,8 @@ export function BiblePanel() {
       limit: 200,
       book: '',
     }).catch(() => []);
+    /* A slow reply for "joh" must not replace the list under "john 3". */
+    if (seq !== searchSeqRef.current) return found;
     setResults(found);
     setIsLoading(false);
     return found;
@@ -1018,13 +1049,30 @@ export function BiblePanel() {
      of the right chapter instead of on the verse; asking again until the row is
      there lands it on the verse. */
   function focusVerseRow(reference: string, attempt = 0) {
+    /* The newest jump cancels the older one's chain: two moves in a row used to
+       leave both scrolling, with the older one able to settle last. */
+    if (focusVerseTimerRef.current) {
+      window.clearTimeout(focusVerseTimerRef.current);
+      focusVerseTimerRef.current = null;
+    }
     const row = verseRefs.current[reference];
     if (row) {
       row.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (attempt < 12) window.setTimeout(() => focusVerseRow(reference, attempt + 1), 60);
+    if (attempt >= 12) return;
+    focusVerseTimerRef.current = window.setTimeout(() => {
+      focusVerseTimerRef.current = null;
+      focusVerseRow(reference, attempt + 1);
+    }, 60);
   }
+
+  /* A row can still be pending when the dock closes; its timer belongs to the
+     closed panel. */
+  useEffect(() => () => {
+    if (focusVerseTimerRef.current) window.clearTimeout(focusVerseTimerRef.current);
+    focusVerseTimerRef.current = null;
+  }, []);
 
   /* Sync from Live Scripture: when a best match / verse is detected or displayed,
      load that book and chapter in the Bible window and focus/highlight the verse */
@@ -1047,7 +1095,12 @@ export function BiblePanel() {
         });
 
       const bookName = matched ? matched.name : rawBook;
-      const targetVersion = detail.version || selectedVersion;
+      /* The chapter is read in the version the move names, so the dock has to
+         say so too — otherwise the body was the detected translation under a
+         pill that named the operator's, and the next load flipped it back. */
+      const knownVersion = detail.version && versions.some((v) => v.id === detail.version);
+      const targetVersion = knownVersion ? (detail.version as string) : selectedVersion;
+      if (targetVersion !== selectedVersion) setSelectedVersion(targetVersion);
 
       /* A detection follows the live verse, and it used to take the search box
          with it: every hit reset the panel to the detected chapter, so a
@@ -1066,13 +1119,13 @@ export function BiblePanel() {
       setShowGridPicker(false);
 
       if (window.BSP?.bible) {
-        const verses = await window.BSP.bible.getChapter({
-          versionId: targetVersion,
-          book: bookName,
-          chapter: detail.chapter,
-        }).catch(() => []);
-        setChapterVerses(verses);
-        const vNum = detail.verse != null ? detail.verse : (verses.length > 0 ? verses[0].verse : null);
+        /* The same guarded read the effect uses, so a move made either way
+           obeys one rule: the newest wins. It may return null when the
+           chapter change has already started a newer read of its own; the
+           highlight and the scroll still belong to this move, and the retry
+           chain waits for the rows. */
+        const verses = await fetchChapter(targetVersion, bookName, detail.chapter);
+        const vNum = detail.verse != null ? detail.verse : (verses && verses.length > 0 ? verses[0].verse : null);
         if (vNum != null) {
           setHighlightedVerse(vNum);
           setSelectedVerseNumbers([vNum]);
@@ -1083,7 +1136,7 @@ export function BiblePanel() {
 
     window.addEventListener('bsp:sync-bible', handleSync);
     return () => window.removeEventListener('bsp:sync-bible', handleSync);
-  }, [bookOptions, selectedVersion]);
+  }, [bookOptions, selectedVersion, versions]);
 
   function bibleSceneId(verse: BibleVerse, isDual = dualVersion, secVer = secondaryVersion, layout = dualLayout) {
     return isDual
