@@ -34,6 +34,7 @@
     "verify:live-scripture-latency": "node scripts/verify-live-scripture-latency.cjs",
     "verify:live-play-latency": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-live-play-latency.cjs",
     "verify:local-models": "node scripts/verify-local-models.cjs",
+    "verify:parakeet": "node scripts/verify-parakeet.cjs",
     "bench:asr": "node scripts/asr-bench.cjs",
     "bench:asr:baseline": "node scripts/asr-bench.cjs --save=baseline",
     "make:asr-fixtures": "node scripts/make-asr-bench-fixtures.cjs",
@@ -135,6 +136,7 @@
     "asarUnpack": [
       "**/node_modules/koffi/**/*",
       "**/node_modules/@koromix/**/*",
+      "**/node_modules/sherpa-onnx*/**/*",
       "**/node_modules/sharp/**/*",
       "**/node_modules/@img/**/*"
     ],
@@ -254,7 +256,8 @@
     "@koromix/koffi-darwin-arm64": "3.1.2",
     "@koromix/koffi-darwin-x64": "3.1.2",
     "@koromix/koffi-linux-x64": "3.1.2",
-    "@koromix/koffi-win32-x64": "3.1.2"
+    "@koromix/koffi-win32-x64": "3.1.2",
+    "sherpa-onnx-node": "2.0.3"
   },
   "devDependencies": {
     "@electron/notarize": "^3.1.1",

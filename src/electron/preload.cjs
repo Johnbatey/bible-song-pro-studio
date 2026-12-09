@@ -139,8 +139,6 @@ contextBridge.exposeInMainWorld('BSP', {
 
   verse: {
     detect: (payload) => ipcRenderer.invoke('verse:detect', payload),
-    matcherStatus: () => ipcRenderer.invoke('verse:matcherStatus'),
-    buildEmbeddings: () => ipcRenderer.invoke('verse:buildEmbeddings'),
   },
 
   /* No `audio` bridge — see main.cjs. Microphones are enumerated in the
@@ -153,6 +151,9 @@ contextBridge.exposeInMainWorld('BSP', {
     dispose: (payload) => ipcRenderer.invoke('ai:dispose', payload),
     setEngine: (engine) => ipcRenderer.invoke('ai:setEngine', engine),
     setLocalModel: (model) => ipcRenderer.invoke('ai:setLocalModel', model),
+    /* Parakeet is 640 MB of its own, so downloading it is a button, not a
+       side effect of choosing it. Progress is read from ai.status(). */
+    downloadParakeet: () => ipcRenderer.invoke('ai:downloadParakeet'),
   },
 
   ndi: {

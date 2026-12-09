@@ -4,7 +4,7 @@ import { AppleToggle } from './AppleToggle';
 import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './UpdatePrompt';
 import { RemoteQrCode } from './RemoteQrCode';
 import { CrewPairingDetails } from './CrewPairingDetails';
-import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
+import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, TranscriptionStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
 import { BackupSystem } from './settings/BackupSystem';
 import { createDefaultTheme } from '../utils/defaultTheme';
 import { useI18n } from '../../i18n/useI18n';
@@ -305,26 +305,39 @@ export function SettingsModal() {
     );
   };
 
-  /* The on-device recogniser. `aiStatus` here is the ONNX engine's own slice of
-     the transcription service's status, which is the half this row is about —
-     the MLX path has no model choice to offer. */
+  /* The on-device recognisers, from whichever runtime runs them. `ai` is the
+     whole status so the list can hold both the transformer catalogue and
+     Parakeet; `aiStatus` is the transformer engine's slice the download button
+     still reads its progress from. */
+  const [ai, setAi] = useState<TranscriptionStatus | null>(null);
   const [aiStatus, setAiStatus] = useState<LocalModelStatus | null>(null);
   const [localBusy, setLocalBusy] = useState(false);
-  const localModels = aiStatus?.models || [];
-  const localModel = localModels.find((m) => m.key === aiStatus?.modelKey) || null;
+  const localModels = ai?.catalogue || aiStatus?.models || [];
+  const parakeetKey = 'parakeet-tdt-0.6b-v3';
+  const selectedKey = ai?.activeEngine === 'parakeet' ? parakeetKey : (aiStatus?.modelKey || '');
+  const localModel = localModels.find((m) => m.key === selectedKey)
+    || localModels.find((m) => m.key === aiStatus?.modelKey)
+    || null;
 
   const refreshAiStatus = useCallback(async () => {
     const status = await window.BSP?.ai?.status?.().catch(() => null);
+    if (status) setAi(status as TranscriptionStatus);
     if (status?.engines?.onnx) setAiStatus(status.engines.onnx as LocalModelStatus);
   }, []);
 
   useEffect(() => { refreshAiStatus(); }, [refreshAiStatus]);
 
   const selectLocalModel = useCallback(async (key: string) => {
-    await window.BSP?.ai?.setLocalModel?.(key).catch(() => null);
-    await saveSettings({ sttLocalModel: key });
+    if (key === parakeetKey) {
+      const result = await window.BSP?.ai?.setEngine?.('parakeet').catch(() => null);
+      if (result?.ok) await saveSettings({ sttLocalEngine: 'parakeet' });
+    } else {
+      await window.BSP?.ai?.setEngine?.('onnx').catch(() => null);
+      await window.BSP?.ai?.setLocalModel?.(key).catch(() => null);
+      await saveSettings({ sttLocalModel: key, sttLocalEngine: 'onnx' });
+    }
     await refreshAiStatus();
-  }, [refreshAiStatus]);
+  }, [refreshAiStatus, saveSettings]);
 
   const handleSelectSttEngine = async (nextEngine: 'deepgram' | 'local') => {
     await saveSettings({ sttEngine: nextEngine });
@@ -333,6 +346,10 @@ export function SettingsModal() {
     if (nextEngine === 'local') {
       const localModelKey = settings?.sttLocalModel || aiStatus?.modelKey || 'moonshine-base';
       await window.BSP?.ai?.setLocalModel?.(localModelKey).catch(() => {});
+      /* Back to the transformer catalogue unless the operator picks Parakeet
+         again: a stale 'parakeet' here would silently change what the
+         cloud/local buttons mean. */
+      await window.BSP?.ai?.setEngine?.(settings?.sttLocalEngine === 'parakeet' ? 'parakeet' : 'onnx').catch(() => {});
       await refreshAiStatus();
     }
   };
@@ -342,16 +359,30 @@ export function SettingsModal() {
      while it runs is how the percentage gets out — the progress arrives on a
      callback inside the main process, not as an IPC event. */
   const downloadLocalModel = useCallback(async () => {
+    /* Parakeet is a 640 MB fetch from the sherpa-onnx release page, not a
+       Hugging Face repo, so it has its own path and its own warning. */
+    if (localModel?.engine === 'parakeet') {
+      const accepted = window.confirm(
+        'Download Parakeet TDT 0.6B v3?\n\n'
+        + 'About 465 MB to download and 640 MB on disk. It is downloaded once, then runs fully offline.\n\n'
+        + 'Licence: CC-BY-4.0 (NVIDIA).',
+      );
+      if (!accepted) return;
+    }
     setLocalBusy(true);
     const poll = window.setInterval(refreshAiStatus, 700);
     try {
-      await window.BSP?.ai?.warmup?.({ engine: 'onnx' }).catch(() => null);
+      if (localModel?.engine === 'parakeet') {
+        await window.BSP?.ai?.downloadParakeet?.().catch(() => null);
+      } else {
+        await window.BSP?.ai?.warmup?.({ engine: 'onnx' }).catch(() => null);
+      }
     } finally {
       window.clearInterval(poll);
       await refreshAiStatus();
       setLocalBusy(false);
     }
-  }, [refreshAiStatus]);
+  }, [refreshAiStatus, localModel]);
 
   // Feedback form state
   const [feedbackType, setFeedbackType] = useState<'bug' | 'feature'>('bug');
@@ -1001,18 +1032,43 @@ export function SettingsModal() {
                       </div>
                       <select
                         style={modalStyles.selectInput}
-                        value={localModel?.key || ''}
+                        value={selectedKey}
                         onChange={(e) => selectLocalModel(e.target.value)}
                         disabled={localBusy}
                       >
                         {localModels.map((model) => (
                           <option key={model.key} value={model.key}>
-                            {model.label} {model.approxSize ? `(~${model.approxSize})` : ''}
+                            {model.label} {model.approxSize ? ` (~${model.approxSize})` : ''}
+                            {model.licence ? ` · ${model.licence}` : ''}
                             {model.downloaded ? t('settings.audio.onThisComputer') : ''}
                           </option>
                         ))}
                       </select>
                     </div>
+
+                    {localModel && (
+                      <div style={{ ...modalStyles.rowSub, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        <span>{localModel.languages || 'English'}</span>
+                        <span>·</span>
+                        <span>{localModel.licence || 'MIT'}</span>
+                        {localModel.approxSize && (<><span>·</span><span>{localModel.approxSize}</span></>)}
+                        {localModel.sizeWarning && (
+                          <span style={{ color: 'var(--tally-warn, #d8a03a)' }}>
+                            Large download: it must finish before this model is used.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* A chosen engine that failed falls back to the default.
+                        Saying so here is the difference between "the mic is
+                        broken" and "the 640 MB model did not load". */}
+                    {ai?.lastFallback && (
+                      <div style={{ ...modalStyles.rowSub, color: 'var(--tally-fault)' }}>
+                        {ai.lastFallback.from === 'parakeet' ? 'Parakeet' : ai.lastFallback.from}
+                        {` could not run, so transcription fell back to ${aiStatus?.modelLabel || 'the default model'}: ${ai.lastFallback.reason}`}
+                      </div>
+                    )}
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <button
@@ -1021,19 +1077,34 @@ export function SettingsModal() {
                         disabled={localBusy || aiStatus?.ready}
                       >
                         {localBusy
-                          ? aiStatus?.warmupState === 'downloading'
-                            ? t('settings.audio.downloading', {
-                                progress: aiStatus?.downloadProgress ?? 0,
-                                size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
-                              })
-                            : t('settings.audio.preparing')
-                          : aiStatus?.ready
-                          ? t('settings.audio.ready')
-                          : localModel?.downloaded
-                          ? t('settings.audio.loadModel')
-                          : t('settings.audio.downloadModel', {
-                              size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
-                            })}
+                          ? (localModel?.engine === 'parakeet'
+                              ? (ai?.parakeetDownload?.phase === 'unpacking'
+                                  ? t('settings.audio.preparing')
+                                  : t('settings.audio.downloading', {
+                                      progress: ai?.parakeetDownload?.total
+                                        ? Math.round((ai.parakeetDownload.received / ai.parakeetDownload.total) * 100)
+                                        : 0,
+                                      size: ' (~640 MB)',
+                                    }))
+                              : aiStatus?.warmupState === 'downloading'
+                                ? t('settings.audio.downloading', {
+                                    progress: aiStatus?.downloadProgress ?? 0,
+                                    size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
+                                  })
+                                : t('settings.audio.preparing'))
+                          : (localModel?.engine === 'parakeet'
+                              ? (ai?.engines?.parakeet?.ready
+                                  ? t('settings.audio.ready')
+                                  : localModel?.downloaded
+                                  ? t('settings.audio.loadModel')
+                                  : t('settings.audio.downloadModel', { size: ' (~640 MB)' }))
+                              : aiStatus?.ready
+                              ? t('settings.audio.ready')
+                              : localModel?.downloaded
+                              ? t('settings.audio.loadModel')
+                              : t('settings.audio.downloadModel', {
+                                  size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
+                                }))}
                       </button>
                       <span
                         style={{

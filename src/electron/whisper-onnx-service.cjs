@@ -46,6 +46,17 @@ let transformers = null;
  * No download sizes here on purpose. The real figures depend on which weight
  * files the runtime picks for the dtype it settles on, and a number printed in
  * the UI that disagrees with the progress bar is worse than no number.
+ *
+ * What is NOT here, and why: Moonshine Streaming Small and Medium.
+ *
+ * Those models are real (moonshine-ai/moonshine-streaming, MIT), but they are
+ * not usable by this runtime. The streaming checkpoints are a five-graph
+ * pipeline — frontend, encoder, adapter, cross_kv, decoder_kv — and
+ * transformers.js has no `moonshine_streaming` implementation to load them:
+ * there is no `onnx-community` export of them, and pointing this catalogue at
+ * the safetensors repo downloads half a gigabyte to fail at the architecture
+ * lookup. Listing them here would be the same empty promise the mlx engine was.
+ * See docs/asr-engines.md for the probe and the decision.
  */
 const MODELS = [
   {
@@ -56,6 +67,8 @@ const MODELS = [
     note: 'The recommended default. Built for live speech with superior accuracy on names and citations.',
     family: 'moonshine',
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'English',
   },
   {
     key: 'moonshine-tiny',
@@ -65,6 +78,8 @@ const MODELS = [
     note: 'Built for live speech — ultra fast response time with a lightweight footprint.',
     family: 'moonshine',
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'English',
   },
   {
     key: 'whisper-tiny-en',
@@ -75,6 +90,8 @@ const MODELS = [
     family: 'whisper',
     multilingual: false,
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'English',
   },
   {
     key: 'whisper-tiny-multi',
@@ -85,6 +102,8 @@ const MODELS = [
     family: 'whisper',
     multilingual: true,
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'multilingual',
   },
   {
     key: 'whisper-base-multi',
@@ -95,6 +114,8 @@ const MODELS = [
     family: 'whisper',
     multilingual: true,
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'multilingual',
   },
 ];
 
@@ -344,6 +365,8 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
         approxSize: m.approxSize,
         family: m.family,
         multilingual: Boolean(m.multilingual),
+        licence: m.licence || '',
+        languages: m.languages || '',
         downloaded: isCached(m),
       })),
     };

@@ -118,6 +118,30 @@ async function main() {
     catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
   }
 
+  /* ------------------------------------------------- every new model is real
+     Parakeet is a separate runtime and a separate release asset, so the
+     catalogue check for it is about the constants the downloader uses: a URL
+     that is the sherpa-onnx release, a size that matches the archive, and the
+     licence the model actually carries. */
+  console.log('\nParakeet, the model this release adds:');
+  const { PARAKEET_DOWNLOAD, MODEL_DIR_NAME } = require(path.join(ROOT, 'src/electron/parakeet-service.cjs'));
+  const parakeet = [
+    ['the download is the sherpa-onnx release asset',
+      () => assert.match(PARAKEET_DOWNLOAD.url, /^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\/asr-models\/sherpa-onnx-nemo-parakeet-tdt-0\.6b-v3-int8\.tar\.bz2$/)],
+    ['the stated size is the published archive (487 211 443 bytes)',
+      () => assert.equal(PARAKEET_DOWNLOAD.archiveBytes, 487211443)],
+    ['the licence is the one NVIDIA publishes',
+      () => assert.equal(PARAKEET_DOWNLOAD.licence, 'CC-BY-4.0')],
+    ['the attribution names NVIDIA and rides with the app',
+      () => assert.match(PARAKEET_DOWNLOAD.attribution, /NVIDIA Parakeet TDT 0\.6B v3 \(CC-BY-4\.0\)/)],
+    ['it installs into a folder of its own under userData/models',
+      () => assert.equal(MODEL_DIR_NAME, 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8')],
+  ];
+  for (const [name, run] of parakeet) {
+    try { run(); console.log(`  ✓ ${name}`); }
+    catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
+  }
+
   /* The catalogue's own invariants, which need no network. */
   const keys = LOCAL_MODELS.map((m) => m.key);
   const duplicates = keys.filter((k, i) => keys.indexOf(k) !== i);

@@ -3224,6 +3224,10 @@ app.whenReady().then(async () => {
      build) is refused by setModel and simply leaves the default standing. */
   const savedLocalModel = settingsService.get('sttLocalModel');
   if (savedLocalModel) transcriptionService.setLocalModel(savedLocalModel);
+  /* Which runtime the operator picked. A Parakeet that has since been deleted
+     is refused here, which leaves the service on the catalogue default. */
+  const savedLocalEngine = settingsService.get('sttLocalEngine');
+  if (savedLocalEngine && savedLocalEngine !== 'onnx') transcriptionService.setActiveEngine(savedLocalEngine);
   obsService = createObsService({
     emit: (event) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('obs:event', event);
@@ -3690,7 +3694,6 @@ app.whenReady().then(async () => {
   ipcMain.handle('verse:detect', (_, p) => verseDetectionService.detect(p?.text, p?.options || {}));
   ipcMain.handle('verse:warmIndex', (_, p) => verseDetectionService.warmIndex(p?.versionId || 'KJV'));
   ipcMain.handle('verse:indexStatus', () => verseDetectionService.indexStatus());
-
   /* The renderer's own Strong's tagging, asked over IPC. The word table the
      desk tags with lives in the renderer, and a second copy up here is exactly
      how the phone came to show numbers the desk disagreed with. */
@@ -3707,7 +3710,15 @@ app.whenReady().then(async () => {
   ipcMain.handle('ai:warmup', (_, p) => transcriptionService.warmup(p));
   ipcMain.handle('ai:transcribe', (_, p) => transcriptionService.transcribe(p));
   ipcMain.handle('ai:dispose', (_, p) => transcriptionService.dispose(p));
-  ipcMain.handle('ai:setEngine', (_, e) => transcriptionService.setActiveEngine(e));
+  /* 'local' is what the dock's own buttons send (the cloud/local pair), and it
+     means the transformer catalogue — the same thing as 'onnx'. */
+  ipcMain.handle('ai:setEngine', (_, e) => {
+    const name = e === 'local' ? 'onnx' : e;
+    const result = transcriptionService.setActiveEngine(name);
+    if (result?.ok) settingsService?.set({ sttLocalEngine: name });
+    return result;
+  });
+  ipcMain.handle('ai:downloadParakeet', () => transcriptionService.downloadParakeet());
   /* Remember the pick. The weights are a download, so a choice that did not
      survive a restart would cost the operator the fetch again. */
   ipcMain.handle('ai:setLocalModel', (_, m) => {

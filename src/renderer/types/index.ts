@@ -503,6 +503,8 @@ export interface AppSettings {
   sttEngine: 'deepgram' | 'local';
   /** Which on-device recogniser runs. Empty means the service's own default. */
   sttLocalModel: string;
+  /** Which on-device runtime runs it. */
+  sttLocalEngine?: 'onnx' | 'parakeet';
   /** The preacher's language. Only a multilingual model can honour it. */
   sermonLanguage: SermonLanguage;
   obsUrl: string;
@@ -530,6 +532,7 @@ export interface AppSettingsPatch {
   deepgramLanguage: string;
   sttEngine: 'deepgram' | 'local';
   sttLocalModel: string;
+  sttLocalEngine?: 'onnx' | 'parakeet';
   sermonLanguage: SermonLanguage;
   obsUrl: string;
   obsPassword: string;
@@ -766,7 +769,7 @@ export interface AudioMeterState {
 export interface LiveScriptureState {
   isActive: boolean;
   detectionMode: 'bible' | 'song';
-  provider: 'webspeech' | 'deepgram' | 'local' | 'mlx-whisper';
+  provider: 'webspeech' | 'deepgram' | 'local';
   selectedInputId: string;
   transcript: string;
   bestHit: BibleSearchResult | null;
@@ -793,7 +796,6 @@ export interface LiveScriptureState {
   allowParaphrase?: boolean;
   requestedVersion: string | null;
   meter: AudioMeterState;
-  mlxStatus?: any;
 }
 
 export interface AIProvider {
@@ -1021,6 +1023,10 @@ declare global {
 
       verse: {
         detect: (payload: { text: string; options?: { versionId?: string; modes?: string[]; limit?: number; minConfidence?: number; isFinal?: boolean } }) => Promise<VerseDetectionResult>;
+        /** Whether the embedding half of the matcher is available. */
+        matcherStatus: () => Promise<{ ok: boolean; ready: boolean; reason: string; lastQueryMs?: number }>;
+        /** Builds the verse vectors once; later launches read the file. */
+        buildEmbeddings: () => Promise<{ ok: boolean; count?: number; ms?: number; error?: string }>;
       };
       ai: {
         // Unified API
@@ -1030,11 +1036,8 @@ declare global {
         dispose: (payload?: any) => Promise<any>;
         setEngine: (engine: string) => Promise<any>;
         setLocalModel: (model: string) => Promise<any>;
-        // Backward-compatible aliases
-        getMlxWhisperStatus: () => Promise<any>;
-        warmupMlxWhisper: (payload?: any) => Promise<any>;
-        transcribeMlxWhisper: (payload?: any) => Promise<any>;
-        disposeMlxWhisper: () => Promise<any>;
+        /** Fetches Parakeet's 640 MB archive, unpacks it, then reports progress. */
+        downloadParakeet: () => Promise<{ ok: boolean; error?: string; ms?: number; bytes?: number }>;
       };
       ndi: {
         start: (payload?: { name?: string; fps?: number; width?: number; height?: number }) => Promise<{ ok: boolean; error?: string; source?: string; status?: NdiStatus }>;
@@ -1290,7 +1293,15 @@ export interface LocalModelChoice {
   label: string;
   note: string;
   approxSize?: string;
-  family: 'whisper' | 'moonshine';
+  family?: 'whisper' | 'moonshine';
+  /** Which on-device runtime runs it: the transformer catalogue or Parakeet. */
+  engine?: 'onnx' | 'parakeet';
+  /** SPDX-style licence name, shown beside the choice. */
+  licence?: string;
+  /** 'English' or the number of languages the model hears. */
+  languages?: string;
+  /** Big enough that the download needs a warning before it starts. */
+  sizeWarning?: boolean;
   /** Understands more than English, so the sermon language means something. */
   multilingual: boolean;
   /** Already on this computer, so switching to it needs no internet. */
@@ -1321,19 +1332,34 @@ export interface LocalModelStatus {
 
 export interface TranscriptionStatus {
   ok: boolean;
-  activeEngine: string;
+  activeEngine: 'onnx' | 'parakeet';
   platform: { os: string; arch: string; isAppleSilicon: boolean };
   engines: {
     onnx: LocalModelStatus;
-    mlx: {
+    parakeet: {
       ok: boolean;
       name: string;
+      provider: string;
+      label: string;
+      modelId: string;
+      downloaded: boolean;
       available: boolean;
       ready: boolean;
       warmupState: string;
+      modelDir: string;
+      loadMs: number;
       lastError: string;
+      licence: string;
+      attribution: string;
+      languages: number;
     };
   };
+  /** Everything an operator can pick, whichever runtime runs it. */
+  catalogue?: LocalModelChoice[];
+  /** Bytes of Parakeet's 640 MB archive that have arrived. */
+  parakeetDownload?: { phase: string; received: number; total: number; error: string };
+  /** Set when a chosen engine failed and the default took over. */
+  lastFallback?: { from: string; reason: string } | null;
 }
 
 export interface TranscriptionSegment {
