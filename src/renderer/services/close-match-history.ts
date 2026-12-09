@@ -73,6 +73,16 @@ export function rememberCloseMatch(list: CloseMatch[], row: CloseMatch, cap: num
   return [row, ...kept].slice(0, limit);
 }
 
+/**
+ * What the column's badge counts: every row it shows.
+ *
+ * The first suggestion is the best match, which has its own panel, so it is
+ * not a row here. The history rows are rows here, so they are counted.
+ */
+export function closeMatchColumnCount(historyCount: number, suggestionCount: number): number {
+  return Math.max(0, historyCount) + Math.max(0, suggestionCount - 1);
+}
+
 /** How long ago a row was seen, in the shortest form that is still clear. */
 export function closeMatchAge(seenAt: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - seenAt) / 1000));

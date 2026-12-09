@@ -4,7 +4,7 @@ import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHan
 import { createLiveAudioPump } from '../services/live-audio-pump';
 import { passOutcome } from '../services/live-pass';
 import { createDetectionGate } from '../services/detection-gate';
-import { handoffOnReplacement, rememberCloseMatch, type BestSlot, type CloseMatch } from '../services/close-match-history';
+import { closeMatchColumnCount, handoffOnReplacement, rememberCloseMatch, type BestSlot, type CloseMatch } from '../services/close-match-history';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
 import { useSpeechModels } from '../hooks/useSpeechModels';
 import { requestBibleSync } from '../utils/bible-sync';
@@ -17,6 +17,7 @@ import { AppleToggle } from './AppleToggle';
 import { PanelSplitter } from './PanelSplitter';
 import { SongDeck } from './song/SongDeck';
 import { CloseMatchHistory } from './CloseMatchHistory';
+import { MatchRow } from './MatchRow';
 import { AudioDspPopover } from './AudioDspPopover';
 import { useBarPosition, MoveBarButton } from '../hooks/useBarPosition';
 import { detectSongs, type SongDetection } from '../utils/song-detection';
@@ -1952,49 +1953,44 @@ export function LiveScripturePanel() {
           <Block
             title={t('live.closeMatch')}
             style={styles.indexColumn}
-            tools={<span style={styles.countBadge}>{Math.max(0, live.suggestions.length - 1)} matches</span>}
+            tools={<span style={styles.countBadge}>{closeMatchColumnCount(closeMatches.length, live.suggestions.length)} matches</span>}
             bodyStyle={{ display: 'flex', flexDirection: 'column' }}
           >
-            <CloseMatchHistory
-              rows={closeMatches}
-              now={clockMs}
-              onPick={(row) => sendHit(
-                { reference: row.reference, text: row.text, book: row.book, chapter: row.chapter, verse: row.verse, version: row.version },
-                { goLive: true, confidence: row.score ?? undefined, sourceMode: row.mode ?? undefined },
-              )}
-            />
-            {live.suggestions.length > 1 ? (
-              <div style={styles.suggestions}>
-                {live.suggestions.slice(1).map((hit, index) => {
-                  const detection = rankedDetections[index + 1];
-                  const confidence = detection?.confidence;
-                  const effectiveDisplayVersion = (version === 'follow_bible' || !version) ? (currentBibleVersion?.abbreviation || 'KJV') : version;
-                  return (
-                    <button key={`${hit.reference}-${index}`} style={styles.suggestionCard} onClick={() => sendHit(hit, { goLive: true, confidence: detection?.confidence, sourceMode: detection?.mode })}>
-                      <div style={styles.candidateTopRow}>
-                        <span style={styles.rankBadge}>#{index + 2}</span>
-                        <strong style={styles.suggestionReference}>{hit.reference}</strong>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto', flexShrink: 0 }}>
-                          {confidence != null && <span style={styles.candidateConfidence}>{confidencePercent(confidence)}%</span>}
-                          <span style={styles.abbrevBadge}>{formatMatchModeAbbrev(detection?.mode || 'search')}</span>
-                          <span style={styles.candidateVersionBadge}>{hit.version || effectiveDisplayVersion}</span>
-                        </div>
-                      </div>
-                      <span style={styles.suggestionText}>
-                        {hit.text || detection?.text || 'Verse content is unavailable for this Bible version.'}
-                      </span>
-                      {confidence != null && (
-                        <span style={styles.confidenceTrack}>
-                          <span style={{ ...styles.confidenceFill, width: `${Math.max(4, Math.min(100, confidence * 100))}%` }} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : closeMatches.length === 0 ? (
-              <div style={styles.placeholder}>Close matches will be indexed here as words arrive.</div>
-            ) : null}
+            {/* One list, one scroll: the rows seen earlier first, then the ones
+                this window ranks now, all the same width so the verse text is
+                read the same way in both. */}
+            <div style={styles.matchList} data-testid="close-match-list">
+              <CloseMatchHistory
+                rows={closeMatches}
+                now={clockMs}
+                onPick={(row) => sendHit(
+                  { reference: row.reference, text: row.text, book: row.book, chapter: row.chapter, verse: row.verse, version: row.version },
+                  { goLive: true, confidence: row.score ?? undefined, sourceMode: row.mode ?? undefined },
+                )}
+              />
+              {live.suggestions.length > 1 ? (
+                <>
+                  <div style={styles.heading}>Matching now</div>
+                  {live.suggestions.slice(1).map((hit, index) => {
+                    const detection = rankedDetections[index + 1];
+                    const effectiveDisplayVersion = (version === 'follow_bible' || !version) ? (currentBibleVersion?.abbreviation || 'KJV') : version;
+                    return (
+                      <MatchRow
+                        key={`${hit.reference}-${index}`}
+                        reference={hit.reference}
+                        text={hit.text || detection?.text || 'Verse content is unavailable for this Bible version.'}
+                        score={detection?.confidence ?? null}
+                        version={hit.version || effectiveDisplayVersion}
+                        onPick={() => sendHit(hit, { goLive: true, confidence: detection?.confidence, sourceMode: detection?.mode })}
+                        testId={`candidate-${hit.reference}`}
+                      />
+                    );
+                  })}
+                </>
+              ) : closeMatches.length === 0 ? (
+                <div style={styles.placeholder}>Close matches will be indexed here as words arrive.</div>
+              ) : null}
+            </div>
           </Block>
         </div>
       )}
@@ -2020,24 +2016,6 @@ function formatMatchMode(mode: string) {
     search: 'Text search',
   };
   return labels[mode] || mode.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function formatMatchModeAbbrev(mode: string) {
-  const abbrevs: Record<string, string> = {
-    direct: 'REF',
-    'direct-reference': 'REF',
-    'spoken-reference': 'REF',
-    'phonetic-reference': 'REF',
-    'context-verse-reference': 'CTX',
-    contextual: 'CTX',
-    verbatim: 'VQ',
-    'quoted-verse-exact': 'VQ',
-    'quoted-verse-interim': 'VQ',
-    'quoted-verse-bm25': 'KM',
-    semantic: 'SM',
-    search: 'KM',
-  };
-  return abbrevs[mode] || 'MATCH';
 }
 
 function classifyProjectionMode(mode: string): 'direct' | 'quoted' | 'semantic' | 'none' {
@@ -2196,17 +2174,8 @@ const styles: Record<string, React.CSSProperties> = {
   metricLabel: { color: 'var(--text-dim)', ...type.label, fontWeight: fontWeight.regular },
   metricValue: { color: 'var(--text-primary)', ...type.caption, ...numeric, fontWeight: fontWeight.semibold },
   placeholder: { color: 'var(--text-dim)', ...type.secondary, padding: 18, textAlign: 'center' },
-  suggestions: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', scrollbarGutter: 'stable', paddingRight: 4, alignContent: 'start', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 },
-  suggestionCard: { minWidth: 0, border: '1px solid var(--border-primary)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', borderRadius: 6, padding: '10px 11px', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 7, cursor: 'pointer', fontFamily: 'var(--font-ui)', overflow: 'hidden' },
-  candidateTopRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%' },
-  rankBadge: { ...type.caption, ...numeric, color: 'var(--text-dim)' },
-  suggestionReference: { ...type.secondary, fontWeight: fontWeight.semibold, color: 'var(--accent)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  suggestionText: { ...type.secondary, color: 'var(--text-primary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4, fontSize: 12, marginTop: 2 },
-  candidateConfidence: { color: 'var(--green)', ...type.caption, ...numeric, fontWeight: fontWeight.bold },
-  abbrevBadge: { fontSize: 9, fontWeight: 700, color: 'var(--text-dim)', background: 'var(--chrome-control)', border: '1px solid var(--border-primary)', padding: '1px 4px', borderRadius: 3, letterSpacing: '0.04em' },
-  candidateVersionBadge: { fontSize: 9, fontWeight: 600, color: 'var(--text-secondary)', background: 'var(--chrome-control)', border: '1px solid var(--border-primary)', padding: '1px 4px', borderRadius: 3, letterSpacing: '0.04em' },
-  confidenceTrack: { display: 'block', height: 3, borderRadius: 999, background: 'var(--bg-elevated)', overflow: 'hidden' },
-  confidenceFill: { display: 'block', height: '100%', borderRadius: 999, background: 'linear-gradient(90deg,var(--blue),var(--green))' },
+  matchList: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', scrollbarGutter: 'stable', paddingRight: 4, display: 'flex', flexDirection: 'column', gap: 6 },
+  heading: { fontSize: 10, fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'var(--text-dim)', padding: '2px 2px 0' },
   notice: { flex: '0 0 auto', ...type.caption, color: 'var(--text-dim)', background: 'var(--bsp-raised)', border: '1px solid var(--border-primary)', borderRadius: 'var(--block-radius)', padding: '8px 10px' },
   noticeFault: { flex: '0 0 auto', ...type.caption, color: 'var(--tally-fault)', background: 'rgba(239, 68, 68, 0.10)', border: '1px solid rgba(239, 68, 68, 0.28)', borderRadius: 'var(--block-radius)', padding: '8px 10px' },
 };

@@ -3,12 +3,14 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import {
   CLOSE_MATCH_CAP,
   closeMatchAge,
+  closeMatchColumnCount,
   handoffOnReplacement,
   rememberCloseMatch,
   type BestSlot,
   type CloseMatch,
 } from '../../src/renderer/services/close-match-history';
 import { CloseMatchHistory } from '../../src/renderer/components/CloseMatchHistory';
+import { MatchRow } from '../../src/renderer/components/MatchRow';
 
 /*
  * When a paraphrase loses the best slot the next one takes its place, and
@@ -91,6 +93,14 @@ describe('Close Match history', () => {
     expect(list[0].reference).toBe('Psalms 23:1');
   });
 
+  it('counts every row the column shows, and not the best match', () => {
+    /* Three verses seen earlier and six detections: the best match has its own
+       panel, so the column holds three plus five. */
+    expect(closeMatchColumnCount(3, 6)).toBe(8);
+    expect(closeMatchColumnCount(0, 1)).toBe(0);
+    expect(closeMatchColumnCount(2, 0)).toBe(2);
+  });
+
   it('says how long ago a row was seen', () => {
     expect(closeMatchAge(1_000, 1_500)).toBe('just now');
     expect(closeMatchAge(1_000, 13_000)).toBe('12 s ago');
@@ -104,6 +114,26 @@ describe('the Close Match list on screen', () => {
     expect(screen.getByText('Psalms 23:1')).toBeTruthy();
     expect(screen.getByText('71%')).toBeTruthy();
     expect(screen.getByText('12 s ago')).toBeTruthy();
+  });
+
+  it('draws a current candidate the same way as a row seen earlier', () => {
+    const onPick = vi.fn();
+    render(
+      <MatchRow
+        reference="Psalms 23:1"
+        text="The LORD is my shepherd; I shall not want."
+        score={0.88}
+        version="KJV"
+        onPick={onPick}
+        testId="candidate-Psalms 23:1"
+      />,
+    );
+    expect(screen.getByText('Psalms 23:1')).toBeTruthy();
+    expect(screen.getByText('88%')).toBeTruthy();
+    expect(screen.getByText('KJV')).toBeTruthy();
+    expect(screen.getByText('The LORD is my shepherd; I shall not want.')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('candidate-Psalms 23:1'));
+    expect(onPick).toHaveBeenCalledTimes(1);
   });
 
   it('still opens the verse when a row is clicked', () => {

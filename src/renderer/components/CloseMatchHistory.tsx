@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { closeMatchAge, type CloseMatch } from '../services/close-match-history';
+import { MatchRow } from './MatchRow';
 
 /*
  * Close Match has two parts: the verses the current window ranked second, and
@@ -21,24 +22,16 @@ export function CloseMatchHistory({ rows, now, onPick }: Props) {
     <div style={styles.wrap} data-testid="close-match-history">
       <div style={styles.heading}>Seen earlier</div>
       {rows.map((row) => (
-        <button
+        <MatchRow
           key={row.reference}
-          type="button"
-          style={styles.row}
-          onClick={() => onPick(row)}
-          title={`Open ${row.reference}`}
-          data-testid={`close-match-${row.reference}`}
-        >
-          <div style={styles.topRow}>
-            <strong style={styles.reference}>{row.reference}</strong>
-            <span style={styles.meta}>
-              {row.score != null && <span style={styles.score}>{Math.round(row.score * 100)}%</span>}
-              <span style={styles.age}>{closeMatchAge(row.seenAt, now)}</span>
-              <span style={styles.version}>{row.version}</span>
-            </span>
-          </div>
-          <span style={styles.text}>{row.text}</span>
-        </button>
+          reference={row.reference}
+          text={row.text}
+          score={row.score}
+          version={row.version}
+          age={closeMatchAge(row.seenAt, now)}
+          onPick={() => onPick(row)}
+          testId={`close-match-${row.reference}`}
+        />
       ))}
     </div>
   );
@@ -53,33 +46,5 @@ const styles: Record<string, CSSProperties> = {
     textTransform: 'uppercase',
     color: 'var(--text-dim)',
     padding: '2px 2px 0',
-  },
-  row: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 4,
-    width: '100%',
-    textAlign: 'left',
-    padding: '7px 9px',
-    borderRadius: 8,
-    border: '1px solid var(--border-primary)',
-    background: 'var(--bg-surface)',
-    color: 'var(--text-primary)',
-    cursor: 'pointer',
-  },
-  topRow: { display: 'flex', alignItems: 'center', gap: 6 },
-  reference: { fontSize: 12, fontWeight: 650, color: 'var(--text-primary)' },
-  meta: { display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto', flexShrink: 0 },
-  score: { fontSize: 10, fontWeight: 600, color: 'var(--text-secondary)' },
-  age: { fontSize: 10, color: 'var(--text-dim)' },
-  version: { fontSize: 9, fontWeight: 700, color: 'var(--text-dim)' },
-  text: {
-    fontSize: 11,
-    lineHeight: 1.35,
-    color: 'var(--text-secondary)',
-    display: '-webkit-box',
-    WebkitLineClamp: 2,
-    WebkitBoxOrient: 'vertical',
-    overflow: 'hidden',
   },
 };
