@@ -142,6 +142,19 @@ async function main() {
     catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
   }
 
+  console.log('\nThe hybrid matcher:');
+  const hybrid = require(path.join(ROOT, 'src/electron/verse-hybrid-service.cjs'));
+  const hybridChecks = [
+    ['BM25 and the embedding half share one score',
+      () => assert.ok(Math.abs(hybrid.HYBRID_WEIGHTS.bm25 + hybrid.HYBRID_WEIGHTS.embedding - 1) < 1e-9)],
+    ['the embedding model is a real sentence model',
+      () => assert.equal(hybrid.HYBRID_MODEL, 'Xenova/all-MiniLM-L6-v2')],
+  ];
+  for (const [name, run] of hybridChecks) {
+    try { run(); console.log(`  ✓ ${name}`); }
+    catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
+  }
+
   /* The catalogue's own invariants, which need no network. */
   const keys = LOCAL_MODELS.map((m) => m.key);
   const duplicates = keys.filter((k, i) => keys.indexOf(k) !== i);

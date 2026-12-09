@@ -118,6 +118,7 @@ const { WebSocketServer } = require('ws');
 const bibleService = require('./bible-service.cjs');
 const { createTranscriptionService } = require('./transcription-service.cjs');
 const { createVerseDetectionService } = require('./verse-detection-service.cjs');
+const { createHybridMatcher } = require('./verse-hybrid-service.cjs');
 const { createNdiService, DEFAULT_NDI_NAME } = require('./ndi-service.cjs');
 const { applyStreamCleanliness, SUPPRESS_SETTING } = require('./ndi-stream-state.cjs');
 const { DEFAULT_BLANK_FLUSH_MS } = require('./ndi-blank-frame.cjs');
@@ -317,6 +318,9 @@ let displayState = { type: null, outputMode: 'fullscreen', scene: null, activeAl
    operator message vocabulary in src/stage/stage-state.ts. */
 let stageState = {};
 let transcriptionService = null;
+/* The BM25+embedding matcher. Null until it is opened, and its absence means
+   detection runs exactly as it did before embeddings existed. */
+let verseMatcher = null;
 let verseDetectionService = null;
 
 /**
@@ -3228,6 +3232,13 @@ app.whenReady().then(async () => {
      is refused here, which leaves the service on the catalogue default. */
   const savedLocalEngine = settingsService.get('sttLocalEngine');
   if (savedLocalEngine && savedLocalEngine !== 'onnx') transcriptionService.setActiveEngine(savedLocalEngine);
+  /* The embedding half of the matcher, opened off the critical path: it reads
+     a 48 MB vector file when one exists and does nothing when one does not. */
+  setTimeout(() => {
+    createHybridMatcher({ app })
+      .then((matcher) => { verseMatcher = matcher; })
+      .catch(() => { verseMatcher = null; });
+  }, 2500);
   obsService = createObsService({
     emit: (event) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('obs:event', event);
@@ -3691,9 +3702,44 @@ app.whenReady().then(async () => {
   ipcMain.handle('bible:deleteVersion', (_, p) => bibleService.deleteVersion(p?.versionId || p));
   ipcMain.handle('bible:updateVersion', (_, p) => bibleService.updateVersionLabels(p || {}));
 
-  ipcMain.handle('verse:detect', (_, p) => verseDetectionService.detect(p?.text, p?.options || {}));
+  /*
+   * Detection, with the embedding half when its vector file is on disk.
+   *
+   * The embedder runs in a worker thread, so awaiting it here does not hold the
+   * main process and the microphone keeps flowing. When it is not ready — no
+   * vectors yet, no model, a failed download — this is the BM25 call it always
+   * was. Nothing about detection depends on it having worked.
+   */
+  ipcMain.handle('verse:detect', async (_, p) => {
+    const options = p?.options || {};
+    const text = p?.text;
+    if (!verseMatcher || !verseMatcher.ready || typeof text !== 'string' || text.trim().length < 8) {
+      return verseDetectionService.detect(text, options);
+    }
+    let queryVector = null;
+    try {
+      /* A cap, not a wait: while the embedder is still loading its model this
+         call answers on BM25, and the next one has the vector. Live detection
+         must never be late because a matcher is waking up. */
+      queryVector = await Promise.race([
+        verseMatcher.embed(text),
+        new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+      ]);
+    } catch (_) { /* BM25 only for this call */ }
+    return verseDetectionService.detect(text, queryVector
+      ? { ...options, queryVector, rerank: verseMatcher.rerank }
+      : options);
+  });
   ipcMain.handle('verse:warmIndex', (_, p) => verseDetectionService.warmIndex(p?.versionId || 'KJV'));
   ipcMain.handle('verse:indexStatus', () => verseDetectionService.indexStatus());
+  ipcMain.handle('verse:matcherStatus', async () => (verseMatcher ? verseMatcher.status() : { ok: true, ready: false, reason: 'not started' }));
+  /* One press, one build. The vectors are then a file in the app data folder
+     and every start after this reads them instead of computing them. */
+  ipcMain.handle('verse:buildEmbeddings', async () => {
+    if (!verseMatcher) verseMatcher = await createHybridMatcher({ app });
+    return verseMatcher.build();
+  });
+
   /* The renderer's own Strong's tagging, asked over IPC. The word table the
      desk tags with lives in the renderer, and a second copy up here is exactly
      how the phone came to show numbers the desk disagreed with. */

@@ -161,7 +161,14 @@ function createVerseDetectionService() {
 
       // Require at least 3 distinct non-number content tokens for semantic search
       if (contentTokens.length >= 3) {
-        const results = verseIndex.search(contentTokens.join(' '), { versionId, limit: Math.max(5, limit) });
+        let results = verseIndex.search(contentTokens.join(' '), { versionId, limit: Math.max(5, limit) });
+        /* BM25 admitted these and its score still decides admission below; the
+           embedding half only reorders them. See verse-hybrid-service.cjs. */
+        if (options.rerank && options.queryVector) {
+          try {
+            results = options.rerank(results, options.queryVector);
+          } catch (_) { /* no embeddings: the BM25 order stands */ }
+        }
         const minSemanticScore = options.isFinal === false ? 0.55 : 0.48;
         results
           .filter((hit) => hit.score >= minSemanticScore)

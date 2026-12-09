@@ -139,6 +139,8 @@ contextBridge.exposeInMainWorld('BSP', {
 
   verse: {
     detect: (payload) => ipcRenderer.invoke('verse:detect', payload),
+    matcherStatus: () => ipcRenderer.invoke('verse:matcherStatus'),
+    buildEmbeddings: () => ipcRenderer.invoke('verse:buildEmbeddings'),
   },
 
   /* No `audio` bridge — see main.cjs. Microphones are enumerated in the
