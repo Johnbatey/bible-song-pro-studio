@@ -103,6 +103,27 @@ describe('a spoken address holds only what was said', () => {
     });
   }
 
+  it('counts a spoken number whole, in every form a reader may say it', () => {
+    const whole: Array<[string[], number]> = [
+      [['forty', 'six'], 46],
+      [['forty-six'], 46],
+      [['46'], 46],
+      [['one', 'hundred', 'and', 'nineteen'], 119],
+      [['a', 'hundred', 'and', 'nineteen'], 119],
+      [['a', 'hundred', 'and', 'twenty', 'one'], 121],
+      [['twenty', 'and', 'eight'], 28],
+    ];
+    for (const [tokens, value] of whole) {
+      expect(parser.numberPhraseValue(tokens), tokens.join(' ')).toBe(value);
+    }
+    /* Two numbers, not one: "twenty three one" is 23 and then 1, and "eight
+       twenty eight" is 8 and then 28. Adding them up is how the wall got 24
+       and 36. */
+    for (const tokens of [['twenty', 'three', 'one'], ['eight', 'twenty', 'eight']]) {
+      expect(parser.numberPhraseValue(tokens), tokens.join(' ')).toBeNull();
+    }
+  });
+
   it('keeps the rule on the typed path too: a typed bare number is a chapter', () => {
     const typed = bible.parseReference('Psalm 46');
     expect(typed.verseGiven).toBe(false);

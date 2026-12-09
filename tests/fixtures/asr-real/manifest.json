@@ -15,7 +15,7 @@
     "leadInNote": "Each verse is read after a spoken lead-in such as \"Turn with me to Isaiah chapter forty-one\". The lead-ins are in the audio and have no written reference here."
   },
   "parserCases": {
-    "note": "Sentences that were answered wrongly on the real takes, plus near misses, replayed as text. tests/unit/scripture-parser.test.ts asserts every one, so a parser change cannot bring them back without a red test. `chapter` with no `verse` means the number names a chapter and nothing is projected from it.",
+    "note": "Sentences that were answered wrongly on the real takes, plus near misses, replayed as text. tests/unit/scripture-parser.test.ts asserts every one, so a parser change cannot bring them back without a red test. `chapter` with no `verse` means the number names a chapter and nothing is projected from it. The numbers are counted the way speech says them: one number is a chapter, two are a chapter and a verse, three joined by \"and\"/\"to\" are a chapter and a verse range, and three without a joining word are a chapter only.",
     "versionId": "KJV",
     "cases": [
       {
@@ -38,9 +38,73 @@
         "spoken": "Psalm twenty three one",
         "book": "Psalms",
         "chapter": 23,
+        "verse": "1",
+        "rule": "chapter and verse",
+        "why": "Two numbers: \"twenty three\" is one of them, 23, and \"one\" is the second, so it is 23:1."
+      },
+      {
+        "spoken": "Psalm twenty three",
+        "book": "Psalms",
+        "chapter": 23,
         "verse": null,
         "rule": "chapter only",
-        "why": "No marker and no joining word: the stray number is not a verse."
+        "why": "One number, 23, is the chapter."
+      },
+      {
+        "spoken": "Psalm one hundred and nineteen",
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "\"one hundred and nineteen\" is one number, 119, and must not become 1:19."
+      },
+      {
+        "spoken": "Psalm a hundred and nineteen",
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The \"a hundred\" form means one hundred, not an unknown word."
+      },
+      {
+        "spoken": "Psalm one hundred and twenty one",
+        "book": "Psalms",
+        "chapter": 121,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "119 and 121 are the near misses: neither may become 1:19 or 1:21."
+      },
+      {
+        "spoken": "Psalm a hundred and twenty one",
+        "book": "Psalms",
+        "chapter": 121,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "Same number, spelled the way a reader may say it."
+      },
+      {
+        "spoken": "Psalm forty-six",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The hyphen is how a text writes 46; it is still one number."
+      },
+      {
+        "spoken": "Psalm 46",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The same address in digits, so the typed and the spoken path agree."
+      },
+      {
+        "spoken": "Psalm 119",
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "Digits are one number whatever their length."
       },
       {
         "spoken": "Proverbs three five and six",
@@ -110,25 +174,25 @@
         "spoken": "Psalm forty six one",
         "book": "Psalms",
         "chapter": 46,
-        "verse": null,
-        "rule": "chapter only",
-        "why": "Near miss: it read as 46:1 before. Without a marker it is chapter 46."
+        "verse": "1",
+        "rule": "chapter and verse",
+        "why": "Two numbers again: 46 is the chapter and 1 the verse."
       },
       {
         "spoken": "John three sixteen",
         "book": "John",
         "chapter": 3,
-        "verse": null,
-        "rule": "chapter only",
-        "why": "Near miss: it read as 3:16 before. A bare pair is a chapter now; the verse comes from the words."
+        "verse": "16",
+        "rule": "chapter and verse",
+        "why": "A person who says this means John 3:16, and the panel must open on the verse."
       },
       {
         "spoken": "Romans eight twenty eight",
         "book": "Romans",
         "chapter": 8,
-        "verse": null,
-        "rule": "chapter only",
-        "why": "Near miss: it read as 8:28 before, by splitting a bare pair."
+        "verse": "28",
+        "rule": "chapter and verse",
+        "why": "Two numbers, 8 and 28. \"eight twenty eight\" is not 28 followed by 8."
       }
     ]
   },

@@ -275,7 +275,10 @@ function numberPhraseValue(tokens) {
     /* French writes its compounds with hyphens: "vingt-trois" is one token and
        still means 23. */
     .flatMap((token) => (token.includes('-') ? expandHyphenatedNumber(token) : [token]))
-    .filter((token) => token && token !== 'and');
+    .filter((token) => token && token !== 'and')
+    /* "a hundred and nineteen" is 119: a person says it that way, and a reader
+       who writes "a hundred" means one hundred, not an unknown word. */
+    .map((token, index, all) => ((token === 'a' || token === 'an') ? (NUMBER_WORDS[all[index + 1]] === 100 ? 'one' : token) : token));
   if (!parts.length) return null;
   if (parts.length === 1 && /^\d+$/.test(parts[0])) {
     const value = Number(parts[0]);
@@ -296,7 +299,10 @@ function numberPhraseValue(tokens) {
       continue;
     }
     if (value >= 20) {
-      if (tens) return null;
+      /* A tens word after a unit is not one number: "eight twenty eight" is 8
+         and then 28, the way a person says Romans 8:28. "twenty and eight" is
+         28 because nothing came before the tens word. */
+      if (tens || unit) return null;
       tens = value;
       continue;
     }
@@ -393,24 +399,62 @@ function createLiveScriptureParser({ verseIndex }) {
     }
     if (verseIndexAt >= 0) return null;
     const withoutChapter = tokens.filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
-    /* No verse marker: two verse numbers joined by "and"/"to" after the
-       chapter are a verse range — "Proverbs three five and six". */
-    for (let split = withoutChapter.length - 2; split >= 1; split -= 1) {
-      const rest = withoutChapter.slice(split);
-      if (rangeWidth(rest, 1) === 0) continue;
-      const candidate = buildSpoken(book, withoutChapter.slice(0, split), rest, versionId, reason);
-      if (candidate) return candidate;
+    return resolveNumberSequence(book, withoutChapter, versionId, reason);
+  }
+
+  /**
+   * The tokens after a book, split into the numbers speech actually says.
+   *
+   * The longest phrase that is a number wins, so "forty six" is one number, 46,
+   * and "twenty three one" is 23 and then 1. A joining word belongs to the
+   * number after it, never to the one before, so "five and six" is 5 and 6 but
+   * "one hundred and nineteen" is one number, 119.
+   */
+  function spokenNumbers(tokens) {
+    const groups = [];
+    let index = 0;
+    while (index < tokens.length) {
+      const key = normalize(tokens[index]);
+      if (groups.length && RANGE_CONNECTORS.has(key)) {
+        groups[groups.length - 1].connector = key;
+        index += 1;
+        continue;
+      }
+      let value = null;
+      let width = 0;
+      for (let take = tokens.length - index; take >= 1; take -= 1) {
+        /* A phrase that ends on a joining word is not a number: the word joins
+           the next number, as in "five and six". */
+        if (RANGE_CONNECTORS.has(normalize(tokens[index + take - 1]))) continue;
+        const candidate = numberPhraseValue(tokens.slice(index, index + take));
+        if (candidate !== null) { value = candidate; width = take; break; }
+      }
+      if (!width) return null;
+      groups.push({ value, connector: null });
+      index += width;
     }
-    /* A bare number after a book name is the chapter. The longest phrase that
-       is a number speech says wins, so "forty six" is 46 and the stray "one"
-       in "twenty three one" is not read as a verse. */
-    for (let take = withoutChapter.length; take >= 1; take -= 1) {
-      const chapter = numberPhraseValue(withoutChapter.slice(0, take));
-      if (!chapter) continue;
-      const only = chapterOnly(book, chapter, versionId);
-      if (only) return only;
+    return groups;
+  }
+
+  /**
+   * One number is a chapter. Two are chapter and verse, because a person who
+   * says "John three sixteen" means John 3:16. Three with a joining word are a
+   * chapter and a verse range. Three without one are a chapter and nothing
+   * else: nothing said which two numbers were the chapter.
+   */
+  function resolveNumberSequence(book, tokens, versionId, reason) {
+    const groups = spokenNumbers(tokens);
+    if (!groups || !groups.length) return null;
+    const [first, second, third] = groups;
+    if (groups.length === 2) {
+      return normalizeRange(book, first.value, second.value, null, versionId, reason)
+        || chapterOnly(book, first.value, versionId);
     }
-    return null;
+    if (groups.length === 3 && second.connector) {
+      const range = normalizeRange(book, first.value, second.value, third.value, versionId, reason);
+      if (range) return range;
+    }
+    return chapterOnly(book, first.value, versionId);
   }
   function findPhonetic(tokens) {
     const raw = tokens.join(' ');
@@ -465,13 +509,14 @@ function createLiveScriptureParser({ verseIndex }) {
       const rest = match[1].split(/\s+/).filter(Boolean);
       const direct = resolveSpoken(book, rest, versionId);
       if (direct && direct.contextOnly) {
-        /* Chapter only: the number named a chapter and no verse was spoken. */
-        debugRule('chapter only (no verse marker was spoken)', `${book} ${direct.chapter} (from "${rest.join(' ')}")`);
+        /* Chapter only: one number was said, or the numbers did not say which
+           two of them were the chapter. */
+        debugRule('chapter only', `${book} ${direct.chapter} (from "${rest.join(' ')}")`);
         return { ...direct, confidence: 0.8 };
       }
       if (direct) {
         setContext(direct);
-        debugRule('literal book, chapter and verse', `${book} ${direct.chapter}:${direct.verseStart}${direct.verseEnd > direct.verseStart ? `-${direct.verseEnd}` : ''} (from "${rest.join(' ')}")`);
+        debugRule('chapter and verse', `${book} ${direct.chapter}:${direct.verseStart}${direct.verseEnd > direct.verseStart ? `-${direct.verseEnd}` : ''} (from "${rest.join(' ')}")`);
         return { ...direct, confidence: 1 };
       }
     }
@@ -489,7 +534,7 @@ function createLiveScriptureParser({ verseIndex }) {
            book is a detection, and it is still the weakest one. */
         if (!direct || direct.contextOnly) continue;
         setContext(direct);
-        debugRule('phonetic book, chapter and verse', `${book} ${direct.chapter}:${direct.verseStart} (heard "${heardAs.join(' ')}")`);
+        debugRule('phonetic book', `${book} ${direct.chapter}:${direct.verseStart} (heard "${heardAs.join(' ')}")`);
         return { ...direct, confidence: 0.94 };
       }
     }

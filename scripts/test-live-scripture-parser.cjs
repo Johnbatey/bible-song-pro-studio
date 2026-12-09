@@ -47,22 +47,39 @@ for (const [transcript, expected] of fixtures) {
 
 assert.equal(service.detect('John chapter three', options).detections.length, 0);
 
-/* A bare number after a book is a chapter, and nothing is projected from it:
-   "Psalm forty six" was Psalms 40:6. A verse range is still read when the
-   joining word is there, and a verse marker still makes a verse. */
+/* One number after a book is a chapter, and nothing is projected from it:
+   "Psalm forty six" was Psalms 40:6 because "forty six" was read as 40 and 6.
+   The number is counted whole, so 46 is one number and 119 is one number. */
 for (const [transcript, book, chapter] of [
   ['Psalm forty six', 'Psalms', 46],
-  ['Psalm twenty three one', 'Psalms', 23],
-  ['Romans eight twenty eight', 'Romans', 8],
+  ['Psalm forty-six', 'Psalms', 46],
+  ['Psalm 46', 'Psalms', 46],
+  ['Psalm twenty three', 'Psalms', 23],
+  ['Psalm one hundred and nineteen', 'Psalms', 119],
+  ['Psalm a hundred and nineteen', 'Psalms', 119],
+  ['Psalm one hundred and twenty one', 'Psalms', 121],
+  ['Psalm a hundred and twenty one', 'Psalms', 121],
+  ['Psalm 119', 'Psalms', 119],
+  ['Psalm 121', 'Psalms', 121],
   ['Proverbs three five six', 'Proverbs', 3],
-  ['jhon three sixteen', 'John', 3],
 ]) {
   assert.equal(service.detect(transcript, options).detections.length, 0, `${transcript} must project no verse`);
   const parsed = service.detect(transcript, options);
   assert.equal(parsed.ok, true, transcript);
 }
+
+/* Two numbers are chapter and verse, because that is what the speaker means. */
+for (const [transcript, expected] of [
+  ['Psalm twenty three one', 'Psalms 23:1'],
+  ['John three sixteen', 'John 3:16'],
+  ['jhon three sixteen', 'John 3:16'],
+  ['Romans eight twenty eight', 'Romans 8:28'],
+  ['Psalm forty six one', 'Psalms 46:1'],
+  ['Proverbs three five and six', 'Proverbs 3:5-6'],
+]) {
+  assert.equal(service.detect(transcript, options).detections[0]?.displayRef, expected, transcript);
+}
 assert.equal(service.detect('Psalm forty six verse one', options).detections[0]?.displayRef, 'Psalms 46:1');
-assert.equal(service.detect('Proverbs three five and six', options).detections[0]?.displayRef, 'Proverbs 3:5-6');
 /* "verse …" alone reads from the chapter just named, so name it first. */
 assert.equal(service.detect('John chapter three verse sixteen', options).detections[0]?.displayRef, 'John 3:16');
 assert.equal(service.detect('verse sixteen', options).detections[0]?.displayRef, 'John 3:16');

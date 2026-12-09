@@ -333,10 +333,10 @@ what it was told: "to Isaiah chapter 40 verse 11" for *forty-one, verse ten*,
 10" for *verses five and six*. Three are the parser's own doing and reproduce on
 the typed text:
 
-* **"Psalm forty six" becomes Psalms 40:6.** Two spoken numbers with no marker
-  are split into a chapter and a verse. "Psalm forty six verse one" is parsed
-  correctly a second later, so the operator sees Psalms 40:6 go on the wall and
-  then Psalm 46:1.
+* **"Psalm forty six" becomes Psalms 40:6.** The parser took the number apart:
+  "forty" became the chapter and "six" the verse, though the reader said one
+  number, 46. "Psalm forty six verse one" was parsed correctly a second later,
+  so the operator saw Psalms 40:6 go on the wall and then Psalm 46:1.
 * **"Proverbs chapter three verse Vas is five and six" becomes Isaiah 5:6.** The
   parser finds the literal book, cannot parse the number that follows, and then
   lets the phonetic fallback name a different book from the same words.
@@ -420,9 +420,11 @@ checked-in clip.
 
 ### After the address rules (`fix(live)`, 9 December 2026)
 
-The replay was run again on the same three takes after two rules were fixed in
-`live-scripture-parser.cjs`: a bare number after a book names the chapter, and a
-literal book outranks a sound-alike guess. Transcripts are untouched by a parser
+The replay was run again on the same three takes after the two rules below were
+fixed in `live-scripture-parser.cjs`. A spoken number is counted whole, so one
+number after a book is its chapter, two are a chapter and a verse, and three
+joined by "and"/"to" are a chapter and a verse range; and a literal book name
+outranks a sound-alike guess. Transcripts are untouched by a parser
 rule, so the word error rates are the same to the digit (Moonshine 12.8 % pass,
 55.2 % live; Parakeet 8.2 % / 59.4 %), the verse hits are the same (88.9 / 88.9
 and 91.7 / 91.7 pass, 94.4 / 97.2 and 77.8 / 83.3 live), and the misses are the
