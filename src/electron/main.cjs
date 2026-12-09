@@ -3705,10 +3705,10 @@ app.whenReady().then(async () => {
   /*
    * Detection, with the embedding half when its vector file is on disk.
    *
-   * The embedder runs in a worker thread, so awaiting it here does not hold the
-   * main process and the microphone keeps flowing. When it is not ready — no
-   * vectors yet, no model, a failed download — this is the BM25 call it always
-   * was. Nothing about detection depends on it having worked.
+   * The embedder is asynchronous and capped below at 150 ms, so the answer a
+   * live service waits for is still one detection old. When it is not ready —
+   * no vectors yet, no model, a failed download — this is the BM25 call it
+   * always was. Nothing about detection depends on it having worked.
    */
   ipcMain.handle('verse:detect', async (_, p) => {
     const options = p?.options || {};

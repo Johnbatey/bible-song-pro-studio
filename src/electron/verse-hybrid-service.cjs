@@ -12,25 +12,21 @@
        hybrid = w_bm25 * bm25(normalised to the best hit for this query)
               + w_emb  * cosine(query, verse)
 
-   A candidate set still comes from BM25 (the top 60), so the embedding half
-   can reorder what BM25 found but cannot drag in a verse nothing pointed at.
-   That keeps a wrong verse off the wall — the failure the church cares about
-   more than a missed one.
-
    The verse vectors are built once and kept in the app data folder, not built
-   at every start: see VECTORS_FILE below. Missing model or missing file means
+   at every start: see vectorsFile below. Missing model or missing file means
    `ready === false`, and every caller then gets plain BM25 — the matcher the
    app shipped before this existed.
 
-   Live cost: one query embedding per utterance, computed in a worker thread
-   (src/electron/verse-embedding-worker.cjs) so the main process keeps
-   answering the microphone. Measured per-query cost is in docs/asr-engines.md.
+   Where it runs: the main process, asynchronously, the same way
+   whisper-onnx-service runs its recogniser. It was in a worker thread first,
+   and onnxruntime aborted the whole process from there ("Entering the V8 API
+   without proper locking in place") part way through a build. One runtime, one
+   threading model, and it is the one the app already ships.
    ========================================================================= */
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { Worker } = require('node:worker_threads');
 const { createVerseIndexService } = require('./verse-index-service.cjs');
 
 const MODEL_ID = 'Xenova/all-MiniLM-L6-v2';
@@ -48,106 +44,54 @@ function metaFile(userData, versionId) {
   return path.join(userData, 'verse-embeddings', `${versionId}-all-MiniLM-L6-v2-q8.json`);
 }
 
-/**
- * One worker per matcher, created on demand. A build takes minutes; a query
- * takes milliseconds. Both run off the main thread.
- */
-function createWorkerRunner() {
-  let worker = null;
-  let nextId = 1;
-  let waiting = 0;
-  const pending = new Map();
-  let onProgress = () => {};
+let transformers = null;
+let extractor = null;
+let extractorPromise = null;
 
-  /* An idle worker must not hold the app open, but a worker a promise is
-     waiting on must: unref'ing it while a build is in flight made the event
-     loop empty, and Node exited 0 with the build half done. */
-  function hold() {
-    waiting += 1;
-    if (worker) worker.ref();
+/** The feature-extraction pipeline, loaded once per process. */
+async function loadEmbedder(cacheDir) {
+  if (extractor) return extractor;
+  if (extractorPromise) return extractorPromise;
+  extractorPromise = (async () => {
+    if (!transformers) transformers = await import('@huggingface/transformers');
+    transformers.env.cacheDir = cacheDir;
+    transformers.env.allowLocalModels = true;
+    extractor = await transformers.pipeline('feature-extraction', MODEL_ID, { dtype: 'q8' });
+    return extractor;
+  })();
+  try {
+    return await extractorPromise;
+  } finally {
+    if (extractor) extractorPromise = null;
   }
-  function release() {
-    waiting = Math.max(0, waiting - 1);
-    if (worker && waiting === 0) worker.unref();
-  }
-
-  function ensure() {
-    if (worker) return worker;
-    worker = new Worker(path.join(__dirname, 'verse-embedding-worker.cjs'));
-    worker.on('message', (message) => {
-      if (message.type === 'progress') {
-        onProgress(message);
-        return;
-      }
-      const request = pending.get(message.id);
-      if (message.type === 'built') {
-        const [resolve, reject] = pending.get('build') || [];
-        pending.delete('build');
-        if (resolve) resolve(message);
-        else if (reject) reject(new Error('build result with no waiter'));
-        return;
-      }
-      if (!request) return;
-      pending.delete(message.id);
-      if (message.type === 'error') request.reject(new Error(message.error));
-      else request.resolve(message);
-    });
-    worker.on('error', (err) => {
-      for (const request of pending.values()) request.reject(err);
-      pending.clear();
-      worker = null;
-    });
-    worker.on('exit', () => {
-      worker = null;
-    });
-    if (waiting === 0) worker.unref();
-    return worker;
-  }
-
-  return {
-    set onProgress(next) { onProgress = next; },
-    build({ cacheDir, texts }) {
-      const target = ensure();
-      hold();
-      return new Promise((resolve, reject) => {
-        pending.set('build', [resolve, reject]);
-        target.postMessage({ type: 'build', id: 0, cacheDir, texts, batch: BATCH });
-      }).finally(release);
-    },
-    embed({ cacheDir, text }) {
-      const target = ensure();
-      const id = nextId;
-      nextId += 1;
-      hold();
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        target.postMessage({ type: 'embed', id, cacheDir, text });
-      }).finally(release);
-    },
-    stop() {
-      if (worker) worker.terminate().catch(() => {});
-      worker = null;
-      pending.clear();
-    },
-  };
 }
 
-function dot(a, b) {
+/** Mean-pooled, L2-normalised vectors for a batch of texts. */
+async function embedBatch(cacheDir, texts) {
+  const pipe = await loadEmbedder(cacheDir);
+  const output = await pipe(texts, { pooling: 'mean', normalize: true });
+  const out = new Float32Array(texts.length * DIM);
+  out.set(output.data.subarray(0, texts.length * DIM));
+  return out;
+}
+
+/** One verse's vector against the query vector. `b` is the whole matrix, so
+    the length comes from the query: 384, not 12 million. */
+function dot(query, matrix, offset = 0) {
   let sum = 0;
-  for (let i = 0; i < b.length; i += 1) sum += a[i] * b[i];
+  for (let i = 0; i < query.length; i += 1) sum += query[i] * matrix[offset + i];
   return sum;
 }
 
 /**
- * The matcher. `ready` says the vectors are loaded and the worker answered at
- * least once; everything else falls back to BM25 without an error.
+ * The matcher. `ready` says the vectors are loaded; everything else falls back
+ * to BM25 without an error.
  */
 async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_WEIGHTS } = {}) {
   const userData = app ? app.getPath('userData') : process.cwd();
   const cacheDir = path.join(userData, 'huggingface-cache');
   const index = createVerseIndexService();
   const docs = index.getIndex(versionId).docs;
-  const runner = createWorkerRunner();
   const queryCache = new Map();
   const vectorsPath = vectorsFile(userData, versionId);
   const metaPath = metaFile(userData, versionId);
@@ -176,17 +120,30 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
     return vectors;
   }
 
-  /** Builds the vector file once, or explains why it could not. */
+  /**
+   * Builds the vector file once, or explains why it could not. Between batches
+   * the event loop is handed back, so a build started in a service does not
+   * stop the operator's screens or the microphone from being answered.
+   */
   async function build() {
     fs.mkdirSync(path.dirname(vectorsPath), { recursive: true });
     const texts = docs.map((doc) => doc.text);
+    const started = Date.now();
     try {
-      const result = await runner.build({ cacheDir, texts });
-      if (!result.bytes || result.count !== docs.length) {
-        return { ok: false, error: `embedder returned ${result.count} vectors for ${docs.length} verses` };
+      const buffers = [];
+      for (let i = 0; i < texts.length; i += BATCH) {
+        buffers.push(await embedBatch(cacheDir, texts.slice(i, i + BATCH)));
+        buildProgress = Math.min(1, (i + BATCH) / texts.length);
+        /* A turn of the event loop. Nothing is held open by this; it is the
+           difference between a build and a freeze. */
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const all = Buffer.concat(buffers.map((b) => Buffer.from(b.buffer, b.byteOffset, b.byteLength)));
+      if (all.length !== docs.length * DIM * 4) {
+        return { ok: false, error: `embedder produced ${all.length} bytes for ${docs.length} verses` };
       }
       const tmp = `${vectorsPath}.tmp`;
-      fs.writeFileSync(tmp, result.bytes);
+      fs.writeFileSync(tmp, all);
       fs.renameSync(tmp, vectorsPath);
       fs.writeFileSync(metaPath, JSON.stringify({
         model: MODEL_ID,
@@ -194,33 +151,32 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
         count: docs.length,
         versionId,
         builtAt: new Date().toISOString(),
-        buildMs: result.ms,
+        buildMs: Date.now() - started,
       }, null, 2) + '\n');
-      buildProgress = 1;
       vectors = null;
       loadVectors();
       ready = Boolean(vectors);
       reason = ready ? '' : 'the vector file could not be read back';
-      return { ok: ready, count: docs.length, ms: result.ms, bytes: result.bytes.length };
+      return { ok: ready, count: docs.length, ms: Date.now() - started, bytes: all.length };
     } catch (err) {
       reason = `the embedder could not load (${err.message})`;
+      ready = false;
       return { ok: false, error: reason };
     }
   }
 
-  /** A query vector, from the cache or the worker. */
+  /** A query vector, from the cache or the embedder. */
   async function embed(text) {
     const key = String(text || '').trim();
     if (!key) return null;
     if (queryCache.has(key)) return queryCache.get(key);
     const started = Date.now();
     try {
-      const result = await runner.embed({ cacheDir, text: key });
+      const flat = await embedBatch(cacheDir, [key]);
       lastQueryMs = Date.now() - started;
-      const vector = result.vector instanceof Float32Array ? result.vector : Float32Array.from(result.vector);
+      const vector = new Float32Array(flat);
       if (queryCache.size > 64) queryCache.delete(queryCache.keys().next().value);
       queryCache.set(key, vector);
-      ready = ready || Boolean(loadVectors());
       return vector;
     } catch (err) {
       reason = `a query could not be embedded (${err.message})`;
@@ -229,23 +185,28 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
     }
   }
 
+  const docIndex = new Map();
+  docs.forEach((doc, docId) => docIndex.set(`${doc.book}|${doc.chapter}|${doc.verse}`, docId));
+  function docIdOf(hit) {
+    const id = docIndex.get(`${hit.book}|${hit.chapter}|${hit.verse}`);
+    return id === undefined ? -1 : id;
+  }
+
   /**
    * The forty nearest verses to a query vector, over the whole translation.
    *
-   * This is a plain dot product against a flat array — 31 000 x 384 — which is
-   * a few milliseconds and needs no index of its own. It is what lets the
-   * embedding half find a verse BM25 never surfaced: reranking BM25's shortlist
-   * alone would only ever re-order words that already matched.
+   * A dot product against a flat array — 31 000 x 384 — which is a few tens of
+   * milliseconds and needs no index of its own. It is what lets the embedding
+   * half find a verse BM25 never surfaced: reranking BM25's shortlist alone
+   * would only ever re-order words that already matched. The live detector does
+   * not call this; it reranks what BM25 admitted, under a time cap.
    */
   function nearest(queryVector, limit = CANDIDATES) {
     const matrix = loadVectors();
     if (!matrix) return [];
     const scores = new Float32Array(docs.length);
     for (let docId = 0; docId < docs.length; docId += 1) {
-      let sum = 0;
-      const base = docId * DIM;
-      for (let i = 0; i < DIM; i += 1) sum += queryVector[i] * matrix[base + i];
-      scores[docId] = sum;
+      scores[docId] = dot(queryVector, matrix, docId * DIM);
     }
     const ids = Array.from({ length: docs.length }, (_, i) => i);
     ids.sort((a, b) => scores[b] - scores[a]);
@@ -266,30 +227,6 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
   }
 
   /**
-   * BM25's shortlist joined to the embedding half's shortlist, ranked by the
-   * weighted sum. A verse only needs one of the two to be considered.
-   */
-  function rank(text, queryVector, options = {}) {
-    const limit = options.limit || 10;
-    const bm25Hits = index.search(text, { versionId, limit: CANDIDATES });
-    if (!queryVector || !ready) return bm25Hits.slice(0, limit);
-    const byRef = new Map();
-    const add = (hit) => { byRef.set(`${hit.book}|${hit.chapter}|${hit.verse}`, { ...byRef.get(`${hit.book}|${hit.chapter}|${hit.verse}`), ...hit }); };
-    bm25Hits.forEach(add);
-    nearest(queryVector, CANDIDATES).forEach((hit) => {
-      const key = `${hit.book}|${hit.chapter}|${hit.verse}`;
-      const existing = byRef.get(key);
-      /* BM25's own numbers win where both found it, so its score survives. */
-      byRef.set(key, existing ? { ...existing, embeddingScore: hit.embeddingScore } : hit);
-    });
-    const merged = [...byRef.values()];
-    return rerank(merged, queryVector).slice(0, limit).map((hit) => ({
-      ...hit,
-      score: Math.max(0, Math.min(1, hit.hybridScore)),
-    }));
-  }
-
-  /**
    * Reorders hits that BM25 already admitted, and changes nothing else.
    *
    * The live detector gates on the BM25 score (its `score` field) before it
@@ -303,7 +240,7 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
     const best = hits.length ? Math.max(...hits.map((hit) => hit.rawScore || 0)) : 0;
     const scored = hits.map((hit) => {
       const docId = docIdOf(hit);
-      const cosine = docId >= 0 ? dot(queryVector, matrix.subarray(docId * DIM, docId * DIM + DIM)) : 0;
+      const cosine = docId >= 0 ? dot(queryVector, matrix, docId * DIM) : 0;
       const bm25 = best > 0 ? (hit.rawScore || 0) / best : 0;
       return {
         ...hit,
@@ -315,23 +252,35 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
     return scored;
   }
 
-  const docIndex = new Map();
-  docs.forEach((doc, docId) => docIndex.set(`${doc.book}|${doc.chapter}|${doc.verse}`, docId));
-  function docIdOf(hit) {
-    const id = docIndex.get(`${hit.book}|${hit.chapter}|${hit.verse}`);
-    return id === undefined ? -1 : id;
+  /**
+   * BM25's shortlist joined to the embedding half's shortlist, ranked by the
+   * weighted sum. A verse only needs one of the two to be considered.
+   */
+  function rank(text, queryVector, options = {}) {
+    const limit = options.limit || 10;
+    const bm25Hits = index.search(text, { versionId, limit: CANDIDATES });
+    if (!queryVector || !ready) return bm25Hits.slice(0, limit);
+    const byRef = new Map();
+    bm25Hits.forEach((hit) => byRef.set(`${hit.book}|${hit.chapter}|${hit.verse}`, { ...hit }));
+    nearest(queryVector, CANDIDATES).forEach((hit) => {
+      const key = `${hit.book}|${hit.chapter}|${hit.verse}`;
+      const existing = byRef.get(key);
+      /* BM25's own numbers win where both found it, so its score survives. */
+      byRef.set(key, existing ? { ...existing, embeddingScore: hit.embeddingScore } : hit);
+    });
+    return rerank([...byRef.values()], queryVector).slice(0, limit).map((hit) => ({
+      ...hit,
+      score: Math.max(0, Math.min(1, hit.hybridScore)),
+    }));
   }
 
   const loaded = loadVectors();
   ready = Boolean(loaded);
   if (!ready) reason = 'no vector file yet';
 
-  /* Loading MiniLM takes about a second the first time. Do it now, on the
-     worker thread, so the first sentence of the service is not the one that
-     pays for it. Nothing waits on this. */
-  if (ready) {
-    embed('warm the embedder').catch(() => {});
-  }
+  /* Loading MiniLM takes about a second the first time. Do it now so the first
+     sentence of the service is not the one that pays for it. Nothing waits. */
+  if (ready) embed('warm the embedder').catch(() => {});
 
   return {
     versionId,
@@ -363,7 +312,7 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
         weights,
       };
     },
-    dispose() { runner.stop(); },
+    dispose() { /* nothing held open: the pipeline is per process */ },
   };
 }
 

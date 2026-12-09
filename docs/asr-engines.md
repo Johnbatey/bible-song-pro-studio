@@ -120,13 +120,16 @@ No test passed because of it: nothing under `tests/` or `scripts/` referenced it
 * Built **once** into `<userData>/verse-embeddings/KJV-all-MiniLM-L6-v2-q8.f32`
   (47.8 MB, 31 102 verses) with a JSON beside it that pins the model, the
   dimension and the verse count. A stale or partial file is rebuilt, never used.
-* The build runs in a worker thread (`verse-embedding-worker.cjs`). It took
-  about 15 minutes on this machine, once.
+* The build runs in the main process, in batches, handing the event loop back
+  between them. It took about 15 minutes on this machine, once.
+  (It was in a worker thread first. onnxruntime aborted the whole process from
+  there — "Entering the V8 API without proper locking in place" — part way
+  through a build, so the matcher uses the same threading model as the
+  recogniser the app already ships.)
 * Live cost, measured (`npm run verify:verse-hybrid`): one query embedding
-  **15.7 ms**, in the worker, plus **0.62 ms** to rerank BM25's 60 candidates on
-  the main thread. The main process is never blocked by the build or the
-  embedding, and `verse:detect` caps the wait at 150 ms before answering on
-  BM25 alone.
+  **4.9 ms**, plus **2.0 ms** to rerank BM25's 60 candidates on the main thread.
+  `verse:detect` also caps the wait at 150 ms and answers on BM25 alone if the
+  embedder is still loading, so a cold matcher cannot make detection late.
 * Without the vector file, the matcher is BM25, unchanged.
 
 How it combines: for every candidate, `0.45 * bm25(best = 1) + 0.55 * cosine`.
@@ -145,7 +148,7 @@ both.
 | Model or change | WER | Time to first result | Per-chunk mean / worst | Verse top-1 / top-5 | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | Moonshine Base + BM25 (baseline) | 5.3 % | 2 904 ms | 954 / 1 611 ms | 70.3 % / 83.8 % | — |
-| **Hybrid matcher** (BM25 + embeddings) on the same transcripts | same | same | **+0.62 ms** rerank, +15.7 ms embed in a worker | **81.1 % / 94.6 %** | **shipped, default** |
+| **Hybrid matcher** (BM25 + embeddings) on the same transcripts | same | same | **+2.0 ms** rerank, +4.9 ms embed | **81.1 % / 94.6 %** | **shipped, default** |
 | **Parakeet TDT 0.6B v3** + BM25 | **3.6 %** | 4 106 ms | 1 516 / 2 433 ms | 73.0 % / 89.2 % | **shipped, optional** |
 | Parakeet + hybrid | 3.6 % | 4 106 ms | 1 516 / 2 433 ms | **81.1 % / 94.6 %** | shipped (both) |
 | Moonshine Tiny | 13.9 % | 2 531 ms | 1 473 / 2 960 ms | 70.3 % / 81.1 % | kept, not default |
@@ -157,7 +160,7 @@ both.
 ### What won, and by how much
 
 **The hybrid matcher: +10.8 points of top-1 and +10.8 points of top-5**, on the
-same transcripts, for 0.62 ms of main-thread work per query. It is the cheapest
+same transcripts, for 6.9 ms of work per query. It is the cheapest
 win in this table and the one an operator sees most often, because a matched
 verse is what goes on the wall. 70.3 % → 81.1 % top-1 means one wrong-or-missing
 first answer in ten became one in five-point-three.
