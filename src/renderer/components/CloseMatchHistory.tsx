@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { closeMatchAge, type CloseMatch } from '../services/close-match-history';
+import type { CloseMatch } from '../services/close-match-history';
 import { MatchRow } from './MatchRow';
 
 /*
@@ -11,12 +11,10 @@ import { MatchRow } from './MatchRow';
 
 type Props = {
   rows: CloseMatch[];
-  /** Read once a second by the panel, so the age on each row moves. */
-  now: number;
   onPick: (row: CloseMatch) => void;
 };
 
-export function CloseMatchHistory({ rows, now, onPick }: Props) {
+export function CloseMatchHistory({ rows, onPick }: Props) {
   if (!rows.length) return null;
   return (
     <div style={styles.wrap} data-testid="close-match-history">
@@ -28,7 +26,7 @@ export function CloseMatchHistory({ rows, now, onPick }: Props) {
           text={row.text}
           score={row.score}
           version={row.version}
-          age={closeMatchAge(row.seenAt, now)}
+          seenAt={row.seenAt}
           onPick={() => onPick(row)}
           testId={`close-match-${row.reference}`}
         />

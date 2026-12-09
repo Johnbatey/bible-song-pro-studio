@@ -1,4 +1,5 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { closeMatchAge } from '../services/close-match-history';
 
 /*
  * One verse in Close Match.
@@ -16,13 +17,13 @@ type Props = {
   /** How well the verse matched, 0 to 1. */
   score?: number | null;
   version?: string | null;
-  /** How long ago the verse was seen. Only the rows that are history have one. */
-  age?: string | null;
+  /** When the verse was seen. Only the rows that are history have one. */
+  seenAt?: number | null;
   onPick: () => void;
   testId?: string;
 };
 
-export function MatchRow({ reference, text, score, version, age, onPick, testId }: Props) {
+export function MatchRow({ reference, text, score, version, seenAt, onPick, testId }: Props) {
   return (
     <button
       type="button"
@@ -35,13 +36,32 @@ export function MatchRow({ reference, text, score, version, age, onPick, testId 
         <strong style={styles.reference}>{reference}</strong>
         <span style={styles.meta}>
           {score != null && <span style={styles.score}>{Math.round(score * 100)}%</span>}
-          {age && <span style={styles.age}>{age}</span>}
+          {seenAt != null && <SeenAgo seenAt={seenAt} />}
           {version && <span style={styles.version}>{version}</span>}
         </span>
       </div>
       <span style={styles.text}>{text}</span>
     </button>
   );
+}
+
+/*
+ * How long ago the verse was seen, on its own clock.
+ *
+ * The words "8 s ago" are the only thing on the panel that changes with no
+ * speech behind it, so the tick that moves them lives here. The clock is this
+ * component's state, not the panel's: a second passing redraws this text and
+ * nothing else. Held in the panel, the tick redrew every match row, the best
+ * match and both toolbars once a second, which is the stutter the operator saw
+ * while paraphrases were arriving.
+ */
+function SeenAgo({ seenAt }: { seenAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <span style={styles.age}>{closeMatchAge(seenAt, now)}</span>;
 }
 
 const styles: Record<string, CSSProperties> = {

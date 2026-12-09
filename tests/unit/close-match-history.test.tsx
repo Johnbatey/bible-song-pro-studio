@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import {
   CLOSE_MATCH_CAP,
   closeMatchAge,
@@ -110,10 +110,33 @@ describe('Close Match history', () => {
 
 describe('the Close Match list on screen', () => {
   it('shows the score and the age on each row', () => {
-    render(<CloseMatchHistory rows={[row('Psalms 23:1', { score: 0.71, seenAt: 1_000 })]} now={13_000} onPick={() => {}} />);
+    vi.useFakeTimers();
+    vi.setSystemTime(13_000);
+    render(<CloseMatchHistory rows={[row('Psalms 23:1', { score: 0.71, seenAt: 1_000 })]} onPick={() => {}} />);
     expect(screen.getByText('Psalms 23:1')).toBeTruthy();
     expect(screen.getByText('71%')).toBeTruthy();
     expect(screen.getByText('12 s ago')).toBeTruthy();
+    vi.useRealTimers();
+  });
+
+  it('moves the age on the tick without redrawing the list around it', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    /* The panel is the thing that must not redraw: this stands in for it, and
+       counts its own renders. */
+    let panelRenders = 0;
+    function Panel() {
+      panelRenders += 1;
+      return <CloseMatchHistory rows={[row('Psalms 23:1', { seenAt: 1_000 })]} onPick={() => {}} />;
+    }
+    render(<Panel />);
+    const before = panelRenders;
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText('5 s ago')).toBeTruthy();
+    expect(panelRenders).toBe(before);
+    vi.useRealTimers();
   });
 
   it('draws a current candidate the same way as a row seen earlier', () => {
@@ -139,7 +162,7 @@ describe('the Close Match list on screen', () => {
   it('still opens the verse when a row is clicked', () => {
     const onPick = vi.fn();
     const picked = row('Psalms 23:1', { score: 0.71 });
-    render(<CloseMatchHistory rows={[picked]} now={13_000} onPick={onPick} />);
+    render(<CloseMatchHistory rows={[picked]} onPick={onPick} />);
     fireEvent.click(screen.getByTestId('close-match-Psalms 23:1'));
     expect(onPick).toHaveBeenCalledTimes(1);
     /* The row carries the verse the panel sends to the wall: same book, same

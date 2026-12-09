@@ -87,7 +87,6 @@ export function LiveScripturePanel() {
      it is never cleared by a window, a new best match or a wall change, and
      only the cap pushes a row out. See services/close-match-history. */
   const [closeMatches, setCloseMatches] = useState<CloseMatch[]>([]);
-  const [clockMs, setClockMs] = useState(() => Date.now());
   const lastBestSlotRef = useRef<BestSlot | null>(null);
   const detectionIsFinal = Boolean(live.detectionsAreFinal);
   const [detectionLatencyMs, setDetectionLatencyMs] = useState(0);
@@ -199,14 +198,6 @@ export function LiveScripturePanel() {
       run: (text, isFinal) => detectFromTextRef.current(text, isFinal),
     });
   }
-
-  /* The age on each Close Match row moves on its own, and only while there is
-     a row to show it on. */
-  useEffect(() => {
-    if (!closeMatches.length) return undefined;
-    const id = setInterval(() => setClockMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [closeMatches.length]);
 
   useEffect(() => {
     refreshInputs();
@@ -1962,7 +1953,6 @@ export function LiveScripturePanel() {
             <div style={styles.matchList} data-testid="close-match-list">
               <CloseMatchHistory
                 rows={closeMatches}
-                now={clockMs}
                 onPick={(row) => sendHit(
                   { reference: row.reference, text: row.text, book: row.book, chapter: row.chapter, verse: row.verse, version: row.version },
                   { goLive: true, confidence: row.score ?? undefined, sourceMode: row.mode ?? undefined },
