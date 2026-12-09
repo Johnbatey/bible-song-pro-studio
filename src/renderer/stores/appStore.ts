@@ -1109,6 +1109,8 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     transcript: '',
     bestHit: null,
     suggestions: [],
+    detections: [],
+    detectionsAreFinal: false,
     autoProject: true,
     autoVersionSwitch: true,
     autoProjectQuoted: false,
@@ -1459,7 +1461,13 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         },
         liveScripture: {
           ...current.liveScripture,
-          ...(saved.liveScripturePrefs && typeof saved.liveScripturePrefs === 'object' ? saved.liveScripturePrefs : {})
+          ...(saved.liveScripturePrefs && typeof saved.liveScripturePrefs === 'object' ? saved.liveScripturePrefs : {}),
+          /* Runtime results are never restored from disk: the last service's
+             Best Match belongs to the last session, not to this launch. */
+          bestHit: null,
+          suggestions: [],
+          detections: [],
+          detectionsAreFinal: false,
         },
         uiLocale: isUiLocale(saved.uiLocale) ? saved.uiLocale : current.uiLocale,
         fxSettings: saved.fxSettings && typeof saved.fxSettings === 'object'

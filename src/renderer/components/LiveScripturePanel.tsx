@@ -67,8 +67,12 @@ export function LiveScripturePanel() {
   const [notice, setNotice] = useState<{ text: string; tone: 'fault' | 'info' }>({ text: '', tone: 'info' });
   const reportFault = (text: string) => setNotice({ text, tone: 'fault' });
   const reportInfo = (text: string) => setNotice({ text, tone: 'info' });
-  const [rankedDetections, setRankedDetections] = useState<VerseDetection[]>([]);
-  const [detectionIsFinal, setDetectionIsFinal] = useState(false);
+  /* The ranked detections live in the shared slice, with the rest of what the
+     card shows: the confidence, the match tier and the two projection switches
+     under Best Match all read them, and a popped-out Live dock used to have
+     none of it until a detection happened in that window. */
+  const rankedDetections: VerseDetection[] = live.detections || [];
+  const detectionIsFinal = Boolean(live.detectionsAreFinal);
   const [detectionLatencyMs, setDetectionLatencyMs] = useState(0);
   const [songMatches, setSongMatches] = useState<SongDetection[]>([]);
   const [pickedSongId, setPickedSongId] = useState<string | null>(null);
@@ -499,10 +503,13 @@ export function LiveScripturePanel() {
     }
 
     lastDetectionTextRef.current = transcriptKey;
-    setRankedDetections(effectiveDetections);
-    setDetectionIsFinal(isFinal);
     setDetectionLatencyMs(Math.max(0, Math.round(performance.now() - detectionStartedAt)));
-    setLive({ bestHit: topHit, suggestions: effectiveSuggestions });
+    setLive({
+      bestHit: topHit,
+      suggestions: effectiveSuggestions,
+      detections: effectiveDetections,
+      detectionsAreFinal: isFinal,
+    });
     if (useAppStore.getState().syncTranscriptWithLive) {
       setTranscription({ isActive: true, confidence: effectiveDetections[0]?.confidence ?? (topHit ? 0.65 : 0.45) });
     }
@@ -600,6 +607,9 @@ export function LiveScripturePanel() {
     };
     if (detectTimerRef.current) clearTimeout(detectTimerRef.current);
     detectTimerRef.current = null;
+    /* A new session starts with no ranked detections: the card's numbers belong
+       to the words just heard, and the previous session's are not those. */
+    setLive({ detections: [], detectionsAreFinal: false });
 
     if (currentEngine === 'deepgram') {
       const started = await window.BSP?.stt?.start({});

@@ -771,6 +771,16 @@ export interface LiveScriptureState {
   transcript: string;
   bestHit: BibleSearchResult | null;
   suggestions: BibleSearchResult[];
+  /**
+   * The ranked detections behind `bestHit`, with their mode and confidence.
+   * In the store rather than in the panel, because the panel can be in a
+   * window of its own: the confidence, the match tier and the two projection
+   * switches under the Best Match card all read them, and a popped-out Live
+   * dock used to show a card with no numbers and switches that did nothing
+   * until a detection happened in that window.
+   */
+  detections: VerseDetection[];
+  detectionsAreFinal: boolean;
   autoProject: boolean;
   autoVersionSwitch: boolean;
   autoProjectQuoted: boolean;
@@ -1043,6 +1053,8 @@ declare global {
         armEnd: (payload: { armed: boolean }) => Promise<{ ok: boolean; armed: boolean; expiresAt: number | null }>;
         /** Arming is decided in main, so the desk and the phone always agree. */
         onEndArm: (cb: (payload: { armed: boolean; expiresAt: number | null }) => void) => () => void;
+        /** A service started, ended or was renamed, or the end-arm changed. */
+        onChanged: (cb: (payload: { status?: any; sessions?: Array<{ id: string; name?: string; startedAt?: number }> }) => void) => () => void;
         end: () => Promise<any>;
         addEntry: (payload: { type: string; reference: string; book?: string; chapter?: number; verse?: number; text: string; version?: string; mode?: string; source?: string; confidence?: number }) => Promise<any>;
         list: () => Promise<{ ok: boolean; sessions: Array<{ id: string; name: string; startedAt: string; endedAt: string | null; entries: number }> }>;
@@ -1200,6 +1212,10 @@ declare global {
         relaySongSync: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void;
         /** A song move asked for in another window, to be dispatched here. */
         onSongSync: (cb: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void) => () => void;
+        /** Hands a message move (Queue row, crew note) to the other windows. */
+        relayMessageSync: (detail: { title?: string; text?: string; type?: string; alertConfig?: unknown }) => void;
+        /** A message move asked for in another window, to be dispatched here. */
+        onMessageSync: (cb: (detail: { title?: string; text?: string; type?: string; alertConfig?: unknown }) => void) => () => void;
       };
       /** Keep the native app menu in the same UI locale as the renderer. */
       i18n?: {
