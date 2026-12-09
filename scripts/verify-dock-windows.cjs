@@ -239,11 +239,26 @@ async function main() {
   }
 
   /* A fresh profile opens on the welcome canvas; this is the chip an operator
-     presses for the shipped arrangement. */
-  await read(op, `(() => {
+     presses for the shipped arrangement.
+
+     Pressed as a state, not once: the bridge answers before React has mounted
+     the canvas, so a press fired as soon as the window stopped loading could
+     land on nothing. Then no dock ever drew and the first check reported
+     "null" — the press had missed, not the arrangement. It is also satisfied
+     by a window that already has a layout, because a profile is not always
+     empty. */
+  const restored = await until(async () => read(op, `(() => {
+    if (document.querySelectorAll('.dv-tab').length > 1) return 'already drawn';
     const restore = document.querySelector('[data-testid="dock-empty"] .dock-empty__chip--primary');
-    if (restore) restore.click();
-  })()`);
+    if (!restore) return false;
+    restore.click();
+    return 'pressed the restore chip';
+  })()`).catch(() => null), 30000, 300);
+  check(
+    'the welcome canvas offers the shipped arrangement',
+    Boolean(restored),
+    String(restored || 'no restore chip drew and no dock was open'),
+  );
 
   const tabs = await until(
     () => read(op, `(() => {
