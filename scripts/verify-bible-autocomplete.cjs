@@ -200,6 +200,38 @@ async function typeInto(win, text) {
   await typeText(win, text);
 }
 
+/* The panel answers a key through a state update and an effect, so the new
+   value is not there the instant the key goes up. Read it until it is the
+   expected one; a single look after a fixed delay is what made this check
+   fail on a loaded machine. The result says what it waited for and how long. */
+async function waitForValue(win, expected, timeoutMs = 5000) {
+  const started = Date.now();
+  let last = null;
+  while (Date.now() - started < timeoutMs) {
+    last = await readInput(win);
+    if (last === expected) return { ok: true, waited: Date.now() - started, last };
+    await wait(100);
+  }
+  return { ok: false, waited: Date.now() - started, last };
+}
+
+/* The same for anything the page shows: the preview, the book list, a list
+   closing. True means the condition was met; otherwise the caller reports
+   what was asked, for how long, and what was there at the end. */
+async function waitForTruthy(win, expression, what, timeoutMs = 5000) {
+  const started = Date.now();
+  let last = null;
+  while (Date.now() - started < timeoutMs) {
+    last = await win.webContents.executeJavaScript(expression).catch(() => null);
+    if (last) return { ok: true, waited: Date.now() - started, last, what };
+    await wait(100);
+  }
+  return { ok: false, waited: Date.now() - started, last, what };
+}
+
+const missed = (result, expected) =>
+  `waited ${result.waited}ms for ${JSON.stringify(expected)}; last saw ${JSON.stringify(result.last)}`;
+
 const failures = [];
 const check = (name, ok, detail) => {
   if (ok) console.log(`  ok   ${name}`);
@@ -327,14 +359,16 @@ async function main() {
      wait for the real 66-book list, not the 11-name placeholder. */
   const deadline = Date.now() + 30000;
   let ready = false;
+  let firstAttempt = null;
   while (Date.now() < deadline && !ready) {
-    await wait(1000);
     await typeInto(win, 'Ecc');
     await pressKey(win, 'Space');
-    ready = (await readInput(win)) === 'Ecclesiastes ';
+    const answer = await waitForValue(win, 'Ecclesiastes ', 1500);
+    ready = answer.ok;
+    firstAttempt = firstAttempt || answer;
   }
   if (!ready) {
-    check('Bible book list loads in the panel', false, `typed "Ecc" + Space gave ${JSON.stringify(await readInput(win))}`);
+    check('Bible book list loads in the panel', false, `typed "Ecc" + Space gave ${missed(firstAttempt, 'Ecclesiastes ')}`);
     console.log('bible-autocomplete: 1 failed');
     app.exit(1);
     return;
@@ -353,11 +387,14 @@ async function main() {
     ghost && ghost.colour !== ghost.typedColour, JSON.stringify(ghost));
 
   await pressKey(win, 'Space');
-  check('"Ecc" + Space completes to "Ecclesiastes"', (await readInput(win)) === 'Ecclesiastes ', await readInput(win));
-  check('the preview goes once the name is accepted', (await readGhost(win)) === null);
+  const acceptedName = await waitForValue(win, 'Ecclesiastes ');
+  check('"Ecc" + Space completes to "Ecclesiastes"', acceptedName.ok, missed(acceptedName, 'Ecclesiastes '));
+  const ghostGone = await waitForTruthy(win, `document.querySelector('[data-bible-book-ghost]') === null`, 'the preview to go');
+  check('the preview goes once the name is accepted', ghostGone.ok, `${ghostGone.what}: waited ${ghostGone.waited}ms, still on screen`);
   await typeText(win, '3');
   await pressKey(win, 'Space');
-  check('chapter + Space opens the verse after it', (await readInput(win)) === 'Ecclesiastes 3:', await readInput(win));
+  const chapterDone = await waitForValue(win, 'Ecclesiastes 3:');
+  check('chapter + Space opens the verse after it', chapterDone.ok, missed(chapterDone, 'Ecclesiastes 3:'));
   await typeText(win, '16');
   await pressKey(win, 'Return');
   const sent = await waitForLive(win, 'Ecclesiastes 3:16');
@@ -368,11 +405,13 @@ async function main() {
   const numbered = await readGhost(win);
   check('numbered books preview too', numbered && numbered.text === '1 Thessalonians' && numbered.faint === 'ssalonians', JSON.stringify(numbered));
   await pressKey(win, 'Space');
-  check('"1 The" + Space completes to "1 Thessalonians"', (await readInput(win)) === '1 Thessalonians ', await readInput(win));
+  const numberedAccepted = await waitForValue(win, '1 Thessalonians ');
+  check('"1 The" + Space completes to "1 Thessalonians"', numberedAccepted.ok, missed(numberedAccepted, '1 Thessalonians '));
 
   await typeInto(win, 'rev');
   await pressKey(win, 'Tab');
-  check('Tab accepts the completion', (await readInput(win)) === 'Revelation ', await readInput(win));
+  const tabbed = await waitForValue(win, 'Revelation ');
+  check('Tab accepts the completion', tabbed.ok, missed(tabbed, 'Revelation '));
 
   await typeInto(win, 'ecc 12:13');
   const typedCompact = await readInput(win);
@@ -411,20 +450,26 @@ async function main() {
   const stepped = await readPicker(win);
   check('the arrow keys walk the list', stepped && stepped.selected === 1, JSON.stringify(stepped));
   await pressKey(win, 'Return');
-  check('Enter takes the highlighted book', (await readInput(win)) === `${stepped.books[1]} `, await readInput(win));
-  check('the list closes once a book is taken', (await readPicker(win)) === null);
+  const taken = await waitForValue(win, `${stepped.books[1]} `);
+  check('Enter takes the highlighted book', taken.ok, missed(taken, `${stepped.books[1]} `));
+  const closed = await waitForTruthy(win, `document.querySelector('[data-bible-book-picker]') === null`, 'the list to close');
+  check('the list closes once a book is taken', closed.ok, `${closed.what}: waited ${closed.waited}ms, still listed`);
 
   await typeInto(win, '1 ');
   const numbered1 = await readPicker(win);
   check('"1 " lists the numbered books in canon order',
     numbered1 && numbered1.books[0] === '1 Samuel' && numbered1.books.length === 8, JSON.stringify(numbered1));
   await pressKey(win, 'Return');
-  check('Enter takes the first numbered book', (await readInput(win)) === '1 Samuel ', await readInput(win));
+  const firstNumbered = await waitForValue(win, '1 Samuel ');
+  check('Enter takes the first numbered book', firstNumbered.ok, missed(firstNumbered, '1 Samuel '));
 
   await typeInto(win, 'jo');
   await pressKey(win, 'Escape');
-  check('Escape puts the list away and leaves the typing alone',
-    (await readPicker(win)) === null && (await readInput(win)) === 'jo', await readInput(win));
+  const escaped = await waitForTruthy(win,
+    `document.querySelector('[data-bible-book-picker]') === null && ${INPUT_FINDER}.value === 'jo'`,
+    'the list to close and the typing to stay');
+  check('Escape puts the list away and leaves the typing alone', escaped.ok,
+    `waited ${escaped.waited}ms; last saw ${JSON.stringify(await readInput(win))}`);
 
   /* 4. A book on its own is a place to read from, not a keyword. */
   await typeInto(win, 'ecc');
