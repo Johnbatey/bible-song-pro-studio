@@ -432,23 +432,36 @@ async function main() {
     `${target} -> ${focus && focus.verse != null ? `verse ${focus.verse}` : 'no verse'}${focus && focus.inView ? ', on screen' : ', off screen'}`;
 
   /* A fresh profile opens on the welcome canvas; this is the chip an operator
-     presses for the shipped arrangement. */
-  await read(op, `(() => {
-    const restore = document.querySelector('[data-testid="dock-empty"] .dock-empty__chip--primary');
-    if (restore) restore.click();
+     presses for the shipped arrangement.
+
+     The chip is a render, so wait for it before pressing it, and require the
+     press to land. Before this, a click sent while the page was still drawing
+     hit nothing, and the check then spent 15 s waiting for docks nobody had
+     asked for and reported `null` — a dropped action dressed as a missing
+     layout. */
+  const tabsDrawn = () => read(op, `(() => {
+    const found = Array.from(document.querySelectorAll('.dv-tab')).map((el) => (el.textContent || '').trim());
+    return found.length > 1 ? found : null;
   })()`);
 
-  const tabs = await until(
-    () => read(op, `(() => {
-      const found = Array.from(document.querySelectorAll('.dv-tab')).map((el) => (el.textContent || '').trim());
-      return found.length > 1 ? found : null;
-    })()`),
-    15000,
-  );
+  const already = await until(tabsDrawn, 3000);
+  let pressed = 'the layout was already up';
+  if (!already) {
+    const chip = await until(() => read(op, `(() => {
+      const restore = document.querySelector('[data-testid="dock-empty"] .dock-empty__chip--primary');
+      if (!restore) return null;
+      restore.click();
+      return 'pressed';
+    })()`), 20000);
+    pressed = chip ? 'pressed the default-layout chip' : 'the default-layout chip never appeared';
+  }
+
+  const tabs = already || await until(tabsDrawn, 15000);
+  const lastTabs = tabs || await read(op, `Array.from(document.querySelectorAll('.dv-tab')).map((el) => (el.textContent || '').trim())`).catch(() => null);
   check(
     'the default layout draws the Bible and Live docks',
     Boolean(tabs && tabs.some((tab) => /Bible/.test(tab)) && tabs.some((tab) => /Live/.test(tab))),
-    JSON.stringify(tabs),
+    tabs ? JSON.stringify(tabs) : `waited 15000 ms (limit) for the docks after ${pressed}; last saw ${JSON.stringify(lastTabs)}`,
   );
 
   /* Record what the panel sends, so "the dock stayed put" can say whether it
