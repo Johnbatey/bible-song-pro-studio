@@ -390,6 +390,37 @@ export async function startAudioCapture(options: AudioCaptureOptions): Promise<A
 
   // Native sample rate AudioContext (44.1kHz or 48kHz for pristine studio-quality sound)
   const context = new AudioContext();
+  /* A context can be born suspended, and a suspended context pulls no audio: the
+     worklet never runs, the meter sits at zero and no pass ever hears a word,
+     while the panel looks like it is listening. That is the shape of a restart
+     that "never comes back": the operator stops, presses Play, and waits for
+     audio that will not arrive. Resume before the graph is built, and give it a
+     moment to reach running; if it does not, say so instead of pretending. */
+  /* Read through a call: the state changes on an event, so a value narrowed at
+     one check is not the value at the next. */
+  const contextRuns = () => context.state === 'running';
+  if (!contextRuns()) {
+    await context.resume().catch(() => {});
+    if (!contextRuns()) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          if (!contextRuns()) return;
+          context.removeEventListener('statechange', done);
+          resolve();
+        };
+        context.addEventListener('statechange', done);
+        setTimeout(() => {
+          context.removeEventListener('statechange', done);
+          resolve();
+        }, 2000);
+      });
+    }
+    if (!contextRuns()) {
+      stream.getTracks().forEach((track) => track.stop());
+      context.close().catch(() => {});
+      throw new Error('The microphone did not start. Press Play again.');
+    }
+  }
 
   const blobUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'application/javascript' }));
   try {
