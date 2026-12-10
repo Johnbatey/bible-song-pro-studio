@@ -470,11 +470,25 @@ async function main() {
     await win.webContents.executeJavaScript(
       `document.querySelectorAll('.surface-case')[${index}].scrollIntoView({ block: 'center', behavior: 'instant' })`,
     );
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const rect = await win.webContents.executeJavaScript(`(() => {
-      const r = document.querySelectorAll('.surface-frame')[${index}].getBoundingClientRect();
-      return { left: r.left, top: r.top, width: r.width, height: r.height };
-    })()`);
+    /* The capture is a box on the screen, so wait until the scrolled frame is
+       actually in the viewport and painted there, not 100 ms. */
+    const rect = await (async () => {
+      const deadline = Date.now() + 15000;
+      let box = null;
+      while (Date.now() < deadline) {
+        box = await win.webContents.executeJavaScript(`(() => {
+          const r = document.querySelectorAll('.surface-frame')[${index}].getBoundingClientRect();
+          const inView = r.top >= 0 && r.bottom <= innerHeight && r.height > 0 && r.width > 0;
+          return { left: r.left, top: r.top, width: r.width, height: r.height, inView };
+        })()`);
+        if (box && box.inView) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      await win.webContents.executeJavaScript(
+        'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+      );
+      return box;
+    })();
     const ink = inkShare((await win.webContents.capturePage({
       x: Math.round(rect.left),
       y: Math.round(rect.top),
