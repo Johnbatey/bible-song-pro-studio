@@ -183,7 +183,11 @@ describe('what the wall may show', () => {
        to show it: one look arms the guess, the next one shows it. */
     expect(fresh.detect(quote, live).detections).toEqual([]);
     expect(fresh.detect(`${quote} in green pastures`, live).detections[0]?.displayRef).toBe('Psalms 23:1');
-  });
+    /* Two real searches over the corpus: 5 s is vitest's default, and on a
+       machine running the rest of the suite this took 6.2 s and failed a rule
+       that holds. The timeout is a hang guard, not the assertion; the two
+       expectations above are unchanged. */
+  }, 20000);
 
   it('keeps a guess off the wall when the next look disagrees', () => {
     const fresh = createVerseDetectionService();
