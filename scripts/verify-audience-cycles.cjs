@@ -136,11 +136,19 @@ require(path.join(__dirname, '..', 'src', 'electron', 'main.cjs'));
     /* What the desk is projecting. The audience page takes the same state over
        the same channel a service does. */
     await operator.webContents.executeJavaScript(PROJECT);
-    await wait(500);
 
-    const buttonOffBefore = await operator.webContents.executeJavaScript(BUTTON_OFF);
+    /* The button reads its state from the store, and PROJECT is a state push:
+       wait for the button to say off rather than for 500 ms, so a push that
+       never landed is reported as a button that never changed. */
+    const buttonOffBefore = await did(
+      () => operator.webContents.executeJavaScript(BUTTON_OFF).catch(() => false),
+      10000,
+    );
+    const titleBefore = await operator.webContents.executeJavaScript(BUTTON_TITLE);
     check('the Audience button starts off with no window open', buttonOffBefore,
-      `button title: ${await operator.webContents.executeJavaScript(BUTTON_TITLE)}`);
+      buttonOffBefore
+        ? `button title: ${titleBefore}`
+        : `waited 10000 ms (limit) for the button to read as off; button title: ${titleBefore}`);
 
     const cycles = 3;
     let keptWindowId = null;
@@ -246,14 +254,27 @@ require(path.join(__dirname, '..', 'src', 'electron', 'main.cjs'));
 
       /* 7. And it stays: the close that was taken back must not hide it a
             moment later, once the transition it was waiting for has landed. */
-      await wait(3000);
-      const stillUp = !display.isDestroyed() && display.isVisible();
-      const stillDrawn = stillUp
-        ? await display.webContents.executeJavaScript(`(document.body.innerText || '').includes(${JSON.stringify(MARKER)})`).catch(() => false)
-        : false;
+      /* This asks the window to STAY up and drawn for three seconds, so the
+         three seconds are the subject and not a wait for a paint. The read is
+         still a wait on the state: it watches for the whole window and reports
+         the first moment the window went away or came back blank. */
+      const heldFrom = Date.now();
+      let heldUp = true;
+      let lastSeen = null;
+      while (Date.now() - heldFrom < 3000) {
+        const up = !display.isDestroyed() && display.isVisible();
+        const drawnNow = up
+          ? await display.webContents.executeJavaScript(`(document.body.innerText || '').includes(${JSON.stringify(MARKER)})`).catch(() => false)
+          : false;
+        lastSeen = { up, drawn: drawnNow, atMs: Date.now() - heldFrom };
+        if (!up || !drawnNow) { heldUp = false; break; }
+        await wait(100);
+      }
       check(`cycle ${cycle}: the reopened window is still on screen and drawn three seconds later`,
-        Boolean(stillUp && stillDrawn),
-        stillUp ? (stillDrawn ? 'up and drawn' : 'up but empty') : 'it was hidden again after the reopen');
+        heldUp,
+        heldUp
+          ? `up and drawn for the whole ${lastSeen.atMs} ms`
+          : `it changed at ${lastSeen.atMs} ms: visible ${lastSeen.up}, drawn ${lastSeen.drawn}`);
 
       /* 8. Close for the next cycle, and check the close holds. */
       await operator.webContents.executeJavaScript(CLICK_AUDIENCE);
