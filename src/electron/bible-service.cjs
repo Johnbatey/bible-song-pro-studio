@@ -11,6 +11,7 @@ const {
   parseOpenSongXml,
   parseUsfmText,
   parseJsonBible,
+  parseCsvBible,
 } = require('./bible-parsing.cjs');
 const { BIBLE_BOOK_TRANSLATIONS } = require('./bible-translations.cjs');
 
@@ -870,6 +871,13 @@ async function importBibleFile({ filePath, overwrite = false }) {
         localizedBookNames = res.localizedBookNames;
       } else if (ext === '.usfm' || ext === '.sfm' || content.trim().startsWith('\\id')) {
         const res = parseUsfmText(content, baseId);
+        booksData = res.bibleData;
+        localizedBookNames = res.localizedBookNames;
+      } else if (ext === '.csv') {
+        /* The picker lists CSV, so it has to import. Reading it as JSON, which
+           is what happened before, said only "Unexpected token". */
+        const res = parseCsvBible(content, baseId);
+        if (res.error) return { ok: false, error: res.error };
         booksData = res.bibleData;
         localizedBookNames = res.localizedBookNames;
       } else {

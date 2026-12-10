@@ -128,6 +128,22 @@ async function run() {
   assert.strictEqual(john3.length, 2, 'SQLite verses should be readable through getChapter');
   assert.match(john3[0].text, /For God so loved the world/, 'Verse text should survive the import');
 
+  /* CSV: the file picker has always offered .csv, so a CSV Bible must import.
+     It used to be handed to the JSON parser, which answered "Unexpected token".
+     The row text carries commas and the file carries CRLF, as real exports do. */
+  const csvPath = path.join(tmpDir, 'CSV_TEST.csv');
+  fs.writeFileSync(csvPath,
+    'Book,Chapter,Verse,Text\r\n'
+    + 'Ruth,1,16,"And Ruth said, Intreat me not to leave thee, nor to return from following after thee."\r\n'
+    + 'Ruth,1,17,"Where thou diest, will I die, and there will I be buried."\r\n',
+    'utf8');
+  const resCsv = await importBibleFile({ filePath: csvPath });
+  assert.strictEqual(resCsv.ok, true, 'CSV import should succeed: ' + (resCsv.error || ''));
+  assert.strictEqual(resCsv.versionId, 'CSV_TEST');
+  const ruth = getChapter('CSV_TEST', 'Ruth', 1);
+  assert.strictEqual(ruth.length, 2, 'CSV verses should be readable through getChapter');
+  assert.match(ruth[0].text, /Intreat me not to leave thee/, 'quoted CSV text with commas must survive');
+
   // Test 5: a file whose id collides with a bundled translation is refused, not written
   const kjvFile = path.join(tmpDir, 'KJV.xml');
   fs.writeFileSync(kjvFile, '<bible><b n="Genesis"><c n="1"><v n="1">In the beginning</v></c></b></bible>', 'utf8');

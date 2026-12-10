@@ -486,9 +486,104 @@ function parseJsonBible(jsonObj, fallbackId) {
   return { name: fallbackId, bibleData, localizedBookNames };
 }
 
+/**
+ * A CSV Bible, the shape most Bible software exports: one row per verse, with a
+ * header naming the columns. The file picker has always offered .csv, so a file
+ * it offered must import rather than be handed to the JSON parser.
+ *
+ *   Book,Chapter,Verse,Text
+ *   John,3,16,For God so loved the world
+ *
+ * The header may use the usual aliases (bookname/book/b, chapter/ch/c,
+ * verse/v, text/verse_text/scripture/content), in any order, and a field may be
+ * quoted, because verse text carries commas.
+ */
+function parseCsvFieldRows(csvText) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  const text = String(csvText || '').replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i += 1; } else { quoted = false; }
+      } else field += ch;
+      continue;
+    }
+    if (ch === '"') { quoted = true; continue; }
+    if (ch === ',') { row.push(field); field = ''; continue; }
+    if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i += 1;
+      row.push(field); field = '';
+      if (row.some((cell) => String(cell).trim() !== '')) rows.push(row);
+      row = [];
+      continue;
+    }
+    field += ch;
+  }
+  row.push(field);
+  if (row.some((cell) => String(cell).trim() !== '')) rows.push(row);
+  return rows;
+}
+
+function parseCsvBible(csvText, fallbackId) {
+  const bibleData = {};
+  const localizedBookNames = [];
+  const bookOwners = new Map();
+  const rows = parseCsvFieldRows(csvText);
+  const header = (rows.shift() || []).map((cell) => String(cell).trim().toLowerCase());
+
+  const columnOf = (...names) => header.findIndex((cell) => names.includes(cell));
+  const bookCol = columnOf('book', 'bookname', 'book_name', 'b');
+  const chapterCol = columnOf('chapter', 'ch', 'c');
+  const verseCol = columnOf('verse', 'v');
+  const textCol = columnOf('text', 'verse_text', 'scripture', 'content', 't');
+
+  if (bookCol < 0 || chapterCol < 0 || verseCol < 0 || textCol < 0) {
+    return {
+      name: fallbackId,
+      bibleData,
+      localizedBookNames,
+      error: 'That CSV file needs a header row naming its book, chapter, verse and text columns.',
+    };
+  }
+
+  const detectedLang = detectBibleLanguage(csvText.slice(0, 4000), fallbackId);
+  let bookIndex = 1;
+
+  rows.forEach((cells) => {
+    const bookName = String(cells[bookCol] || '').trim();
+    const chapter = String(cells[chapterCol] || '').trim();
+    const verse = String(cells[verseCol] || '').trim();
+    const text = stripTags(String(cells[textCol] || '').trim());
+    if (!bookName || !chapter || !verse || !text) return;
+
+    const canonical = matchCanonicalBook(bookName) || CANONICAL_BOOKS[bookIndex - 1] || { name: bookName, code: `B${bookIndex}` };
+    const bookNumber = canonical.number || bookIndex;
+    const localizedName = uniqueBookName(
+      bibleData,
+      bookOwners,
+      resolveLocalizedBookName(bookName, bookNumber, detectedLang),
+      bookNumber
+    );
+    if (!bibleData[localizedName]) {
+      bibleData[localizedName] = {};
+      localizedBookNames.push({ number: bookNumber, code: canonical.code || `B${bookIndex}`, name: localizedName });
+      bookIndex += 1;
+    }
+    if (!bibleData[localizedName][chapter]) bibleData[localizedName][chapter] = {};
+    bibleData[localizedName][chapter][verse] = text;
+  });
+
+  return { name: fallbackId, bibleData, localizedBookNames };
+}
+
 module.exports = {
   CANONICAL_BOOKS,
   matchCanonicalBook,
+  parseCsvBible,
   detectBibleLanguage,
   resolveLocalizedBookName,
   parseXmlBible,
