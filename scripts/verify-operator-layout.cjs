@@ -7,9 +7,36 @@ const {
   pressPanelChip,
   pressStartFromDefaultLayout,
 } = require('./lib/dock-layout.cjs');
+const { waitForPaint, missedPaint } = require('./lib/paint.cjs');
 
 const targetUrl = process.argv[2] || 'http://127.0.0.1:5173/';
 const outDir = path.join(process.cwd(), 'artifacts', 'operator-layout');
+
+/* A reading once the docks have a real size and their titles are drawn, or the
+   last reading when the limit passes: the limit is a hang guard, and a miss says
+   what was waited for. */
+async function untilArrangement(win, timeoutMs = 60000) {
+  const startedAt = Date.now();
+  let value = null;
+  const read = () => win.webContents.executeJavaScript(`(() => {
+    const root = document.querySelector('.bsp-dock-root');
+    const rect = root ? root.getBoundingClientRect() : null;
+    return {
+      root: rect ? { w: rect.width, h: rect.height } : null,
+      titles: Array.from(document.querySelectorAll('.dock-tab__title'))
+        .map((el) => el.textContent.trim()).filter(Boolean),
+      panels: document.querySelectorAll('.dock-panel').length,
+    };
+  })()`);
+  while (Date.now() - startedAt < timeoutMs) {
+    value = await read().catch(() => null);
+    const drawn = value && value.root && value.root.w > 300 && value.root.h > 160
+      && value.titles.length >= 2 && value.panels >= 2;
+    if (drawn) return { ok: true, waitedMs: Date.now() - startedAt, value };
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return { ok: false, waitedMs: Date.now() - startedAt, value };
+}
 
 function assertBox(name, box) {
   if (!box || box.w <= 0 || box.h <= 0) {
@@ -134,7 +161,14 @@ async function main() {
   // arrangement this state measures.
   await loadWithNoSavedLayout(win, targetUrl);
   await pressStartFromDefaultLayout(win);
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  /* The arrangement is a render, and its picture and boxes are the assertion:
+     wait for the painted dock root and its real size, not 1000 ms. */
+  const painted = await waitForPaint(win, { selector: '.bsp-dock-root' });
+  if (!painted.ok) throw new Error(missedPaint(painted, 'the shipped dock layout'));
+  const arrangement = await untilArrangement(win);
+  if (!arrangement.ok) {
+    throw new Error(`waited ${arrangement.waitedMs} ms (limit 60000) for the shipped arrangement to draw; last saw ${JSON.stringify(arrangement.value)}`);
+  }
 
   const image = await win.webContents.capturePage();
   const pngPath = path.join(outDir, 'layout.png');
