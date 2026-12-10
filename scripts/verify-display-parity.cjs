@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, nativeImage } = require('electron');
+const { waitForPaint, missedPaint } = require('./lib/paint.cjs');
 
 const baseUrl = process.argv[2] || 'http://127.0.0.1:5173';
 const outDir = path.join(process.cwd(), 'artifacts', 'display-parity');
@@ -99,9 +100,14 @@ async function capture(url, name) {
     webPreferences: { backgroundThrottling: false },
   });
   await win.loadURL(url);
-  await new Promise((resolve) => setTimeout(resolve, 900));
+  /* The page is drawn (box, fonts, two frames), then put in the state both
+     captures share, then drawn once more. Neither left-over sleep was a
+     measurement; the pixel comparison below is. */
+  const before = await waitForPaint(win, { selector: '#root' });
+  if (!before.ok) throw new Error(`${name}: ${missedPaint(before, 'the page before the capture')}`);
   await prepareCapture(win);
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  const after = await waitForPaint(win, { selector: '#root' });
+  if (!after.ok) throw new Error(`${name}: ${missedPaint(after, 'the page after preparing the capture')}`);
   const image = await win.webContents.capturePage();
   const pngPath = path.join(outDir, `${name}.png`);
   fs.writeFileSync(pngPath, image.toPNG());
