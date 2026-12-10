@@ -3,6 +3,7 @@ const path = require('node:path');
 const { app, BrowserWindow } = require('electron');
 
 const { inkShare, lumaAt } = require('./lib/ink.cjs');
+const { waitForPaint, missedPaint } = require('./lib/paint.cjs');
 
 /* Pinned by name, not by position. The fixture page falls back to
    programSurfaceFixtures[2] when no ?fixture is given, so this check quietly
@@ -54,7 +55,10 @@ async function main() {
   });
 
   await win.loadURL(targetUrl);
-  await new Promise((resolve) => setTimeout(resolve, 900));
+  /* Drawn, not 900 ms old: the surface has a box, the fonts are in and two
+     frames have been painted. The box and the pixels below are the assertions. */
+  const paint = await waitForPaint(win, { selector: '.program-surface' });
+  if (!paint.ok) throw new Error(missedPaint(paint, 'the audience program surface'));
 
   const text = await win.webContents.executeJavaScript('document.body.innerText');
   if (!text.includes('All things work together for good')) {
