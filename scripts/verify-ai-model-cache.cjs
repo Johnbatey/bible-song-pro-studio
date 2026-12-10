@@ -38,6 +38,7 @@ const {
   isLockedFileError,
   describeModelLoadError,
   loadWithCacheRepair,
+  MIN_WEIGHT_BYTES,
 } = require('../src/electron/whisper-onnx-service.cjs');
 
 /* The service derives the cache from userData, so the temp folder is the
@@ -84,8 +85,20 @@ async function run() {
   const listed = service.status().models.find((m) => m.key === model.key);
   assert.equal(listed.downloaded, false, 'the settings row must offer the download again for an aborted download');
 
-  /* 3. Real weights are downloaded. */
+  /* 3. A fragment is not a download. This is the assertion that fails on the
+        old rule, which accepted any file with a byte in it: a write that the
+        machine interrupted leaves a small file behind, the app called it
+        downloaded, and every load then died opening it — the EPERM in #38. */
   writeFile(onnxFile, 64);
+  assert.equal(isModelCached(cacheDir, model), false, 'a truncated weight file must not read as downloaded');
+  assert.equal(
+    service.status().models.find((m) => m.key === model.key).downloaded,
+    false,
+    'the settings row must offer the download again after an interrupted write',
+  );
+
+  /* 3b. Real weights are downloaded. */
+  writeFile(onnxFile, MIN_WEIGHT_BYTES + 1024);
   assert.equal(isModelCached(cacheDir, model), true, 'a model with weights in it must read as downloaded');
   assert.equal(
     service.status().models.find((m) => m.key === model.key).downloaded,
@@ -112,6 +125,35 @@ async function run() {
   assert.equal(attempts, 2, `a locked file must be retried once (attempts: ${attempts})`);
   assert.deepEqual(recovered, { loaded: true }, 'the retry must be allowed to succeed');
 
+  /* 4b. A lock that ends shortly is survived: the retry waits, so a file the
+        machine holds for a moment does not cost the operator the download. */
+  writeFile(onnxFile, MIN_WEIGHT_BYTES + 1024);
+  let paused = 0;
+  const startedAt = Date.now();
+  await loadWithCacheRepair({
+    cacheDir,
+    model,
+    attempts: 3,
+    pauseMs: 200,
+    load: async () => {
+      paused += 1;
+      if (paused < 3) throw lockedFileError();
+      return { loaded: true };
+    },
+  });
+  assert.equal(paused, 3, `a locked file must be retried until it loads (attempts: ${paused})`);
+  assert.ok(Date.now() - startedAt >= 300, 'the retries must pause between attempts, not run back to back');
+
+  /* 4c. A lock that never ends leaves the cache cleared, so the next launch
+        starts the download instead of meeting the same file again. */
+  writeFile(onnxFile, MIN_WEIGHT_BYTES + 1024);
+  await assert.rejects(
+    () => loadWithCacheRepair({ cacheDir, model, attempts: 2, pauseMs: 50, load: async () => { throw lockedFileError(); } }),
+    (err) => err.code === 'EPERM',
+    'a lock that never ends must be reported',
+  );
+  assert.equal(fs.existsSync(modelDir), false, 'after every attempt failed, the broken model must be cleared for the next launch');
+
   /* 5. A model that is not all there is cleared before the attempt writes into
         it, so a half-finished download is never reused. */
   writeFile(onnxFile, 0);
@@ -129,7 +171,7 @@ async function run() {
   /* 6. Anything that is not a file lock is passed through untouched: a network
         failure must not be reported as a locked file, and must not wipe a
         download that is fine. */
-  writeFile(onnxFile, 64);
+  writeFile(onnxFile, MIN_WEIGHT_BYTES + 1024);
   const offline = Object.assign(new Error('fetch failed'), { code: 'ENOTFOUND' });
   await assert.rejects(
     () => loadWithCacheRepair({ cacheDir, model, load: async () => { throw offline; } }),

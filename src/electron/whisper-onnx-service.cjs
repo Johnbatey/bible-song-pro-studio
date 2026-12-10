@@ -178,7 +178,12 @@ function modelCacheDir(cacheDir, candidate) {
   return path.join(cacheDir, candidate.id);
 }
 
-/** Every `.onnx` file with bytes in it under a model's folder. */
+/* A weight file smaller than this is a fragment, not a model: every checkpoint
+   in the catalogue has at least one .onnx of tens of megabytes. It is the size
+   of an interrupted write — the file Windows then refuses to open with EPERM. */
+const MIN_WEIGHT_BYTES = 1024 * 1024;
+
+/** Every `.onnx` file under a model's folder that is big enough to be weights. */
 function weightFiles(dir, depth = 0) {
   if (depth > 3) return [];
   let entries;
@@ -194,7 +199,7 @@ function weightFiles(dir, depth = 0) {
       found.push(...weightFiles(full, depth + 1));
     } else if (entry.name.endsWith('.onnx')) {
       try {
-        if (fs.statSync(full).size > 0) found.push(full);
+        if (fs.statSync(full).size >= MIN_WEIGHT_BYTES) found.push(full);
       } catch (_) {}
     }
   }
@@ -299,20 +304,30 @@ function describeModelLoadError(cacheDir, err, candidate) {
  * network: scripts/verify-ai-model-cache.cjs drives it with a loader that fails
  * the way Windows did.
  */
-async function loadWithCacheRepair({ cacheDir, model, load }) {
+async function loadWithCacheRepair({ cacheDir, model, load, attempts = 3, pauseMs = 250 }) {
   /* A model that is not all there is started over: writing into the folder of a
      half-finished download is how the same truncated file gets reused. */
   if (!isModelCached(cacheDir, model)) discardModelCache(cacheDir, model);
-  try {
-    return await load();
-  } catch (err) {
-    if (!isLockedFileError(err)) throw err;
-    /* The lock can be the very file this attempt left open, so what it could
-       not write is cleared and the load tried once more before anyone is told
-       the model failed. */
-    if (!discardBlockedFile(cacheDir, model, err.path)) discardModelCache(cacheDir, model);
-    return load();
+  let lastError = null;
+  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
+    try {
+      return await load();
+    } catch (err) {
+      if (!isLockedFileError(err)) throw err;
+      lastError = err;
+      /* The lock can be the very file this attempt left open, or antivirus
+         reading it as it lands. On Windows the lock outlives the failure by a
+         moment, so the next attempt is made after a pause, and the file named
+         is cleared first (or the entry, when it cannot be named). */
+      if (!discardBlockedFile(cacheDir, model, err.path)) discardModelCache(cacheDir, model);
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, pauseMs * attempt));
+    }
   }
+  /* Every attempt was refused. The cache is cleared rather than left with the
+     file that failed: a next launch that reused it would meet the same lock and
+     never download again, which is how #38 came to need a reinstall. */
+  discardModelCache(cacheDir, model);
+  throw lastError;
 }
 
 /* `loadPipeline` is a test seam: scripts/verify-ai-warmup.cjs drives the
@@ -576,6 +591,7 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
 
 module.exports = {
   createOnnxWhisperService,
+  MIN_WEIGHT_BYTES,
   LOCAL_MODELS: MODELS,
   SUPPORTED_LANGUAGES,
   generationOptions,
