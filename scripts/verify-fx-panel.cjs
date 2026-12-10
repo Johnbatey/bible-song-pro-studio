@@ -127,13 +127,34 @@ const SETTINGS = `(() => {
 /** A fresh profile opens on the welcome canvas; the docks are opened the way a
     first-launch operator opens them. A dock the restored layout already has is
     brought forward by its tab; one it does not is opened from the DOCKS menu. */
+/* A state the page has to show, waited for instead of slept at. The limit is a
+   hang guard; a miss reports what was asked and what was there at the end. */
+async function waitFor(win, expression, what, timeoutMs = 10000) {
+  const startedAt = Date.now();
+  let last = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    last = await run(win, expression).catch(() => null);
+    if (last) return { ok: true, waitedMs: Date.now() - startedAt, value: last, what };
+    await wait(50);
+  }
+  return { ok: false, waitedMs: Date.now() - startedAt, value: last, what };
+}
+
+const missedWait = (result) =>
+  `waited ${result.waitedMs} ms (limit 10000) for ${result.what}; last saw ${JSON.stringify(result.value)}`;
+
 async function ensureDock(win, tabName) {
-  await run(win, `(() => {
+  const restored = await run(win, `(() => {
     const restore = document.querySelector('[data-testid="dock-empty"] .dock-empty__chip--primary');
     if (restore) restore.click();
-    return true;
+    return Boolean(restore);
   })()`);
-  await wait(900);
+  /* The restored layout is a render: wait for its tabs, not 900 ms. A layout
+     that never drew is reported as such rather than read as "no tab". */
+  const layout = await waitFor(win, `document.querySelectorAll('.dv-tab').length > 0`, 'the restored layout to draw its dock tabs');
+  if (!restored) {
+    console.log(`       no default-layout chip on this profile; ${missedWait(layout)}`);
+  }
 
   const byTab = `(() => {
     const tab = Array.from(document.querySelectorAll('.dv-tab'))
@@ -145,12 +166,26 @@ async function ensureDock(win, tabName) {
 
   if (await run(win, byTab)) return true;
 
-  await run(win, `(() => {
+  const menuClicked = await run(win, `(() => {
     const menu = document.querySelector('.titlebar-workspace-btn');
     if (menu) menu.click();
     return Boolean(menu);
   })()`);
-  await wait(400);
+  if (!menuClicked) {
+    console.log(`       no DOCKS menu button; ${missedWait(layout)}`);
+    return false;
+  }
+  /* The dropdown is rendered by a state change: wait for the entry it is about
+     to offer, so a menu that never opened fails here and says so. */
+  const itemReady = await waitFor(win, `(() => {
+    const item = Array.from(document.querySelectorAll('.workspace-dock-dropdown button'))
+      .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
+    return item ? true : false;
+  })()`, `the DOCKS menu to list ${tabName}`);
+  if (!itemReady.ok) {
+    console.log(`       ${missedWait(itemReady)}`);
+    return false;
+  }
   const opened = await run(win, `(() => {
     const item = Array.from(document.querySelectorAll('.workspace-dock-dropdown button'))
       .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
@@ -159,7 +194,13 @@ async function ensureDock(win, tabName) {
     return true;
   })()`);
   if (!opened) return false;
-  await wait(900);
+  /* And the dock's tab, once the dock it opened has drawn its chrome. */
+  const drawn = await waitFor(win, `(() => {
+    const tab = Array.from(document.querySelectorAll('.dv-tab'))
+      .find((el) => (el.textContent || '').trim() === ${JSON.stringify(tabName)});
+    return tab ? true : false;
+  })()`, `the ${tabName} dock to draw its tab after opening it`);
+  if (!drawn.ok) console.log(`       ${missedWait(drawn)}`);
   return run(win, byTab);
 }
 
