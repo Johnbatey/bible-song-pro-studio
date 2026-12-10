@@ -13,6 +13,8 @@ declare const dualVerse: {
   secondaryVerseNumber: typeof secondaryVerseNumber;
   secondaryMissing: typeof secondaryMissing;
   secondaryForProjection: typeof secondaryForProjection;
+  secondaryDrift: typeof secondaryDrift;
+  secondaryDriftNotice: typeof secondaryDriftNotice;
   SECONDARY_MISSING_NOTICE: typeof SECONDARY_MISSING_NOTICE;
 };
 export default dualVerse;
@@ -24,4 +26,14 @@ export function secondaryForProjection(
   fallbackReference: string,
   version: string,
 ): { text: string; reference: string; version: string; verse: number } | null;
+export interface SecondaryDrift {
+  kind: 'missing' | 'renumbered';
+  primary: number | null;
+  secondary: number | null;
+}
+export function secondaryDrift(
+  primaryNumber: number | string | null | undefined,
+  row: SecondaryRow | null | undefined,
+): SecondaryDrift | null;
+export function secondaryDriftNotice(drift: SecondaryDrift | null | undefined): string;
 export const SECONDARY_MISSING_NOTICE: string;

@@ -10,7 +10,7 @@ const SPLASH_TIMING = require('../shared/splash-timing.json');
 /* The second column's number comes from the row that was fetched, never from
    the primary verse. Shared with the Bible panel so both surfaces read it the
    same way. */
-const { secondaryForProjection } = require('../shared/dual-verse.cjs');
+const { secondaryForProjection, secondaryDrift } = require('../shared/dual-verse.cjs');
 
 // Guarantee single-instance execution across all operating systems.
 // If another instance is launched, focus the existing window rather than creating an invisible ghost process.
@@ -1282,12 +1282,13 @@ function projectVerse(v) {
   /* Dual reading travels inside the scene, where the display already knows how
      to set a second translation beside or under the first. */
   if (v.secondary && v.secondary.text) {
-    content.secondaryVerse = {
-      text: v.secondary.text,
-      reference: v.secondary.reference,
-      version: v.secondary.version,
-    };
-    content.dualLayout = v.dualLayout === 'horizontal' ? 'horizontal' : 'vertical';
+    /* Through the shared rule, so the column keeps the number of the verse it
+       actually carries instead of losing it on the way to the screen. */
+    const secondary = secondaryForProjection(v.secondary, v.reference, v.secondary.version);
+    if (secondary) {
+      content.secondaryVerse = secondary;
+      content.dualLayout = v.dualLayout === 'horizontal' ? 'horizontal' : 'vertical';
+    }
   }
   /* No transition of its own: the phone's FX are the app's FX now, and a scene
      carrying its own transition would quietly override the setting the phone
@@ -1410,6 +1411,11 @@ function remoteProjection(verse, body) {
     } else {
       projection.secondaryMissing = true;
     }
+    /* Same number, different passage is the quiet case: the row is there and
+       its number is not the one that was asked for. It travels with the
+       projection so the desk can say so. */
+    const drift = secondaryDrift(wanted, match);
+    if (drift) projection.secondaryDrift = drift;
   }
 
   return projection;

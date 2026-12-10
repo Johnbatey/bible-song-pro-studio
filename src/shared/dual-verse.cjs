@@ -46,9 +46,41 @@ function secondaryForProjection(row, fallbackReference, version) {
 /** What the panel says when the other translation has no such verse. */
 const SECONDARY_MISSING_NOTICE = 'This translation has no verse here.';
 
+/**
+ * What is wrong with the row that came back, if anything.
+ *
+ * `renumbered` is the quiet one: the row exists and it carries a different
+ * number than the primary verse, which means the two columns are two different
+ * passages rather than one passage in two languages. KJV Psalm 3:1 is the
+ * prayer; the French Louis Segond has nine verses in that psalm because it
+ * numbers the title, so LSG 3:1 is the superscription and LSG 3:2 is the KJV
+ * verse. Printing those side by side under one number is the drift this names.
+ */
+function secondaryDrift(primaryNumber, row) {
+  const own = secondaryVerseNumber(row);
+  const primary = Number(primaryNumber);
+  const primaryIsNumber = Number.isFinite(primary);
+  if (own === null) {
+    return { kind: 'missing', primary: primaryIsNumber ? primary : null, secondary: null };
+  }
+  if (primaryIsNumber && primary !== own) {
+    return { kind: 'renumbered', primary, secondary: own };
+  }
+  return null;
+}
+
+/** The line the operator reads for a drift, or '' when there is none. */
+function secondaryDriftNotice(drift) {
+  if (!drift) return '';
+  if (drift.kind === 'missing') return SECONDARY_MISSING_NOTICE;
+  return `This translation numbers this verse ${drift.secondary}.`;
+}
+
 module.exports = {
   secondaryVerseNumber,
   secondaryMissing,
   secondaryForProjection,
+  secondaryDrift,
+  secondaryDriftNotice,
   SECONDARY_MISSING_NOTICE,
 };

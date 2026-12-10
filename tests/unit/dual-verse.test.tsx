@@ -5,6 +5,8 @@ const {
   secondaryVerseNumber,
   secondaryMissing,
   secondaryForProjection,
+  secondaryDrift,
+  secondaryDriftNotice,
   SECONDARY_MISSING_NOTICE,
 } = dualVerse;
 
@@ -56,5 +58,30 @@ describe('the second column reads the number the fetched row carries', () => {
 
   it('names the quiet line the panel shows instead of a silent gap', () => {
     expect(SECONDARY_MISSING_NOTICE).toBe('This translation has no verse here.');
+  });
+});
+
+describe('a second column that is not the same passage says so', () => {
+  /* The real drift: KJV Psalm 3:1 is the prayer, LSG Psalm 3:1 is the title of
+     the psalm because the French numbers it, and LSG 3:2 is the KJV verse. */
+  it('reports the verse as renumbered when the row carries another number', () => {
+    const drift = secondaryDrift(KJV_PSALM_3_1.verse, LSG_PSALM_3_2);
+    expect(drift).toEqual({ kind: 'renumbered', primary: 1, secondary: 2 });
+    expect(secondaryDriftNotice(drift)).toBe('This translation numbers this verse 2.');
+  });
+
+  it('says nothing when both columns are the same verse number', () => {
+    expect(secondaryDrift(2, LSG_PSALM_3_2)).toBeNull();
+    expect(secondaryDriftNotice(null)).toBe('');
+  });
+
+  it('reports a missing verse as missing, and still says so', () => {
+    const drift = secondaryDrift(KJV_PSALM_3_1.verse, undefined);
+    expect(drift).toEqual({ kind: 'missing', primary: 1, secondary: null });
+    expect(secondaryDriftNotice(drift)).toBe(SECONDARY_MISSING_NOTICE);
+  });
+
+  it('reads a number the row sends as a string, so the comparison is not skipped', () => {
+    expect(secondaryDrift(1, { verse: '2' })).toEqual({ kind: 'renumbered', primary: 1, secondary: 2 });
   });
 });
