@@ -152,6 +152,12 @@ export function LiveScripturePanel() {
   const interimTranscriptRef = useRef('');
   const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detectSequenceRef = useRef(0);
+  /* Which run of listening the panel is in. Stop ends the run, so a pass or a
+     detection that comes back afterwards belongs to words nobody is listening
+     for any more and must not reach the panel: a verse from before the Stop
+     used to land in the slot right after the next Play, and be read as the
+     restart's own first verse. */
+  const sessionRef = useRef(0);
   const lastDetectionTextRef = useRef('');
   const lastProjectedRef = useRef({ key: '', at: 0 });
   const lastSyncedRef = useRef({ key: '', at: 0 });
@@ -176,10 +182,12 @@ export function LiveScripturePanel() {
       chunkSeconds: LOCAL_CHUNK_SECONDS,
       run: async (audio) => {
         try {
+          const session = sessionRef.current;
           const result = await window.BSP?.ai?.transcribe({
             audioData: audio,
             language: sermonLanguageRef.current,
           });
+          if (session !== sessionRef.current) return;
           /* A pass with no words changes nothing: the verse on screen is the
              last one that was heard, and a silent two seconds must not blank
              it. See services/live-pass.ts. */
@@ -391,6 +399,7 @@ export function LiveScripturePanel() {
     const transcriptKey = `${isFinal ? 'final' : 'interim'}|${cleaned}`;
     if (transcriptKey === lastDetectionTextRef.current) return;
     const sequence = ++detectSequenceRef.current;
+    const session = sessionRef.current;
     const detectionStartedAt = performance.now();
     const prefsBeforeDetection = useAppStore.getState().liveScripture;
 
@@ -438,7 +447,7 @@ export function LiveScripturePanel() {
         isFinal,
       },
     }).catch(() => null);
-    if (sequence !== detectSequenceRef.current) return;
+    if (sequence !== detectSequenceRef.current || session !== sessionRef.current) return;
     const detections = result?.detections || [];
     const suggestions: BibleSearchResult[] = detections.map((d) => ({
       reference: d.displayRef,
@@ -620,6 +629,7 @@ export function LiveScripturePanel() {
   }
 
   async function startLiveBody(dspOverride?: AudioDspOptions) {
+    sessionRef.current += 1;
     try {
       const res = await window.BSP?.settings?.get().catch(() => null);
       if (res?.ok && res.settings) {
@@ -747,6 +757,7 @@ export function LiveScripturePanel() {
   };
 
   function stopLive() {
+    sessionRef.current += 1;
     teardownCapture();
     if (engineRef.current === 'deepgram') {
       window.BSP?.stt?.stop()
