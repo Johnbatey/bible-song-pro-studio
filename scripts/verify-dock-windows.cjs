@@ -260,17 +260,18 @@ async function main() {
     String(restored || 'no restore chip drew and no dock was open'),
   );
 
-  const tabs = await until(
-    () => read(op, `(() => {
-      const found = Array.from(document.querySelectorAll('.dv-tab')).map((el) => (el.textContent || '').trim());
-      return found.length > 1 ? found : null;
-    })()`),
-    15000,
-  );
+  /* A hang guard, not a claim about speed: the shipped layout builds the Bible
+     panel behind the docks, and 15 s was reached in a chain run with the rest of
+     the suite on the machine. The claim is that the docks draw at all. */
+  const tabsDrawn = () => read(op, `(() => {
+    const found = Array.from(document.querySelectorAll('.dv-tab')).map((el) => (el.textContent || '').trim());
+    return found.length > 1 ? found : null;
+  })()`);
+  const tabs = await until(tabsDrawn, 60000);
   check(
     'the shipped arrangement draws its docks',
     Boolean(tabs && tabs.some((tab) => /Bible/.test(tab)) && tabs.some((tab) => /Queue/.test(tab))),
-    JSON.stringify(tabs),
+    tabs ? JSON.stringify(tabs) : `waited 60000 ms (limit) after ${restored}; last saw ${JSON.stringify(await tabsDrawn().catch(() => null))}`,
   );
 
   /* ---------------------------------------------------------------------
@@ -278,8 +279,13 @@ async function main() {
      --------------------------------------------------------------------- */
   /* Songs is tabbed behind Bible in the shipped arrangement. */
   await read(op, activateDock('Songs'));
-  const seededSongs = await until(() => read(op, songRows), 20000);
-  check('the Songs dock lists the library', Number(seededSongs) >= 2, `${seededSongs} song row(s)`);
+  /* Same hang guard as the docks above: the Songs panel reads the library over
+     IPC and lists it, and 20 s was reached in a chain run. */
+  const seededSongs = await until(() => read(op, songRows), 60000);
+  check('the Songs dock lists the library', Number(seededSongs) >= 2,
+    Number(seededSongs) >= 2
+      ? `${seededSongs} song row(s)`
+      : `waited 60000 ms (limit) for the Songs dock to list the library; last saw ${JSON.stringify(seededSongs)}`);
 
   const draggedJson = await read(op, startSongDrag(SEED_OTHER));
   const carried = draggedJson ? JSON.parse(draggedJson) : null;
