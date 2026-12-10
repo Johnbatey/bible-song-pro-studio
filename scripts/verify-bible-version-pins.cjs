@@ -114,6 +114,26 @@ async function until(win, expression, timeoutMs = 30000) {
   return false;
 }
 
+/* A value the page has to show, waited for rather than slept at. The limit is
+   a hang guard; the time it took is reported with a miss, beside what was
+   asked and what was there at the end. */
+async function watch(win, expression, what, timeoutMs = 6000) {
+  const startedAt = Date.now();
+  let value = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    value = await run(win, expression).catch(() => null);
+    if (value) return { ok: true, waitedMs: Date.now() - startedAt, value, what };
+    await wait(50);
+  }
+  return { ok: false, waitedMs: Date.now() - startedAt, value, what };
+}
+
+const missed = (result) =>
+  `waited ${result.waitedMs} ms (limit 6000) for ${result.what}; last saw ${JSON.stringify(result.value)}`;
+
+const pillsMatch = (expected) =>
+  `(() => { const pills = ${READ_PILLS}; return pills.join() === ${JSON.stringify(expected)}.join() ? pills : null; })()`;
+
 const pinEditorOpen = (win) => run(win, `Boolean(document.querySelector('[role="dialog"][aria-label="Fast versions"]'))`);
 const rowCount = (win) => run(win, `document.querySelectorAll('[data-pin-row]').length`);
 const hasAddControl = (win) => run(win, `Boolean(document.querySelector('[data-pin-add]'))`);
@@ -172,41 +192,42 @@ async function main() {
     JSON.stringify(pills) === JSON.stringify(ids.slice(0, 5)), JSON.stringify({ pills, expected: ids.slice(0, 5) }));
 
   check('the pin editor opens from the bar', await click(win, 'button[aria-label="Choose fast versions"]'));
-  await wait(500);
-  check('the editor is on screen', await pinEditorOpen(win));
-  check('the editor lists exactly five slots', (await rowCount(win)) === 5, String(await rowCount(win)));
+  /* The dialog is rendered by a state change: wait for it, and let a click that
+     never reached the page fail here rather than on a clock. */
+  const editorShown = await watch(win, `Boolean(document.querySelector('[role="dialog"][aria-label="Fast versions"]'))`, 'the pin editor to appear');
+  check('the editor is on screen', editorShown.ok, missed(editorShown));
+  const slots = await watch(win, `document.querySelectorAll('[data-pin-row]').length === 5`, 'five slots in the editor');
+  check('the editor lists exactly five slots', slots.ok, missed(slots));
   check('a full bar offers no add control', (await hasAddControl(win)) === false);
   const header = await run(win, `document.querySelector('[role="dialog"][aria-label="Fast versions"]').innerText`);
   check('the editor reports five of five', /5 of 5/.test(header), header);
 
+  const undone = [ids[0], ids[2], ids[3], ids[4]];
   check('a slot can be removed', await click(win, '[data-pin-row="1"] button[title="Remove from the bar"]'));
-  await wait(400);
-  pills = await run(win, READ_PILLS);
-  check('the bar drops that slot and keeps the rest in order',
-    JSON.stringify(pills) === JSON.stringify([ids[0], ids[2], ids[3], ids[4]]), JSON.stringify(pills));
-  check('the freed slot offers the add control', await hasAddControl(win));
+  const dropped = await watch(win, pillsMatch(undone), `the bar to drop slot 1 (${undone.join()})`);
+  check('the bar drops that slot and keeps the rest in order', dropped.ok, missed(dropped));
+  const addBack = await watch(win, `Boolean(document.querySelector('[data-pin-add]'))`, 'the add control in the freed slot');
+  check('the freed slot offers the add control', addBack.ok, missed(addBack));
 
+  const reordered = [ids[0], ids[3], ids[2], ids[4]];
   check('a slot can be moved up', await click(win, '[data-pin-row="2"] button[title="Move up"]'));
-  await wait(400);
-  pills = await run(win, READ_PILLS);
-  check('the bar follows the editor order',
-    JSON.stringify(pills) === JSON.stringify([ids[0], ids[3], ids[2], ids[4]]), JSON.stringify(pills));
+  const moved = await watch(win, pillsMatch(reordered), `the bar to follow the editor (${reordered.join()})`);
+  check('the bar follows the editor order', moved.ok, missed(moved));
 
+  const withOst = [ids[0], ids[3], ids[2], ids[4], 'OST'];
   check('a translation can be added to the free slot', await addPin(win, 'OST'));
-  await wait(500);
-  pills = await run(win, READ_PILLS);
-  check('the added translation lands last and the bar is five again',
-    JSON.stringify(pills) === JSON.stringify([ids[0], ids[3], ids[2], ids[4], 'OST']), JSON.stringify(pills));
-  check('with five pinned the add control is gone', (await hasAddControl(win)) === false);
+  const added = await watch(win, pillsMatch(withOst), `the bar to end with OST (${withOst.join()})`);
+  check('the added translation lands last and the bar is five again', added.ok, missed(added));
+  const full = await watch(win, `Boolean(document.querySelector('[data-pin-add]')) === false`, 'the add control to go once the bar is full');
+  check('with five pinned the add control is gone', full.ok, missed(full));
 
   check('a pill switches the translation', await click(win, '.bible-fast-version-pill[data-version-id="Darby"]'));
-  await wait(700);
-  const dropdown = await run(win, `document.querySelector('button[title="Select Translation"]').innerText`);
-  check('the dropdown agrees with the pill', dropdown.includes('DBY'), dropdown);
+  const labelled = await watch(win, `(() => { const el = document.querySelector('button[title="Select Translation"]'); return el && el.innerText.includes('DBY') ? el.innerText : null; })()`, 'the dropdown to show DBY');
+  check('the dropdown agrees with the pill', labelled.ok, missed(labelled));
 
   await click(win, 'button[aria-label="Choose fast versions"]');
-  await wait(250);
-  check('the editor closes', (await pinEditorOpen(win)) === false);
+  const closed = await watch(win, `Boolean(document.querySelector('[role="dialog"][aria-label="Fast versions"]')) === false`, 'the pin editor to close');
+  check('the editor closes', closed.ok, missed(closed));
 
   win.reload();
   await wait(2500);
@@ -219,20 +240,20 @@ async function main() {
 
   /* ── rename ───────────────────────────────────────────── */
   check('Manage Translations opens', await click(win, 'button[title="Manage and remove Bible translations"]'));
-  await wait(600);
-  check('the dialog is up', await run(win, `Boolean(document.querySelector('[data-manage-versions-modal]'))`));
+  const manage = await watch(win, `Boolean(document.querySelector('[data-manage-versions-modal]'))`, 'the Manage Translations dialog');
+  check('the dialog is up', manage.ok, missed(manage));
 
   check('KJV offers a rename', await click(win, '[data-rename-version="KJV"]'));
-  await wait(300);
-  check('the rename fields open', await run(win, `Boolean(document.querySelector('[data-version-name-input]'))`));
+  const renameOpen = await watch(win, `Boolean(document.querySelector('[data-version-name-input]'))`, "KJV's rename fields");
+  check('the rename fields open', renameOpen.ok, missed(renameOpen));
   await fillInput(win, '[data-version-name-input]', 'Pulpit KJV');
   await fillInput(win, '[data-version-abbrev-input]', 'PKJ');
   await wait(150);
   check('Save is pressed', await click(win, '[data-version-save]'));
-  await wait(1200);
+  const saved = await watch(win, `(() => { const row = document.querySelector('[data-version-row="KJV"]'); return row && row.innerText.includes('Pulpit KJV') ? row.innerText : null; })()`, 'the KJV row to show Pulpit KJV');
+  check('the row shows the new name', saved.ok, missed(saved));
 
-  const row = await versionRowText(win, 'KJV');
-  check('the row shows the new name', Boolean(row && row.includes('Pulpit KJV')), String(row));
+  const row = saved.value;
   check('the row marks it as renamed', Boolean(row && row.includes('Renamed')), String(row));
 
   const afterRename = await run(win, `window.BSP.bible.getVersions()`);
@@ -250,32 +271,32 @@ async function main() {
   check('the bar shows the new abbreviation', pillLabels.includes('PKJ'), JSON.stringify(pillLabels));
 
   check('the dialog closes', await closeManageDialog(win));
-  await wait(400);
+  const manageGone = await watch(win, `Boolean(document.querySelector('[data-manage-versions-modal]')) === false`, 'the Manage Translations dialog to close');
+  check('the Manage dialog is gone before it is reopened', manageGone.ok, missed(manageGone));
 
   /* A half-finished rename must not come back on the next open. */
   await click(win, 'button[title="Manage and remove Bible translations"]');
-  await wait(500);
+  const reopened = await watch(win, `Boolean(document.querySelector('[data-manage-versions-modal]'))`, 'the Manage Translations dialog to reopen');
+  check('the dialog reopens', reopened.ok, missed(reopened));
   await click(win, '[data-rename-version="ASV"]');
-  await wait(300);
-  check('ASV opens its rename fields', await run(win, `Boolean(document.querySelector('[data-version-name-input]'))`));
+  const asvFields = await watch(win, `Boolean(document.querySelector('[data-version-name-input]'))`, "ASV's rename fields");
+  check('ASV opens its rename fields', asvFields.ok, missed(asvFields));
   await closeManageDialog(win);
-  await wait(400);
+  const closedAgain = await watch(win, `Boolean(document.querySelector('[data-manage-versions-modal]')) === false`, 'the dialog to close after the half-finished rename');
+  check('the dialog closes again', closedAgain.ok, missed(closedAgain));
   await click(win, 'button[title="Manage and remove Bible translations"]');
-  await wait(500);
-  check('reopening the dialog is not still in edit mode',
-    (await run(win, `Boolean(document.querySelector('[data-version-name-input]'))`)) === false);
+  const third = await watch(win, `(() => { const dialog = document.querySelector('[data-manage-versions-modal]'); if (!dialog) return null; return dialog.querySelector('[data-version-name-input]') ? 'edit' : 'list'; })()`, 'the dialog to reopen in list mode');
+  check('reopening the dialog is not still in edit mode', third.ok && third.value === 'list', third.ok ? `came back in ${third.value} mode` : missed(third));
 
   /* Reset restores the file's own name. */
   await click(win, '[data-rename-version="KJV"]');
-  await wait(300);
+  const kjvFields = await watch(win, `Boolean(document.querySelector('[data-version-name-input]'))`, "KJV's rename fields to reopen");
+  check('KJV opens its rename fields again', kjvFields.ok, missed(kjvFields));
   check('Reset is pressed', await click(win, '[data-version-reset]'));
-  await wait(1000);
-  const resetKjv = (await run(win, `window.BSP.bible.getVersions()`)).find((v) => v.id === 'KJV');
-  check('reset restores the file\'s own name',
-    Boolean(resetKjv && resetKjv.name === 'King James Version (1769)' && resetKjv.isRenamed === false),
-    JSON.stringify(resetKjv));
-  const resetRow = await versionRowText(win, 'KJV');
-  check('the Renamed mark is gone', Boolean(resetRow && !resetRow.includes('Renamed')), String(resetRow));
+  const reset = await watch(win, `window.BSP.bible.getVersions().then((v) => { const kjv = v.find((x) => x.id === 'KJV'); return kjv && kjv.name === 'King James Version (1769)' && kjv.isRenamed === false ? kjv : null; })`, "the KJV name to be reset");
+  check('reset restores the file\'s own name', reset.ok, missed(reset));
+  const resetRow = await watch(win, `(() => { const row = document.querySelector('[data-version-row="KJV"]'); return row && !row.innerText.includes('Renamed') ? row.innerText : null; })()`, 'the Renamed mark to go');
+  check('the Renamed mark is gone', resetRow.ok, missed(resetRow));
 
   if (failures.length > 0) {
     console.log(`bible-version-pins: ${failures.length} failed`);
