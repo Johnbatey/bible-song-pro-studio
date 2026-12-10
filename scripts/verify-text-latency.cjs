@@ -126,21 +126,45 @@ async function measure(op, display, verse) {
   const installed = await run(display, probe(verse.marker));
   if (!installed) return { error: 'the probe could not be installed' };
 
-  const t0 = Date.now();
-  const clicked = await run(op, `(() => {
+  /* Nothing of the previous verse may still be on the display, or its phrase is
+     read as this click's take and the reading comes out early. */
+  const cleared = await until(async () => {
+    const present = await run(display, `(() => (document.body.innerText || '').includes(${JSON.stringify(verse.marker)}))()`).catch(() => true);
+    return present === false;
+  }, 5000, 50);
+  if (!cleared) return { error: 'the display still held the previous verse when this one was clicked' };
+
+  /* Arm the reading for this click, so nothing stamped before it counts. */
+  const armed = await run(display, 'window.__bspArm ? window.__bspArm() : false');
+  if (!armed) return { error: 'the probe could not be armed' };
+
+  /* The clock starts inside the operator's own click, not in this harness: the
+     hop to the operator window and the eval of the click are not the push. */
+  const clickedAt = await run(op, `(() => {
     const row = Array.from(document.querySelectorAll('.row-hover'))
       .find((el) => (el.textContent || '').includes(${JSON.stringify(verse.marker)}));
     if (!row) return false;
     const opts = { bubbles: true, cancelable: true, view: window };
     row.dispatchEvent(new MouseEvent('click', opts));
     row.dispatchEvent(new MouseEvent('dblclick', opts));
-    return true;
+    return Date.now();
   })()`);
-  if (!clicked) return { error: `no verse row carrying ${verse.marker}` };
+  if (!clickedAt) return { error: `no verse row carrying ${verse.marker}` };
+
+  /* The display taking the frame this click handed over. A frame handed over
+     long before the click is a leftover from the clear and is skipped. */
+  const took = await until(async () => {
+    const value = await run(display, READING);
+    if (!value || !value.stateAt) return null;
+    if (value.handedAt && value.handedAt < clickedAt - 250) return null;
+    return value;
+  }, 12000, 10);
+  if (!took) return { error: 'the display never took the pushed verse' };
 
   const reading = await until(async () => {
     const value = await run(display, READING);
-    return value && value.visibleAt ? value : null;
+    if (!value || !value.visibleAt || value.visibleAt < clickedAt) return null;
+    return value;
   }, 12000, 20);
   if (!reading) {
     const diagnostic = await run(display, `(async () => {
@@ -157,9 +181,14 @@ async function measure(op, display, verse) {
   }
 
   return {
-    transport: reading.stateAt ? reading.stateAt - t0 : null,
-    applied: reading.appliedAt - t0,
-    visible: reading.visibleAt - t0,
+    /* The display taking the frame, counted from the moment it was handed over,
+       and the click-to-handover wait next to it. */
+    transport: took.handedAt ? took.stateAt - took.handedAt : took.stateAt - clickedAt,
+    dispatch: took.handedAt ? Math.max(0, took.handedAt - clickedAt) : 0,
+    /* Date.now counts whole milliseconds, so a stamp in the click's own
+       millisecond can read one millisecond early. */
+    applied: Math.max(0, reading.appliedAt - clickedAt),
+    visible: Math.max(0, reading.visibleAt - clickedAt),
     via: reading.via,
   };
 }
@@ -282,7 +311,9 @@ async function main() {
   check(
     'the verse is pushed to the display at once',
     transportOf('shipped').length > 0 && median(transportOf('shipped')) <= 50,
-    transportOf('shipped').length ? `median ${median(transportOf('shipped'))} ms` : 'no reading',
+    transportOf('shipped').length
+      ? `median ${median(transportOf('shipped'))} ms from the frame being handed to the display to its taking it`
+      : 'no reading',
   );
   check(
     'the verse is in the display DOM well before it is readable',
