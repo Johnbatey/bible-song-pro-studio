@@ -177,6 +177,16 @@ async function main() {
     console.log('      staged a second network: this machine has only one address');
   }
 
+  /* Chromium refuses a clipboard write from a document that is not focused
+     (NotAllowedError), and an operator's click always lands in the focused
+     window. A hidden harness window has no focus, so under load these two copy
+     checks were reading a refused write as a button that never said "Copied".
+     Take the focus the real window has, and fail on not getting it. */
+  const focusForCopy = async () => {
+    win.webContents.focus();
+    return until(win, 'document.hasFocus()', 5000);
+  };
+
   const rows = await run(win, `[...document.querySelectorAll('.crewpair-altrow span')]
     .map((el) => (el.textContent || '').trim())`);
   check('the fallback links are exactly the other ranked addresses',
@@ -190,6 +200,7 @@ async function main() {
     /* The last row, not the first: a copy confirmation keyed to one row would
        otherwise pass while every other row's button does nothing. */
     const last = others.length - 1;
+    check('the window can take focus for the clipboard', Boolean(await focusForCopy()), 'document.hasFocus() stayed false');
     await run(win, `document.querySelectorAll('.crewpair-altrow button')[${last}].click()`);
     const label = await until(win, `(() => {
       const el = document.querySelectorAll('.crewpair-altrow button')[${last}];
@@ -204,6 +215,7 @@ async function main() {
 
   const copyLabel = await run(win, `document.querySelector('.crewpair-link button').textContent.trim()`);
   check('the copy control starts unsaid', copyLabel === 'Copy', copyLabel);
+  check('the window can take focus for the clipboard again', Boolean(await focusForCopy()), 'document.hasFocus() stayed false');
   await run(win, `document.querySelector('.crewpair-link button').click()`);
   const copied = await until(win, `(() => {
     const el = document.querySelector('.crewpair-link button');
