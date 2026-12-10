@@ -4,6 +4,7 @@ const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow } = require('electron');
 
 const { inkShare } = require('./lib/ink.cjs');
+const { waitForPaint, missedPaint } = require('./lib/paint.cjs');
 
 const htmlPath = path.join(process.cwd(), 'dist', 'audience-display-fixture.html');
 const outDir = path.join(process.cwd(), 'artifacts', 'dist-audience-display');
@@ -33,7 +34,10 @@ async function main() {
   });
 
   await win.loadURL(`${pathToFileURL(htmlPath).toString()}?fixture=${encodeURIComponent('Bible Fullscreen')}`);
-  await new Promise((resolve) => setTimeout(resolve, 900));
+  /* Drawn, not 900 ms old: the built bundle's surface has a box, the fonts are
+     in, and two frames have been painted. The pixels below are the assertion. */
+  const paint = await waitForPaint(win, { selector: '.program-surface' });
+  if (!paint.ok) throw new Error(missedPaint(paint, 'the built bundle\'s program surface'));
 
   const text = await win.webContents.executeJavaScript('document.body.innerText');
   if (!text.includes('For God so loved the world')) {
