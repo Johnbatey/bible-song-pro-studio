@@ -14,10 +14,20 @@ const { secondaryForProjection } = require('../shared/dual-verse.cjs');
 
 // Guarantee single-instance execution across all operating systems.
 // If another instance is launched, focus the existing window rather than creating an invisible ghost process.
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
+// A refusal is retried for a few seconds: a copy that is slow to quit (the NDI
+// blanking burst holds a quit for up to a second) must not leave the operator
+// with an icon that does nothing. A lock held by a dead copy is already gone —
+// the operating system releases it — so a retry is all a stale lock can need.
+const { acquireSingleInstance } = require('./single-instance.cjs');
+const lockResult = acquireSingleInstance({ request: () => app.requestSingleInstanceLock() });
+if (!lockResult.acquired) {
+  /* Something is running and stays running: step aside, as the lock intends. */
+  console.log(`Single instance: another copy holds the lock after ${lockResult.waitedMs}ms (${lockResult.attempts} attempts); this launch steps aside.`);
   app.quit();
   process.exit(0);
+}
+if (lockResult.attempts > 1) {
+  console.log(`Single instance: lock taken after ${lockResult.waitedMs}ms — the previous copy was still finishing its quit.`);
 }
 
 /* -------------------------------------------------------------------------
@@ -4954,6 +4964,10 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   app.isQuitting = true;
+  /* Hand the lock back before the teardown can drag on, so a launch during a
+     slow quit starts instead of waiting for this process to end. A quit that
+     then hangs no longer holds the app closed. */
+  try { app.releaseSingleInstanceLock(); } catch (_) {}
 });
 
 app.on('second-instance', () => {
@@ -4963,6 +4977,11 @@ app.on('second-instance', () => {
       mainWindow.show();
       mainWindow.focus();
     } catch (_) {}
+  } else if (!app.isQuitting) {
+    /* No window to raise: the operator closed it (macOS keeps the process) or
+       it was never made. Answering with nothing is the "does not open" case,
+       so build the console rather than acknowledge the launch silently. */
+    try { mainWindow = createMainWindow(); } catch (_) {}
   }
 });
 
