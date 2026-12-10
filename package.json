@@ -30,6 +30,7 @@
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
+    "setup:cuda": "node scripts/setup-cuda-ep.cjs",
     "test:live-scripture": "node scripts/test-live-scripture-parser.cjs",
     "verify:live-scripture-latency": "node scripts/verify-live-scripture-latency.cjs",
     "verify:live-play-latency": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-live-play-latency.cjs",

@@ -1086,6 +1086,7 @@ export function SettingsModal() {
                         </button>
                       )}
                       <span
+                        title={aiStatus?.lastNotice || undefined}
                         style={{
                           fontSize: 11,
                           color: aiStatus?.warmupState === 'error' ? 'var(--tally-fault)' : 'var(--text-dim)',
@@ -1102,7 +1103,9 @@ export function SettingsModal() {
                             : aiStatus?.warmupState === 'error'
                               ? aiStatus?.lastError || t('settings.audio.modelLoadError')
                               : aiStatus?.ready
-                              ? t('settings.audio.modelReady')
+                              /* Which provider really runs, since CUDA is an
+                                 opt-in request and may have fallen back. */
+                              ? `${t('settings.audio.modelReady')} · ${String(aiStatus.device || 'cpu').toUpperCase()}`
                               : t('settings.audio.downloadSizeHint', { size: localModel?.approxSize || '~145 MB' })}
                       </span>
                     </div>

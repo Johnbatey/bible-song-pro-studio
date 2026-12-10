@@ -22,7 +22,10 @@
 const fs = require('fs');
 const path = require('path');
 
-let transformers = null;
+/* The loaded module is cached per service, not per process: Node caches the
+   import itself, so a second service gets the same object, while a caller that
+   supplies its own importer never hands its stand-in to the next service. */
+const defaultImportTransformers = () => import('@huggingface/transformers');
 
 /**
  * What an operator can pick from.
@@ -333,7 +336,13 @@ async function loadWithCacheRepair({ cacheDir, model, load, attempts = 3, pauseM
 /* `loadPipeline` is a test seam: scripts/verify-ai-warmup.cjs drives the
    warm-up, dispose and retry rules with a loader of its own, so they are
    checked without a 145 MB model or a download. Production never passes it. */
-function createOnnxWhisperService({ app, loadPipeline } = {}) {
+function createOnnxWhisperService({
+  app,
+  loadPipeline,
+  /* The device test supplies a stand-in; the app always takes the default. */
+  importTransformers = defaultImportTransformers,
+} = {}) {
+  let transformers = null;
   const userData = app ? app.getPath('userData') : process.cwd();
   const cacheDir = path.join(userData, 'huggingface-cache');
   let pipe = null;
@@ -342,6 +351,11 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
   let lastError = '';
   /** A note about a successful-but-adjusted run. Never an error. */
   let lastNotice = '';
+  /* The execution provider the loaded session actually got, and why it is CPU
+     when CUDA was asked for. Kept apart from lastNotice because a successful
+     transcript clears that one, and the reason CUDA is off must survive it. */
+  let activeDevice = 'cpu';
+  let deviceNotice = '';
   let model = DEFAULT_MODEL;
   let downloadProgress = 0;
 
@@ -365,7 +379,10 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
       downloadProgress,
       cacheDir,
       lastError,
-      lastNotice,
+      lastNotice: lastNotice || deviceNotice,
+      /* Which provider is really in use. CUDA is an opt-in request, so the
+         Settings row must show what the session got, not what was asked for. */
+      device: activeDevice,
       backends: ['onnxruntime-node'],
       /* Whether the running model can be told a language at all. The Language
          settings row reads this: offering French to an English-only recogniser
@@ -395,7 +412,7 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
     } catch (e) {
       console.warn('Failed to create huggingface-cache directory:', e);
     }
-    if (!transformers) transformers = await import('@huggingface/transformers');
+    if (!transformers) transformers = await importTransformers();
     /* v3 reads the cache location off `env` rather than the TRANSFORMERS_CACHE
        environment variable v2 used, so setting it has to happen after import
        and before the first pipeline call. */
@@ -428,9 +445,16 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
     return loadModel(pipeline);
   });
 
+  /** CUDA is asked for only where this build has its provider: Linux x64. */
+  function wantsCuda() {
+    return process.env.BSP_WHISPER_DEVICE === 'cuda'
+      && process.platform === 'linux'
+      && process.arch === 'x64';
+  }
+
   /** One attempt at loading the current model, with its progress in the status. */
   function loadModel(pipeline) {
-    return pipeline('automatic-speech-recognition', model.id, {
+    const options = {
       dtype: model.dtype,
       progress_callback: (progress) => {
         if (progress.status === 'progress') {
@@ -440,7 +464,26 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
           downloadProgress = 100;
         }
       },
-    });
+    };
+    if (!wantsCuda()) return pipeline('automatic-speech-recognition', model.id, options);
+    /* The execution provider is picked here and nowhere else: transformers.js
+       derives it from `device`, and its default in Node is ['cpu'], so an
+       installed CUDA provider would otherwise sit unused. */
+    return pipeline('automatic-speech-recognition', model.id, { ...options, device: 'cuda' })
+      .then((loaded) => {
+        activeDevice = 'cuda';
+        deviceNotice = '';
+        return loaded;
+      })
+      .catch((cudaError) => {
+        /* CUDA is a request, never a requirement: the CPU provider ships with
+           onnxruntime-node and always loads. A CUDA session that fails must
+           still leave the operator a recogniser rather than an error that
+           reads as a dead microphone. The weights are already on disk. */
+        activeDevice = 'cpu';
+        deviceNotice = `CUDA was requested but did not load, so this session runs on CPU: ${cudaError.message}`;
+        return pipeline('automatic-speech-recognition', model.id, options);
+      });
   }
 
   /**
@@ -472,6 +515,10 @@ function createOnnxWhisperService({ app, loadPipeline } = {}) {
 
         warmupState = 'loading';
         downloadProgress = 0;
+        /* Each load starts from the CPU, so a session that fell back earlier
+           does not leave a stale reason on the row. */
+        activeDevice = 'cpu';
+        deviceNotice = '';
         pipe = await loadWithCacheRepair({ cacheDir, model, load: loadPipe });
         warmupState = 'ready';
         downloadProgress = 100;
