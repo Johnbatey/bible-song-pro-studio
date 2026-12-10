@@ -27,15 +27,29 @@ const LAYOUT_KEY = 'bsp_dockLayout';
 const WELCOME_CANVAS = '[data-testid="dock-empty"]';
 const START_DEFAULT_CHIP = '[data-testid="dock-empty"] .dock-empty__chip--primary';
 
-/* Polls in the page until `selector` is there; rejects with `failure` otherwise. */
-function waitForSelectorScript(selector, failure) {
+/* Polls in the page until `selector` is there; rejects with `failure` otherwise.
+   The limit is a guard against a hang, not the time the app is given: the wait
+   ends when the element is painted, however long a loaded machine takes. */
+const SELECTOR_GUARD_MS = 60000;
+
+function waitForSelectorScript(selector, failure, wrongSelector = null) {
   return `(async () => {
-    const deadline = Date.now() + 10000;
-    while (Date.now() < deadline) {
+    const started = performance.now();
+    while (performance.now() - started < ${SELECTOR_GUARD_MS}) {
       if (document.querySelector(${JSON.stringify(selector)})) return;
+      if (${JSON.stringify(wrongSelector)} && document.querySelector(${JSON.stringify(wrongSelector)})) {
+        throw new Error(${JSON.stringify(failure)} + ' (the wrong screen appeared after ' +
+          Math.round(performance.now() - started) + 'ms: ' + ${JSON.stringify(wrongSelector)} + ')' );
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    throw new Error(${JSON.stringify(failure)});
+    /* Say what was waited for, how long, and what the page held at the end, so a
+       failure is readable without a screenshot. */
+    const seen = Array.from(document.querySelectorAll('[data-testid], .dock-tab__title, .dv-groupview'))
+      .slice(0, 8).map((el) => el.className || el.getAttribute('data-testid'));
+    throw new Error(${JSON.stringify(failure)} + ' — waited ' +
+      Math.round(performance.now() - started) + 'ms for ' + ${JSON.stringify(selector)} +
+      '; last seen: ' + (seen.join(', ') || 'an empty page'));
   })()`;
 }
 
@@ -52,9 +66,12 @@ async function loadWithNoSavedLayout(win, url) {
   );
   // A second navigation, so onReady reads the store after the key is gone.
   await win.loadURL(url);
+  /* The real event is the canvas being painted. A dock tab is the wrong screen
+     and ends the wait at once — more time would not fix it. */
   await win.webContents.executeJavaScript(waitForSelectorScript(
     WELCOME_CANVAS,
     'First launch did not show the welcome canvas — the app built a dock layout unasked',
+    '.dock-tab__title',
   ));
 }
 
