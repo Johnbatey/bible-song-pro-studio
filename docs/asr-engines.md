@@ -285,6 +285,56 @@ problem — the recogniser is.
 81.1 %.** Moonshine's 94.4 % live is the same effect as the pass figure:
 twelve known verses, read in full, with many chances to answer.
 
+### Where the live words go (measured 2026-12-10)
+
+The live number is the weak one. One pass over a verse's own audio is accurate;
+the same verse heard in two-second passes is not. Per take, both engines, on the
+three real recordings:
+
+| Take | Engine | WER pass | WER live |
+| --- | --- | --- | --- |
+| A (Mac mic) | Moonshine Base | 9.3 % | 52.1 % |
+| A (Mac mic) | Parakeet | 8.7 % | 55.5 % |
+| B (Mac mic) | Moonshine Base | 11.9 % | 57.5 % |
+| B (Mac mic) | Parakeet | 8.9 % | 60.8 % |
+| C (Rode mic) | Moonshine Base | 17.2 % | 56.1 % |
+| C (Rode mic) | Parakeet | 7.1 % | 62.1 % |
+
+**The words are lost inside the two-second pass, and mostly by Parakeet.** The
+measurement is per chunk, over the whole of Take A (92 chunks, two seconds each):
+
+| Engine | Chunks with no words | Chunks with two words or fewer | Mean words per chunk |
+| --- | --- | --- | --- |
+| Parakeet | **29 of 92 (32 %)** | 18 % | **2.45** |
+| Moonshine Base | 9 of 92 (10 %) | — | 4.6 |
+
+About five words are spoken in two seconds, so Moonshine is close and Parakeet is
+hearing half. Take B and Take C show the same shape (Parakeet empty on 18 and 26
+chunks; mean 3.00 and 2.65 words). It is a property of the model on short,
+isolated audio, not of the pump: Moonshine reads the same chunks well.
+
+Six places where a correct word can be lost or changed, from reading the path
+end to end:
+
+| # | Place | File and line |
+| --- | --- | --- |
+| 1 | The two-second cut lands inside a spoken word, and neither half is a word | `src/renderer/services/live-audio-pump.ts`, `chunkSamples` and `drain()` |
+| 2 | Under load the oldest waiting audio is thrown away untranscribed | `live-audio-pump.ts`, `trim()` and `droppedSeconds` |
+| 3 | Each pass is transcribed with no words before it for context | `src/electron/whisper-onnx-service.cjs` `transcribe`; `src/electron/parakeet-service.cjs` `transcribe` |
+| 4 | A transcript that rejects the generation options is retried without them | `whisper-onnx-service.cjs`, "Retried without generation options" |
+| 5 | Past 20 000 characters the head of the transcript is cut, with the first partial word | `src/renderer/components/LiveScripturePanel.tsx`, `TRANSCRIPT_MAX_CHARS` |
+| 6 | Only the last 18 words, or the last 14 plus the new chunk, are offered to the detector | `LiveScripturePanel.tsx`, `DETECT_WINDOW_WORDS` and the `slice(-14)` utterance |
+
+The wall rules are not on this list: they decide whether a verse is accepted,
+not whether a word is heard. Widening a verse's window to test the ruler made
+the result **worse** — Take A Parakeet went from 55.5 % to 75.8 % — because the
+neighbouring verse's words then count as insertions. The window is not inflating
+the number.
+
+**Open, and for Johnson to decide:** the two-second pass length and the choice
+of engine for the live transcript. Any fix here changes one of them, so this
+note records the measurement and stops.
+
 ### What only real speech showed
 
 **Firing on a lead-in.** The app answers a spoken reference as it is spoken, on
