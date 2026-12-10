@@ -43,6 +43,7 @@ process.on('exit', () => {
 });
 
 const timeoutMs = Number(process.env.BSP_CI_NDI_QUIT_TIMEOUT_MS) || 90000;
+const runStartedAt = Date.now();
 const STOP_PREFIX = 'NDI Feed stopped: [quit-live]';
 
 function fail(message, output) {
@@ -122,7 +123,15 @@ function fail(message, output) {
   if (probeFailure) fail(probeFailure.trim(), output);
 
   const stoppedLine = output.split('\n').find((line) => line.includes(STOP_PREFIX)) || '';
-  if (!stoppedLine) fail('the feed was never stopped with a blanking burst logged', output);
+  if (!stoppedLine) {
+    /* The app is gone, so say what the check waited for, how long it waited, and
+       what the app said last — a bare "never stopped" cannot be worked from. */
+    const startedAt = Date.now() - runStartedAt;
+    const teardown = output.split('\n')
+      .filter((line) => /NDI|Shutdown|close|quit|blank/i.test(line))
+      .slice(-6).map((line) => '  ' + line.trim()).join('\n');
+    fail(`waited ${Math.round(startedAt / 1000)}s for a stop line "${STOP_PREFIX}" (blanking burst) and did not see one before the app exited with code ${exit.code}; last teardown lines:\n${teardown || '  none'}`, output);
+  }
   const frames = stoppedLine.match(/\(blanked (\d+) frames?\)/);
   if (!frames || Number(frames[1]) < 1) fail(`the stop blanked no frames: ${stoppedLine.trim()}`, output);
 

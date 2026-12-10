@@ -22,6 +22,24 @@ const FEED = { id: 'quit-live', name: 'BSP Quit Live Test', width: 1280, height:
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/* Waits for a real event in the page, not for a fixed stretch of time. The limit
+   is only there so a hang ends the run instead of holding it. */
+async function waitForInPage(win, expression, what, guardMs = 60000) {
+  const started = Date.now();
+  while (Date.now() - started < guardMs) {
+    let value;
+    try {
+      value = await win.webContents.executeJavaScript(expression, true);
+    } catch (_) {
+      value = null;
+    }
+    if (value) return value;
+    await wait(150);
+  }
+  console.log(`[CI] waited ${Date.now() - started}ms for ${what} and did not see it`);
+  return null;
+}
+
 function urlOf(win) {
   try { return win.webContents.getURL(); } catch (_) { return ''; }
 }
@@ -46,8 +64,9 @@ async function run() {
 
   /* The preload bridge arrives with the renderer's first paint; a startFeed sent
      before it exists would never reach main.cjs, and the quit below would then
-     prove nothing about blanking. */
-  await wait(4000);
+     prove nothing about blanking. Wait for the bridge itself. */
+  const bridge = await waitForInPage(main, 'Boolean(window.BSP && window.BSP.ndi && window.BSP.ndi.startFeed)', 'the renderer bridge');
+  if (!bridge) throw new Error('the renderer bridge never reached the main window');
 
   const result = await main.webContents.executeJavaScript(
     `window.BSP && window.BSP.ndi ? window.BSP.ndi.startFeed(${JSON.stringify(FEED)}) : 'no bridge'`,
@@ -60,9 +79,13 @@ async function run() {
     return;
   }
 
-  /* Let frames reach the sender, so the feed is genuinely live when the quit
-     starts rather than starting and stopping inside one tick. */
-  await wait(1500);
+  /* The real event is frames on the wire, not a fixed pause: the feed must be
+     genuinely live when the quit starts, and a busy machine takes longer to get
+     there. */
+  const live = await waitForInPage(main,
+    'window.BSP.ndi.status().then((s) => ((s && s.framesSent) || 0) > 0)',
+    'the first frames of the feed');
+  if (!live) throw new Error('the feed never sent a frame, so the quit below had nothing to blank');
 
   console.log('[CI] closing main window with the feed live');
   main.close();
