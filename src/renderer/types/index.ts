@@ -818,6 +818,18 @@ export interface TranscriptionState {
    */
   interimText: string;
   confidence: number;
+  /**
+   * What the on-device passes have done: how many finished, how many came back
+   * empty or short, and the mean words per pass. Diagnostics only — it is
+   * never drawn and never part of the transcript. See docs/asr-engines.md.
+   */
+  passStats?: {
+    passes: number;
+    empty: number;
+    short: number;
+    words: number;
+    wordsPerPass: number;
+  };
 }
 
 export interface Alert {

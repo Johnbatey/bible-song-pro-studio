@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHandle, type AudioDspOptions } from '../services/audio-capture';
 import { createLiveAudioPump } from '../services/live-audio-pump';
-import { passOutcome } from '../services/live-pass';
+import { createPassTally, passOutcome } from '../services/live-pass';
 import { createDetectionGate } from '../services/detection-gate';
 import { closeMatchColumnCount, handoffOnReplacement, rememberCloseMatch, type BestSlot, type CloseMatch } from '../services/close-match-history';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
@@ -176,6 +176,8 @@ export function LiveScripturePanel() {
   const handleTranscriptRef = useRef<(text: string, isFinal: boolean) => void>(() => {});
   const detectFromTextRef = useRef<(text: string, isFinal: boolean) => Promise<void>>(async () => {});
   const pumpRef = useRef<ReturnType<typeof createLiveAudioPump> | null>(null);
+  /* Counts the passes for the live stats; never part of the transcript. */
+  const passTallyRef = useRef<ReturnType<typeof createPassTally>>(createPassTally());
   if (!pumpRef.current) {
     pumpRef.current = createLiveAudioPump({
       sampleRate: STT_SAMPLE_RATE,
@@ -192,6 +194,11 @@ export function LiveScripturePanel() {
              last one that was heard, and a silent two seconds must not blank
              it. See services/live-pass.ts. */
           const outcome = passOutcome(result);
+          /* Counted before the screen is touched, so a pass that comes back
+             with no words is still visible: those numbers are in the live
+             stats, not in the transcript. */
+          passTallyRef.current.record(outcome);
+          useAppStore.getState().setTranscription({ passStats: passTallyRef.current.stats() });
           if (outcome.kind === 'text') handleTranscriptRef.current(outcome.text, true);
           else if (outcome.kind === 'fault') reportFault(outcome.error);
         } catch (err) {
@@ -604,6 +611,7 @@ export function LiveScripturePanel() {
     captureRef.current?.stop();
     captureRef.current = null;
     pumpRef.current?.reset();
+    passTallyRef.current.reset();
     setLive({
       meter: {
         level: 0,
