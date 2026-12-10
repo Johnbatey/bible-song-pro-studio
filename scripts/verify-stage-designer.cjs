@@ -362,9 +362,10 @@ async function main() {
   await stageWin.loadURL(`file://${path.resolve(__dirname, '../dist/stage-display.html')}`);
   await new Promise((resolve) => setTimeout(resolve, 600));
   stageWin.webContents.send('stage:message', pushed[pushed.length - 1]);
-  await new Promise((resolve) => setTimeout(resolve, 400));
 
-  const onStage = await stageWin.webContents.executeJavaScript(`(() => {
+  /* The stage draws the zones from the message, so wait for the drawing, not
+     400 ms: a message that never lands is reported as a wait that ran out. */
+  const readZones = () => stageWin.webContents.executeJavaScript(`(() => {
     const zones = [...document.querySelectorAll('.stage-display .stage-zones .zone')];
     return {
       count: zones.length,
@@ -373,6 +374,18 @@ async function main() {
     };
   })()`);
   const expected = pushed[pushed.length - 1].customLayout;
+  const onStage = await (async () => {
+    const deadline = Date.now() + 15000;
+    let reading = await readZones();
+    while (Date.now() < deadline) {
+      const zonesDrawn = reading && reading.count === expected.zones.length
+        && expected.zones.every((zone) => reading.geometry.includes(`${zone.x}% ${zone.y}% ${zone.w}% ${zone.h}%`));
+      if (zonesDrawn) return reading;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      reading = await readZones();
+    }
+    return reading;
+  })();
   assert(
     onStage.count === expected.zones.length,
     `The stage drew ${onStage.count} zones for a layout with ${expected.zones.length}`,
@@ -450,7 +463,11 @@ async function main() {
     + `result, no CSP violations, ${(ink * 100).toFixed(2)}% of the canvas is verse paint, screenshot ${pngPath}`,
   );
   win.destroy();
-  app.quit();
+  /* A hard exit, and not app.quit or app.exit first: this check is done once
+     its line is printed, and Chromium's own teardown stalled after that line
+     when the machine was busy — a run that passed still held the gate open.
+     app.exit would not return to let process.exit run, so it is not used. */
+  process.exit(0);
 }
 
 main().catch((error) => {
