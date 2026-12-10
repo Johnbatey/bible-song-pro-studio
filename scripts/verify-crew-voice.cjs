@@ -286,20 +286,24 @@ async function scrubSession({ win, probe, label }) {
     const type = index === 0 ? 'pointerdown' : 'pointermove';
     const fired = await firePointer(win, selector, type, ratio);
     if (!fired) throw new Error(`${label}: the bar disappeared mid-drag`);
-    await wait(200);
-    samples.push({ ratio, state: await probe(win) });
+    const sample = await painted(win, probe, ratio, total * ratio);
+    samples.push({ ratio, state: sample.state, painted: sample.painted, waitedMs: sample.waitedMs });
   }
 
-  const followed = samples.every(({ ratio, state }) => state
+  /* The wait above is for the width to repaint; these are the assertions, and
+     they are as strict as they were. */
+  const followed = samples.every(({ ratio, state, painted: didPaint }) => didPaint && state
     && Math.abs(state.time - total * ratio) <= TOLERANCE
     && Math.abs(state.fill - ratio * 100) <= 3
     && Math.abs(secondsOf(state.clock) - Math.round(total * ratio)) <= 1);
   check(`${label}: the playhead follows the finger along the bar`, followed,
-    JSON.stringify(samples.map(({ ratio, state }) => ({
+    JSON.stringify(samples.map(({ ratio, state, painted: didPaint, waitedMs }) => ({
       wanted: Number((total * ratio).toFixed(2)),
       time: state && Number(state.time.toFixed(2)),
       fill: state && Number(state.fill.toFixed(1)),
       clock: state && state.clock,
+      repainted: didPaint,
+      waited: waitedMs,
     }))));
 
   const grew = samples.every(({ state }, index) => index === 0
@@ -343,6 +347,39 @@ async function scrubSession({ win, probe, label }) {
    width from before the press — 0 on a loaded machine — and a correct seek was
    reported as a bar that never filled. The read now waits for the width to
    change as well, and says how long it waited and what it last saw. */
+/* The reading once the bar has repainted at a width other than `fromFill`, or
+   the last reading when the limit passes. A move sets the note's time at once
+   and the width on the next render, so a fixed 200 ms after each move is a
+   guess at the paint, and on a loaded machine it reads the width before it. */
+async function painted(win, probe, ratio, target, timeoutMs = 2000) {
+  const startedAt = Date.now();
+  let state = await probe(win);
+  while (Date.now() - startedAt < timeoutMs) {
+    /* The width and the note's time together: a seek to a new position lands on
+       the audio element a moment after the finger, so the width alone can be
+       right while the time still reads the previous sample. */
+    const moved = state
+      && Math.abs(state.fill - ratio * 100) <= 3
+      && Math.abs(state.time - target) <= TOLERANCE;
+    if (moved) {
+      /* Confirmed by a second reading a moment later: the first match can land
+         while the seek is still being applied, and a move sent on top of a
+         seek that has not finished is dropped by the surface. */
+      await wait(100);
+      const confirmed = await probe(win);
+      const held = confirmed
+        && Math.abs(confirmed.fill - ratio * 100) <= 3
+        && Math.abs(confirmed.time - target) <= TOLERANCE;
+      if (held) return { state: confirmed, waitedMs: Date.now() - startedAt, painted: true };
+      state = confirmed;
+      continue;
+    }
+    await wait(50);
+    state = await probe(win);
+  }
+  return { state, waitedMs: Date.now() - startedAt, painted: false };
+}
+
 async function landed(win, probe, target, fromFill, timeoutMs = 2000) {
   const startedAt = Date.now();
   let state = await probe(win);
