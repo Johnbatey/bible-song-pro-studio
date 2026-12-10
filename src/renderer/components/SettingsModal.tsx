@@ -2276,15 +2276,20 @@ export function SettingsModal() {
 }
 
 const modalStyles: Record<string, React.CSSProperties> = {
+  /* Same scrim, corner and shadow as every other dialog in the app — see
+     ModalShell.tsx. Settings is two-pane, so it draws its own frame, but it
+     must not look like a different program. */
   overlay: {
     position: 'fixed',
     inset: 0,
-    zIndex: 1000,
-    background: 'rgba(0, 0, 0, 0.7)',
-    backdropFilter: 'blur(10px)',
+    zIndex: 100000,
+    background: 'rgba(0, 0, 0, 0.62)',
+    backdropFilter: 'blur(8px)',
+    WebkitBackdropFilter: 'blur(8px)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
+    padding: 24,
   },
   container: {
     position: 'relative',
@@ -2293,9 +2298,9 @@ const modalStyles: Record<string, React.CSSProperties> = {
     height: 640,
     maxHeight: 'calc(100vh - 48px)',
     background: 'var(--settings-panel)',
-    border: '1px solid var(--settings-line)',
-    borderRadius: 8,
-    boxShadow: '0 24px 80px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06)',
+    border: '1px solid var(--bsp-edge)',
+    borderRadius: 'var(--bsp-r-modal, 16px)',
+    boxShadow: 'var(--bsp-e3)',
     display: 'flex',
     overflow: 'hidden',
   },

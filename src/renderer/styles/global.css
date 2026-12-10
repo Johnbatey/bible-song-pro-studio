@@ -2618,5 +2618,255 @@ body.light-theme .shortcuts-modal-footer {
   color: var(--text-dim, #5E5854) !important;
 }
 
+/* ── FLOATING DIALOGS ──────────────────────────────────────────────────
+   One shell for every centred pop-up in the app: a scrim, a card, a header
+   that carries the title and a close button, the body, then a footer that
+   carries the actions. Dialog only — popovers that hang off a control keep
+   their own shape, because they point at something.
+
+   The card is the one surface allowed past the instrument corner: it sits
+   above the console, so a 16px corner reads as a sheet and not as a block.
+   ModalShell.tsx draws this markup; nothing else should restyle it. */
+.bsp-modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.62);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: fadeIn 140ms var(--ease);
+}
+
+.bsp-modal {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: calc(100vh - 48px);
+  background: var(--bsp-surface);
+  border: 1px solid var(--bsp-edge);
+  border-radius: var(--bsp-r-modal, 16px);
+  box-shadow: var(--bsp-e3);
+  overflow: hidden;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  animation: modalPop 160ms var(--ease);
+}
+
+/* The four dialog widths. Pick by the work inside, not by taste. */
+.bsp-modal--sm { max-width: 440px; }
+.bsp-modal--md { max-width: 560px; }
+.bsp-modal--lg { max-width: 720px; }
+.bsp-modal--xl { max-width: 920px; }
+
+.bsp-modal__head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--bsp-s4);
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--bsp-edge);
+}
+
+.bsp-modal__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bsp-modal__title {
+  font-size: 16px;
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.bsp-modal__sub {
+  font-size: var(--fs-secondary);
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.bsp-modal__close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -4px -6px 0 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--bsp-r-field, 10px);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: background var(--d-state) var(--ease), color var(--d-state) var(--ease);
+}
+
+.bsp-modal__close:hover {
+  background: var(--bsp-active);
+  color: var(--text-primary);
+}
+
+.bsp-modal__close:focus-visible {
+  outline: none;
+  box-shadow: var(--bsp-focus);
+}
+
+.bsp-modal__body {
+  flex: 1;
+  min-height: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.bsp-modal__foot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--bsp-s2);
+  padding: 16px 24px;
+  border-top: 1px solid var(--bsp-edge);
+  background: var(--bsp-surface);
+}
+
+.bsp-modal__note {
+  margin-right: auto;
+  font-size: var(--fs-caption);
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+/* Dialog actions are pills and they are 36px tall: the same finger target as
+   a console control, with the corner a floating surface can afford. */
+.bsp-modal__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: var(--bsp-r-pill, 999px);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--d-state) var(--ease), border-color var(--d-state) var(--ease), opacity var(--d-state) var(--ease);
+}
+
+.bsp-modal__btn--primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.bsp-modal__btn--primary:hover:not(:disabled) { background: var(--accent-light); border-color: var(--accent-light); }
+
+.bsp-modal__btn--secondary {
+  background: var(--bsp-raised);
+  border-color: var(--bsp-edge);
+  color: var(--text-primary);
+}
+
+.bsp-modal__btn--secondary:hover:not(:disabled) { background: var(--bsp-active); }
+
+.bsp-modal__btn--quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-secondary);
+}
+
+.bsp-modal__btn--quiet:hover:not(:disabled) { background: var(--bsp-active); color: var(--text-primary); }
+
+.bsp-modal__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bsp-modal__btn:focus-visible { outline: none; box-shadow: var(--bsp-focus); }
+
+.bsp-modal__btn--icon {
+  width: 36px;
+  padding: 0;
+}
+
+/* A labelled field inside a dialog: label above, 42px control, 10px corner. */
+.bsp-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bsp-s2);
+}
+
+.bsp-modal__label {
+  font-size: var(--fs-heading);
+  font-weight: var(--fw-semibold);
+  color: var(--text-primary);
+}
+
+.bsp-modal__hint {
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+.bsp-modal__input {
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  background: var(--bsp-ground);
+  border: 1px solid var(--bsp-edge);
+  border-radius: var(--bsp-r-field, 10px);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  outline: none;
+  transition: border-color var(--d-state) var(--ease), box-shadow var(--d-state) var(--ease);
+}
+
+.bsp-modal__input::placeholder { color: var(--text-mute); }
+
+.bsp-modal__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--bsp-signal-wash);
+}
+
+[data-ui-theme="light"] .bsp-modal,
+body.light-theme .bsp-modal {
+  background: #FFFFFF;
+  border-color: rgba(0, 0, 0, 0.12);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+[data-ui-theme="light"] .bsp-modal__head,
+body.light-theme .bsp-modal__head,
+[data-ui-theme="light"] .bsp-modal__foot,
+body.light-theme .bsp-modal__foot {
+  border-color: rgba(0, 0, 0, 0.1);
+}
+
+[data-ui-theme="light"] .bsp-modal__input,
+body.light-theme .bsp-modal__input {
+  background: #F4F2EF;
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
+[data-ui-theme="light"] .bsp-modal__btn--secondary,
+body.light-theme .bsp-modal__btn--secondary {
+  background: #F4F2EF;
+  border-color: rgba(0, 0, 0, 0.14);
+}
+
 
 

@@ -251,36 +251,23 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({ isOpen
 
   if (!isOpen) return null;
 
+  /* The palette uses the dialog frame from global.css but not ModalShell: its
+     first row is the search field itself, so a title row above it would be a
+     second header. Same card, same scrim, same corner as every other dialog. */
   return (
     <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(0, 0, 0, 0.70)',
-        backdropFilter: 'blur(12px)',
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        paddingTop: '12vh',
-        zIndex: 100000,
-        fontFamily: 'var(--bsp-font-interface, system-ui, -apple-system, sans-serif)',
+      className="bsp-modal-scrim"
+      style={{ alignItems: 'flex-start', paddingTop: '12vh' }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '580px',
-          maxWidth: 'calc(100vw - 32px)',
-          maxHeight: '520px',
-          backgroundColor: 'var(--bsp-surface, #1C1A19)',
-          border: '1px solid var(--bsp-edge, #2D2A28)',
-          borderRadius: '8px',
-          boxShadow: '0 24px 70px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(255, 255, 255, 0.08)',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-        }}
+        className="bsp-modal bsp-modal--md"
+        style={{ maxHeight: 520 }}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Spotlight search"
       >
         {/* Search Header */}
         <div
@@ -462,13 +449,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({ isOpen
 
         {/* Footer Navigation Hints */}
         <div
+          className="bsp-modal__foot"
           style={{
-            padding: '8px 16px',
-            borderTop: '1px solid var(--bsp-edge, #2D2A28)',
-            backgroundColor: 'var(--bsp-ground, #111010)',
-            display: 'flex',
-            alignItems: 'center',
             justifyContent: 'space-between',
+            padding: '8px 16px',
             fontSize: '11px',
             color: 'var(--bsp-dim, #8A8580)',
           }}

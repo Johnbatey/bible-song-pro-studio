@@ -84,12 +84,17 @@
   --bsp-s9: 96px; --bsp-s10: 128px;
 
   /* ---------------------------------------------------------------------
-     6. RADIUS — the instrument rule. Nothing exceeds 6px.
-     Two exemptions, and only two: the app icon squircle and the tally dot.
+     6. RADIUS — the instrument rule. Nothing inside the console exceeds 6px.
+     Three exemptions: the app icon squircle, the tally dot, and the floating
+     dialog. A dialog lifts off the console, so it may carry a larger corner:
+     it reads as a sheet held above the desk, not as one more block in it.
      --------------------------------------------------------------------- */
   --bsp-r-hair:  2px;
   --bsp-r-base:  4px;   /* default: blocks, buttons, inputs, cards */
-  --bsp-r-max:   6px;   /* modals, the largest permitted corner    */
+  --bsp-r-max:   6px;   /* blocks: the largest corner inside one   */
+  --bsp-r-field: 10px;  /* EXEMPT: input, close button in a dialog */
+  --bsp-r-modal: 16px;  /* EXEMPT: the floating dialog card        */
+  --bsp-r-pill:  999px; /* EXEMPT: a dialog's action button        */
   --bsp-r-dot:   999px; /* EXEMPT: tally dot only                  */
 
   /* ---------------------------------------------------------------------

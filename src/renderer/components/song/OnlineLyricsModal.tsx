@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import type { Song, SongSlide } from '../../types';
 import { useAppStore } from '../../stores/appStore';
 import { buildSongScene, getFormattedSlides } from '../../utils/song-slides';
+import { ModalShell } from '../modal/ModalShell';
 
 interface OnlineSongResult {
   id: number | string;
@@ -282,106 +283,14 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
   if (!isOpen) return null;
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        backgroundColor: 'rgba(0, 0, 0, 0.72)',
-        backdropFilter: 'blur(6px)',
-        WebkitBackdropFilter: 'blur(6px)',
-        zIndex: 9999,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 20,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalShell
+      size="xl"
+      height={660}
+      title="Online Song Lyrics Search Engine"
+      subtitle="Search public lyrics, preview the slides, then import the song to your library"
+      onClose={onClose}
+      bodyStyle={{ padding: 0, display: 'flex', flexDirection: 'column' }}
     >
-      <div
-        style={{
-          width: '920px',
-          maxWidth: '96vw',
-          height: '620px',
-          maxHeight: '90vh',
-          backgroundColor: 'var(--settings-panel, #121214)',
-          border: '1px solid var(--settings-line, rgba(255, 255, 255, 0.12))',
-          borderRadius: 10,
-          boxShadow: '0 24px 48px rgba(0, 0, 0, 0.45)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          color: 'var(--text-primary, #ffffff)',
-          fontFamily: 'var(--font-ui)',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Modal Header */}
-        <div
-          style={{
-            height: 48,
-            padding: '0 16px',
-            borderBottom: '1px solid var(--settings-line, rgba(255, 255, 255, 0.08))',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            backgroundColor: 'var(--settings-sidebar, #18181b)',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ color: 'var(--accent, #FF5500)', display: 'flex', alignItems: 'center' }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="2" y1="12" x2="22" y2="12" />
-                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-              </svg>
-            </span>
-            <span style={{ fontSize: 14, fontWeight: 700, letterSpacing: '0.01em', color: 'var(--text-primary)' }}>
-              Online Song Lyrics Search Engine
-            </span>
-            <span
-              style={{
-                fontSize: 10,
-                fontWeight: 600,
-                padding: '2px 6px',
-                borderRadius: 4,
-                backgroundColor: 'rgba(255, 85, 0, 0.15)',
-                color: 'var(--accent, #FF5500)',
-                textTransform: 'uppercase',
-              }}
-            >
-              Public Lyrics API
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: 'var(--text-dim, #888)',
-              cursor: 'pointer',
-              padding: 6,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              borderRadius: 4,
-              transition: 'color 0.15s ease',
-            }}
-            title="Close (Esc)"
-            onMouseEnter={(e) => (e.currentTarget.style.color = 'var(--text-primary)')}
-            onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--text-dim, #888)')}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        </div>
-
         {/* Modal Search Bar */}
         <div
           style={{
@@ -811,7 +720,6 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

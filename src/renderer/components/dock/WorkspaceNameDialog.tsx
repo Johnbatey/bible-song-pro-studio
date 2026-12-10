@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../../../i18n/useI18n';
+import { ModalShell } from '../modal/ModalShell';
 
 export interface WorkspacePromptRequest {
   title: string;
@@ -53,115 +54,42 @@ export function WorkspaceNameDialog({ request, onClose }: WorkspaceNameDialogPro
   };
 
   return (
-    <div
-      style={styles.scrim}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div style={styles.card} role="dialog" aria-modal="true" aria-label={request.title}>
-        <div style={styles.title}>{request.title}</div>
-        {request.hint && <div style={styles.hint}>{request.hint}</div>}
-        <input
-          ref={inputRef}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') { e.preventDefault(); confirm(); }
-            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-          }}
-          placeholder={t('workspace.placeholder')}
-          maxLength={60}
-          spellCheck={false}
-          style={styles.input}
-        />
-        <div style={styles.actions}>
-          <button type="button" style={styles.secondary} onClick={onClose}>{t('common.cancel')}</button>
+    <ModalShell
+      size="sm"
+      title={request.title}
+      subtitle={request.hint}
+      onClose={onClose}
+      autoFocus={false}
+      footer={
+        <>
+          <button type="button" className="bsp-modal__btn bsp-modal__btn--secondary" onClick={onClose}>
+            {t('common.cancel')}
+          </button>
           <button
             type="button"
-            style={{ ...styles.primary, opacity: canConfirm ? 1 : 0.45, cursor: canConfirm ? 'pointer' : 'not-allowed' }}
+            className="bsp-modal__btn bsp-modal__btn--primary"
             disabled={!canConfirm}
             onClick={confirm}
           >
             {request.confirmLabel}
           </button>
-        </div>
-      </div>
-    </div>
+        </>
+      }
+    >
+      <input
+        ref={inputRef}
+        className="bsp-modal__input"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') { e.preventDefault(); confirm(); }
+          if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+        }}
+        placeholder={t('workspace.placeholder')}
+        maxLength={60}
+        spellCheck={false}
+        aria-label={request.title}
+      />
+    </ModalShell>
   );
 }
-
-const styles: Record<string, React.CSSProperties> = {
-  scrim: {
-    position: 'fixed',
-    inset: 0,
-    zIndex: 100000,
-    background: 'rgba(0, 0, 0, 0.55)',
-    backdropFilter: 'blur(2px)',
-    WebkitBackdropFilter: 'blur(2px)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  card: {
-    width: 360,
-    padding: 20,
-    background: 'var(--bg-secondary, #161414)',
-    border: '1px solid var(--block-line)',
-    borderRadius: 'var(--bsp-r-max, 6px)',
-    boxShadow: 'var(--bsp-e3)',
-    fontFamily: 'var(--font-ui)',
-  },
-  title: {
-    fontSize: 15,
-    fontWeight: 600,
-    color: 'var(--text-primary)',
-    letterSpacing: '-0.01em',
-  },
-  hint: {
-    marginTop: 6,
-    fontSize: 12,
-    lineHeight: 1.5,
-    color: 'var(--text-dim)',
-  },
-  input: {
-    width: '100%',
-    marginTop: 14,
-    padding: '9px 12px',
-    background: 'var(--chrome-control)',
-    border: '1px solid var(--block-line)',
-    borderRadius: 'var(--bsp-r-base, 4px)',
-    color: 'var(--text-primary)',
-    fontSize: 13,
-    fontFamily: 'var(--font-ui)',
-    outline: 'none',
-    boxSizing: 'border-box',
-  },
-  actions: {
-    display: 'flex',
-    justifyContent: 'flex-end',
-    gap: 8,
-    marginTop: 16,
-  },
-  secondary: {
-    padding: '7px 14px',
-    background: 'var(--chrome-control)',
-    border: '1px solid var(--block-line)',
-    borderRadius: 'var(--bsp-r-base, 4px)',
-    color: 'var(--text-secondary)',
-    fontSize: 12,
-    fontWeight: 500,
-    cursor: 'pointer',
-    fontFamily: 'var(--font-ui)',
-  },
-  primary: {
-    padding: '7px 14px',
-    background: 'var(--accent)',
-    border: '1px solid var(--accent)',
-    borderRadius: 'var(--bsp-r-base, 4px)',
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: 600,
-    fontFamily: 'var(--font-ui)',
-  },
-};
