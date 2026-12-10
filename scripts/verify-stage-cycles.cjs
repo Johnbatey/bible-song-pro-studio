@@ -144,12 +144,17 @@ require(path.join(__dirname, '..', 'src', 'electron', 'main.cjs'));
 
       /* On again at once: the operator's next click, while the close is still
          finishing. It must come back, and stay. */
+      /* Also a window, not a settle: the next click must come while the close
+         is still finishing, which is the case this check exists for. */
       await wait(300);
       await operator.webContents.executeJavaScript(CLICK_STAGE);
       const backOn = await did(() => !display.isDestroyed() && display.isVisible(), 20000);
       check(`cycle ${cycle}: turning it on again at once puts the window back`, backOn,
         display.isDestroyed() ? 'the window was destroyed' : `visible ${display.isVisible()}`);
 
+      /* Kept as it is: the elapsed three seconds are the claim. The check is
+         that the reopened window is still on screen and drawn after them, so
+         there is no state to wait for that would not make it true. */
       await wait(3000);
       const stillUp = !display.isDestroyed() && display.isVisible();
       const stillDrawn = stillUp
