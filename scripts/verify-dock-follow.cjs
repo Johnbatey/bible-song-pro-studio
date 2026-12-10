@@ -456,12 +456,15 @@ async function main() {
     pressed = chip ? 'pressed the default-layout chip' : 'the default-layout chip never appeared';
   }
 
-  const tabs = already || await until(tabsDrawn, 15000);
+  /* A hang guard, not a claim about speed: the shipped layout builds the Bible
+     panel behind the docks, and 15 s was reached in a chain run with the rest of
+     the suite on the machine. The check's claim is that the docks draw at all. */
+  const tabs = already || await until(tabsDrawn, 60000);
   const lastTabs = tabs || await read(op, `Array.from(document.querySelectorAll('.dv-tab')).map((el) => (el.textContent || '').trim())`).catch(() => null);
   check(
     'the default layout draws the Bible and Live docks',
     Boolean(tabs && tabs.some((tab) => /Bible/.test(tab)) && tabs.some((tab) => /Live/.test(tab))),
-    tabs ? JSON.stringify(tabs) : `waited 15000 ms (limit) for the docks after ${pressed}; last saw ${JSON.stringify(lastTabs)}`,
+    tabs ? JSON.stringify(tabs) : `waited 60000 ms (limit) for the docks after ${pressed}; last saw ${JSON.stringify(lastTabs)}`,
   );
 
   /* Record what the panel sends, so "the dock stayed put" can say whether it
