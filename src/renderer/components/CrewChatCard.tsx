@@ -201,13 +201,23 @@ export function CrewChatCard() {
     }
     el.onended = () => setVoice((prev) => ({ ...prev, playing: false, progress: 0, elapsed: 0 }));
     el.ontimeupdate = () => {
-      const total = Number.isFinite(el.duration) ? el.duration : 0;
-      setVoice({
-        id: message.id,
-        playing: !el.paused,
-        progress: total ? (el.currentTime / total) * 100 : 0,
-        elapsed: el.currentTime,
-        total,
+      /* A timeupdate can arrive while the element reports no duration (a seek
+         before it has the new length). Reading the duration on its own then
+         emptied the bar while the clock still counted the elapsed time, so
+         the fill and the clock disagreed. Keep the last length known — the
+         element's, then the attachment's — and the two always agree. */
+      setVoice((prev) => {
+        const total = Number.isFinite(el.duration) && el.duration > 0
+          ? el.duration
+          : prev.total || Number(message.attachment?.duration) || 0;
+        const elapsed = el.currentTime;
+        return {
+          id: message.id,
+          playing: !el.paused,
+          progress: total ? (elapsed / total) * 100 : 0,
+          elapsed,
+          total,
+        };
       });
     };
 
