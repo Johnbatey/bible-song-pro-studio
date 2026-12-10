@@ -33,6 +33,7 @@
     "test:live-scripture": "node scripts/test-live-scripture-parser.cjs",
     "verify:live-scripture-latency": "node scripts/verify-live-scripture-latency.cjs",
     "verify:live-play-latency": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-live-play-latency.cjs",
+    "verify:live-restart": "unset ELECTRON_RUN_AS_NODE; electron scripts/verify-live-restart.cjs",
     "verify:local-models": "node scripts/verify-local-models.cjs",
     "verify:parakeet": "node scripts/verify-parakeet.cjs",
     "verify:verse-hybrid": "node scripts/verify-verse-hybrid.cjs",
