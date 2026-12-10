@@ -52,7 +52,11 @@ describe('Live Scripture Parser & Speech Detection', () => {
     }).detections[0];
     ask();
     expect(ask()?.displayRef).toBe('John 3:16');
-  });
+    /* Two real searches over the corpus: 5 s is vitest's default, and on a
+       machine running the rest of the suite at the same time this took 5.5 s
+       and failed a parse that is correct. The timeout is a hang guard, not the
+       assertion; the answer above is unchanged. */
+  }, 20000);
 
   it('prevents false positives from general sermon talk', () => {
     const sermon = service.detect('We welcome everyone to church this morning, let us pray and thank God for this beautiful day', {
