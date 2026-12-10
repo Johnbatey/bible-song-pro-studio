@@ -264,13 +264,16 @@ async function scrubSession({ win, probe, label }) {
      rather than a fixed 200ms after the press: what is asked here is where
      the playhead ends up, not how many milliseconds the media took to get
      there. */
-  const pressed = await landed(win, probe, total * 0.75);
+  const landing = await landed(win, probe, total * 0.75, bar.fill);
+  const pressed = landing.state;
   check(`${label}: a press on the bar seeks to where it is pressed`,
-    Boolean(pressed)
+    Boolean(landing.painted)
       && Math.abs(pressed.time - total * 0.75) <= TOLERANCE
       && Math.abs(pressed.fill - 75) <= 3
       && Math.abs(secondsOf(pressed.clock) - Math.round(total * 0.75)) <= 1,
-    `wanted ${(total * 0.75).toFixed(2)}s / 75%, got ${JSON.stringify(pressed && { time: pressed.time, fill: pressed.fill, clock: pressed.clock })}`);
+    `waited ${landing.waitedMs} ms (limit 2000) for the fill to repaint from `
+    + `${bar.fill.toFixed(1)}%; wanted ${(total * 0.75).toFixed(2)}s / 75%, got `
+    + JSON.stringify(pressed && { time: pressed.time, fill: pressed.fill, clock: pressed.clock }));
 
   /* 2. The drag follows the finger, one sample at a time. The press, the moves
         and the release are dispatched on the bar rather than held as native
@@ -331,17 +334,27 @@ async function scrubSession({ win, probe, label }) {
   return { atRest, pressed, samples };
 }
 
-/* The playhead once it is where it was asked to go, or its last reading when
-   the deadline passes: the position is the assertion, the wait is not. */
-async function landed(win, probe, target, timeoutMs = 1500) {
-  const deadline = Date.now() + timeoutMs;
+/* The playhead and the bar it fills, once the new width has been drawn, or the
+   last reading when the limit passes: the position is the assertion, the wait
+   is not.
+
+   A press moves the note's time at once, and the filled width on the next
+   render. Waiting on the time alone therefore returned a reading that held the
+   width from before the press — 0 on a loaded machine — and a correct seek was
+   reported as a bar that never filled. The read now waits for the width to
+   change as well, and says how long it waited and what it last saw. */
+async function landed(win, probe, target, fromFill, timeoutMs = 2000) {
+  const startedAt = Date.now();
   let state = await probe(win);
-  while (Date.now() < deadline) {
-    if (state && Math.abs(state.time - target) <= TOLERANCE) return state;
-    await wait(100);
+  while (Date.now() - startedAt < timeoutMs) {
+    const arrived = state
+      && Math.abs(state.time - target) <= TOLERANCE
+      && Math.abs(state.fill - fromFill) > 0.5;
+    if (arrived) return { state, waitedMs: Date.now() - startedAt, painted: true };
+    await wait(50);
     state = await probe(win);
   }
-  return state;
+  return { state, waitedMs: Date.now() - startedAt, painted: false };
 }
 
 /* A reading once the row has stopped rearranging itself; used for the width
