@@ -820,7 +820,10 @@ function createNdiFeedWindow(feed) {
 function broadcastDisplayState() {
   const msg = JSON.stringify({ type: 'display:update', state: displayState });
   if (wss) wss.clients.forEach((c) => { if (c.readyState === 1) c.send(msg); });
-  const payload = { type: 'display:update', state: displayState };
+  /* The moment the frame is handed to the display. The display stamps its own
+     arrival against this, so its latency is read on one clock and does not
+     include the harness that clicked. */
+  const payload = { type: 'display:update', state: displayState, sentAt: Date.now() };
   if (displayWindow && !displayWindow.isDestroyed()) displayWindow.webContents.send('display:message', payload);
   /* The stage renders the program output with the same component the projector
      does, so it needs the same state — that is the whole point of the stage no

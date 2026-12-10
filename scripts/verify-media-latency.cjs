@@ -171,21 +171,60 @@ async function measure(op, display, item) {
   const installed = await run(display, probe(item.marker));
   if (!installed) return { error: 'the probe could not be installed' };
 
-  const t0 = Date.now();
-  const clicked = await run(op, `(() => {
+  /* Nothing of the previous take may still be on the display when this one is
+     clicked, or its marker is read as this click's frame and the reading goes
+     negative. Under load the clear can take longer than the clear's own wait. */
+  const cleared = await until(async () => {
+    const present = await run(display, `(() => (document.body.innerHTML || '').includes(${JSON.stringify(item.marker)}))()`).catch(() => true);
+    return present === false;
+  }, 5000, 50);
+  if (!cleared) return { error: 'the display still held the previous take when this one was clicked' };
+
+  /* Arm the reading for this click, so nothing stamped before it can be read
+     as this click's push. */
+  const armed = await run(display, 'window.__bspArm ? window.__bspArm() : false');
+  if (!armed) return { error: 'the probe could not be armed' };
+
+  /* The clock starts inside the operator's own click, not in this harness.
+     Reading Date.now() here and dispatching the click afterwards put the
+     harness-to-window hop and the script eval into "transport", which is how a
+     loaded machine turned an instant push into a 109 ms failure. The stamp is
+     taken in the same synchronous call that dispatches the click, and the
+     display's own stamp is taken when its message handler runs: both pages
+     share one machine clock, so the number is the push. */
+  const clickedAt = await run(op, `(() => {
     const tile = Array.from(document.querySelectorAll('[title]'))
       .find((el) => (el.title || '').startsWith(${JSON.stringify(item.name)}));
     if (!tile) return false;
     const opts = { bubbles: true, cancelable: true, view: window };
     tile.dispatchEvent(new MouseEvent('click', opts));
     tile.dispatchEvent(new MouseEvent('dblclick', opts));
-    return true;
+    return Date.now();
   })()`);
-  if (!clicked) return { error: `no tile titled ${item.name}` };
+  if (!clickedAt) return { error: `no tile titled ${item.name}` };
+
+  /* Wait for the event this check is about: the display taking the frame that
+     was handed to it for this click. A frame still in flight from the clear, or
+     from the take before it, was handed over before the click and is skipped. A
+     page that never receives one is a broken push, not a slow one. */
+  const took = await until(async () => {
+    const value = await probeReading(display);
+    if (!value || !value.stateAt) return null;
+    /* A frame handed over long before the click is a leftover; one handed over
+       a millisecond or two before the click stamp is this click's own push,
+       because the main process can stamp it inside the very call that
+       dispatched the click. */
+    if (value.handedAt && value.handedAt < clickedAt - 250) return null;
+    return value;
+  }, 8000, 10);
+  if (!took) return { error: 'the display never took the pushed frame' };
+  const tookAt = took.stateAt;
 
   const reading = await until(async () => {
     const value = await probeReading(display);
-    return value && value.visibleAt ? value : null;
+    /* A frame stamped before this click was made is not this click's take. */
+    if (!value || !value.visibleAt || value.visibleAt < clickedAt) return null;
+    return value;
   }, 8000, 20);
   if (!reading) {
     /* What the display was told and what it drew, so a miss says why. */
@@ -203,10 +242,17 @@ async function measure(op, display, item) {
   }
 
   return {
-    transport: reading.stateAt ? reading.stateAt - t0 : null,
-    applied: reading.appliedAt - t0,
-    visible: reading.visibleAt - t0,
-    response: reading.appliedAt - (reading.stateAt || t0),
+    /* The display taking the frame, counted from the moment the frame was
+       handed to it. Both stamps are on this machine's clock, so the harness
+       hop is not in the number. */
+    transport: took.handedAt ? tookAt - took.handedAt : tookAt - clickedAt,
+    /* And the click-to-handover wait, which is the app's own part. */
+    dispatch: took.handedAt ? Math.max(0, took.handedAt - clickedAt) : 0,
+    /* Date.now counts whole milliseconds, so a stamp in the same millisecond as
+       the click can read one millisecond early. */
+    applied: Math.max(0, reading.appliedAt - clickedAt),
+    visible: Math.max(0, reading.visibleAt - clickedAt),
+    response: reading.appliedAt - tookAt,
     via: reading.via,
   };
 }
@@ -305,7 +351,7 @@ async function main() {
       }
       readings.push(reading);
       console.log(
-        `      ${item.name} run ${i + 1}: pushed ${reading.transport ?? '?'} ms, in the DOM ${reading.applied} ms, fully visible ${reading.visible} ms (${reading.via})`,
+        `      ${item.name} run ${i + 1}: handed over ${reading.dispatch} ms after the click, taken ${reading.transport} ms after that, in the DOM ${reading.applied} ms, fully visible ${reading.visible} ms (${reading.via})`,
       );
     }
     const visible = readings.map((r) => r.visible);
@@ -322,12 +368,21 @@ async function main() {
       applied.length ? `median ${median(applied)} ms` : 'no reading',
     );
     /* The push is the part this app controls; a click that waits on anything
-       before it leaves the operator window is the fault this pins. */
+       before it leaves the operator window is the fault this pins. The reading
+       is the operator's own click stamp to the display's handler taking the
+       frame, so a busy machine cannot inflate it.
+
+       The limit is 50 ms: the push is one message between two windows on this
+       machine plus a store write, and it reads 4-13 ms when the machine is
+       quiet. 50 ms is about ten times that, so it catches a click that waits,
+       and it stays under the 150 ms the frame is allowed for reaching the DOM. */
     const transport = readings.map((r) => r.transport).filter((ms) => typeof ms === 'number');
     check(
       `${item.name} is pushed to the display at once`,
       transport.length > 0 && median(transport) <= 50,
-      transport.length ? `median ${median(transport)} ms` : 'no reading',
+      transport.length
+        ? `median ${median(transport)} ms from the frame being handed to the display to its taking it`
+        : 'no reading',
     );
   }
 

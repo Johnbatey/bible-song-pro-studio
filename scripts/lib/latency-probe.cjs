@@ -21,7 +21,7 @@
 
 const probe = (marker, surfaceSelector = '.program-surface') => `(() => {
   const marker = ${JSON.stringify(marker)};
-  const reading = { marker, stateAt: 0, appliedAt: 0, visibleAt: 0, via: '' };
+  const reading = { marker, stateAt: 0, appliedAt: 0, visibleAt: 0, via: '', handedAt: 0 };
   window.__bspLatency = reading;
   /* The moment the pushed state lands in this page, so the click-to-screen
      wait can be split into transport and rendering rather than guessed at.
@@ -29,8 +29,13 @@ const probe = (marker, surfaceSelector = '.program-surface') => `(() => {
   try {
     window.BSP.display.onMessage((msg) => {
       if (!msg) return;
-      if (msg.type === 'display:update' || msg.scene !== undefined) {
-        if (!reading.stateAt) reading.stateAt = Date.now();
+      /* Latest push wins until a take is fully visible: the display draws the
+         frame it was given last, and the one before it can arrive after the
+         probe is armed. When the frame was handed over, so the page can tell a
+         frame still in flight from the one this click asked for. */
+      if ((msg.type === 'display:update' || msg.scene !== undefined) && !reading.visibleAt) {
+        reading.stateAt = Date.now();
+        reading.handedAt = typeof msg.sentAt === 'number' ? msg.sentAt : 0;
       }
     });
   } catch { /* a page without the bridge is not this probe's host */ }
@@ -143,6 +148,21 @@ const probe = (marker, surfaceSelector = '.program-surface') => `(() => {
       }
     }
     settle();
+  };
+  /* Arm the reading for one click. Everything stamped before this call belongs
+     to an earlier push — the clear before a take, a marker still in the DOM —
+     and reading it as this click's push is what made a transport number come
+     out negative. The watching loop is restarted, because it stops once it has
+     seen a take fully visible. */
+  window.__bspArm = () => {
+    reading.stateAt = 0;
+    reading.handedAt = 0;
+    reading.appliedAt = 0;
+    reading.visibleAt = 0;
+    reading.settling = false;
+    reading.via = '';
+    requestAnimationFrame(tick);
+    return true;
   };
   requestAnimationFrame(tick);
   return true;
