@@ -108,11 +108,30 @@ async function capture(url, name) {
   await prepareCapture(win);
   const after = await waitForPaint(win, { selector: '#root' });
   if (!after.ok) throw new Error(`${name}: ${missedPaint(after, 'the page after preparing the capture')}`);
-  const image = await win.webContents.capturePage();
+  /* capturePage reads the frame the compositor last presented, which can still
+     be the one before under load: that is how Song Credit came out blank on
+     one side in a chain run (mean 5.69, max 243) although every capture of it
+     here is identical. Two identical shots mean the surface has presented; the
+     comparison and its thresholds are unchanged. */
+  const image = await captureStable(win);
   const pngPath = path.join(outDir, `${name}.png`);
   fs.writeFileSync(pngPath, image.toPNG());
   win.destroy();
   return nativeImage.createFromBuffer(image.toPNG()).resize({ width: 160, height: 90 }).toBitmap();
+}
+
+async function captureStable(win, limitMs = 15000) {
+  const deadline = Date.now() + limitMs;
+  let previous = await win.webContents.capturePage();
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const next = await win.webContents.capturePage();
+    const a = previous.toBitmap();
+    const b = next.toBitmap();
+    if (a.length === b.length && a.equals(b)) return next;
+    previous = next;
+  }
+  return previous;
 }
 
 function compareBitmaps(a, b) {
