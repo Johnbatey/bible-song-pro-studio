@@ -70,6 +70,20 @@ const PROGRAM = {
 const MIN_STAGE_INK = 0.001;
 const MAX_STAGE_INK = 0.85;
 
+/* A reading once the condition holds, or the last reading when the limit
+   passes: the condition is the state the check is about, the limit a hang
+   guard. */
+async function untilReading(read, holds, timeoutMs) {
+  const startedAt = Date.now();
+  let value = null;
+  while (Date.now() - startedAt < timeoutMs) {
+    value = await read().catch(() => null);
+    if (value && holds(value)) return { ok: true, waitedMs: Date.now() - startedAt, value };
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return { ok: false, waitedMs: Date.now() - startedAt, value };
+}
+
 function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -192,11 +206,11 @@ async function main() {
      feed — the reason it shares a component with the projector — unexercised.
      Program mode is what makes the pane visible; the assertion is scoped to
      it, since the same verse appears in the confidence zones from step 3. */
-  win.webContents.send('stage:message', { mode: 'program' });
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  win.webContents.send('display:message', { type: 'display:update', state: PROGRAM });
-  await new Promise((resolve) => setTimeout(resolve, 350));
-  const pane = await win.webContents.executeJavaScript(`(() => {
+  /* Both messages are a render each, so wait for the pane they produce rather
+     than for 250 ms and 350 ms: program mode has to reveal the pane, and the
+     display update has to land in it. The limits catch a hang; a miss reports
+     the last reading, which is what the assertions below judge. */
+  const readPane = () => win.webContents.executeJavaScript(`(() => {
     const section = document.querySelector('.stage-display .stage-program');
     return {
       present: !!section,
@@ -206,6 +220,19 @@ async function main() {
       text: section ? section.innerText : '',
     };
   })()`);
+
+  win.webContents.send('stage:message', { mode: 'program' });
+  const revealed = await untilReading(readPane, (pane) => pane && pane.present && pane.visible, 8000);
+  win.webContents.send('display:message', { type: 'display:update', state: PROGRAM });
+  const filled = await untilReading(
+    readPane,
+    (pane) => pane && pane.text.includes('For God so loved the world') && pane.text.includes('John 3:16'),
+    8000,
+  );
+  const pane = filled.value || revealed.value;
+  if (!revealed.ok) {
+    assert(false, `Program mode did not reveal the program pane within 8000 ms; last saw ${JSON.stringify(revealed.value)}`);
+  }
   assert(pane.present && pane.hasSurface, 'The program pane lost its ProgramSurface');
   assert(pane.visible, 'Program mode did not reveal the program pane, so its paint cannot be checked');
   assert(pane.text.includes('For God so loved the world'), 'A display:update did not reach the stage program pane');
