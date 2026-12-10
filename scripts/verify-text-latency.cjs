@@ -139,15 +139,20 @@ async function measure(op, display, verse) {
   if (!armed) return { error: 'the probe could not be armed' };
 
   /* The clock starts inside the operator's own click, not in this harness: the
-     hop to the operator window and the eval of the click are not the push. */
+     hop to the operator window and the eval of the click are not the push.
+     It is read before the dispatch, not after: the display is another process,
+     and on a loaded machine it can take the frame and paint it before this
+     renderer runs the next line, which stamped a click later than its own
+     verse's paint and made the reading look like it never arrived. */
   const clickedAt = await run(op, `(() => {
     const row = Array.from(document.querySelectorAll('.row-hover'))
       .find((el) => (el.textContent || '').includes(${JSON.stringify(verse.marker)}));
     if (!row) return false;
     const opts = { bubbles: true, cancelable: true, view: window };
+    const clickedAt = Date.now();
     row.dispatchEvent(new MouseEvent('click', opts));
     row.dispatchEvent(new MouseEvent('dblclick', opts));
-    return Date.now();
+    return clickedAt;
   })()`);
   if (!clickedAt) return { error: `no verse row carrying ${verse.marker}` };
 
