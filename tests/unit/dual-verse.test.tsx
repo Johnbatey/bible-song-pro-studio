@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import {
+/* Read off the default export, exactly as the renderer does. */
+import dualVerse from '../../src/shared/dual-verse.cjs';
+const {
   secondaryVerseNumber,
   secondaryMissing,
   secondaryForProjection,
   SECONDARY_MISSING_NOTICE,
-} from '../../src/shared/dual-verse.cjs';
+} = dualVerse;
 
 /*
  * Real data, so the checks stay true: KJV Psalm 3 has 8 verses and the French

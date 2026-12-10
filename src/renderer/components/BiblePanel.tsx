@@ -14,7 +14,11 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
-import { secondaryVerseNumber, secondaryMissing, SECONDARY_MISSING_NOTICE } from '../../shared/dual-verse.cjs';
+/* Default import, then read the names off it: the dev server serves this
+   CommonJS file with a default export only, so a named import boots a blank
+   page. */
+import dualVerse from '../../shared/dual-verse.cjs';
+const { secondaryVerseNumber, secondaryMissing, SECONDARY_MISSING_NOTICE } = dualVerse;
 
 /** The service owns the reference grammar, so the panel asks it what the box
     holds rather than carrying a second one; a missing bridge or a failed call
