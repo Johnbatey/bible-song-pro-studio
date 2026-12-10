@@ -15,6 +15,11 @@ const DEFAULTS = {
      and found it restored to the default on the next launch would have paid
      for it and not got it. */
   sttLocalModel: '',
+  /* Which on-device runtime runs that model: 'onnx' for the transformers.js
+     catalogue (Moonshine, Whisper), 'parakeet' for NVIDIA's transducer.
+     Remembered because Parakeet is a 640 MB download an operator should not
+     have to re-select on every launch. */
+  sttLocalEngine: 'onnx',
   /* The language the preacher is speaking. 'auto' lets Whisper detect it per
      utterance; naming one is faster and steadier, which is what a service
      wants. Only a multilingual model can honour anything but English — the
@@ -41,6 +46,12 @@ const DEFAULTS = {
       transparentBg: false,
     },
   ],
+  /* Keep the room's own furniture off the NDI wire: on by default, because the
+     common way this feed is used is keyed over camera in OBS, where a waiting
+     card or a black fill covers the production. Standby, the standby logo and
+     blackout clear the feed instead of painting it; everything that is actually
+     program content still goes out. The switch is in Settings → Output. */
+  ndiSuppressBranding: true,
 };
 
 /**

@@ -106,7 +106,11 @@ export interface BezierNode {
 
 export interface SlideElement {
   id: string;
-  type: 'text' | 'image' | 'shape' | 'pencil' | 'bezier';
+  /* 'video' is a clip placed on the slide like a picture: content is its
+     library URL, geometry is percent of the board, and mediaFit says how the
+     source fills that box. It plays muted and looping, like a clip
+     background, because a slide has no transport. */
+  type: 'text' | 'image' | 'video' | 'shape' | 'pencil' | 'bezier';
   /* Geometry is PERCENT of the slide, not pixels — the canvas writes these
      straight into left/top/width/height as `%`, and dragging converts pointer
      pixels back through the board size. Passing pixel values here puts the
@@ -157,6 +161,12 @@ export interface SlideElement {
   strokeOpacity?: number;
   borderWidth?: number;
   borderRadius?: number;
+  /* Pictures and clips: how the source fills its element box. Absent means
+     'cover', which is how every deck built before the choice existed renders. */
+  mediaFit?: 'contain' | 'cover' | 'fill';
+  /* Pictures and clips: the source's own pixel size, kept so "reset to natural
+     size" does not have to load the file again. */
+  mediaNatural?: { w: number; h: number };
   opacity?: number;
   rotation?: number;
   zIndex?: number;
@@ -173,6 +183,11 @@ export interface StandbyMedia {
 export interface SlideBackground {
   type: 'color' | 'gradient' | 'image' | 'video' | 'transparent';
   value: string;
+  /* Pictures and clips only: how the source fills the board. Absent is
+     'cover', which is how every slide built before the choice existed
+     renders. Read by the editor canvas, the projected board and every
+     thumbnail, so the three cannot disagree. */
+  fit?: 'cover' | 'contain' | 'fill';
   overlayColor?: string;
   overlayOpacity?: number;
 }
@@ -332,7 +347,6 @@ export interface LowerThirdTheme {
   backgroundMediaType?: 'image' | 'video';
   backgroundFit?: 'cover' | 'contain' | 'fill';
   backgroundLoop?: boolean;
-  autoResize?: 'none' | 'shrink' | 'grow';
 }
 
 export interface FullScreenTheme {
@@ -371,7 +385,6 @@ export interface FullScreenTheme {
   referenceFontSize?: number;
   lineHeight?: number;
   verticalAlign?: 'top' | 'middle' | 'bottom';
-  autoResize?: 'none' | 'shrink' | 'grow';
   width?: number;
   offsetX?: number;
   offsetY?: number;
@@ -395,8 +408,6 @@ export interface BibleDisplayOptions {
   versionSwitchUpdatesOutput?: boolean;
   /** Layout orientation for dual translation display ('vertical' = side-by-side, 'horizontal' = stacked rows). */
   dualLayout?: 'vertical' | 'horizontal';
-  /** Automatically shrink text if verse exceeds display container bounds. */
-  autoShrink?: boolean;
 }
 
 export interface SongDisplayOptions {
@@ -478,6 +489,8 @@ export interface SongImportResult {
 export interface AudioOutputDevice {
   deviceId: string;
   label: string;
+  /** The physical hardware: `default` and the interface it names share one. */
+  groupId?: string;
 }
 
 export interface AppSettings {
@@ -490,6 +503,8 @@ export interface AppSettings {
   sttEngine: 'deepgram' | 'local';
   /** Which on-device recogniser runs. Empty means the service's own default. */
   sttLocalModel: string;
+  /** Which on-device runtime runs it. */
+  sttLocalEngine?: 'onnx' | 'parakeet';
   /** The preacher's language. Only a multilingual model can honour it. */
   sermonLanguage: SermonLanguage;
   obsUrl: string;
@@ -504,6 +519,8 @@ export interface AppSettings {
   audioMonoMixdown?: boolean;
   /** Configured NDI output streams (e.g. Lower-Third OBS, Main Program). */
   ndiFeeds?: NdiOutputFeed[];
+  /** Keep standby, its logo and blackout off the NDI feed so an overlay stays clean. */
+  ndiSuppressBranding?: boolean;
 }
 
 /** 'auto' lets Whisper detect the language per utterance. */
@@ -515,6 +532,7 @@ export interface AppSettingsPatch {
   deepgramLanguage: string;
   sttEngine: 'deepgram' | 'local';
   sttLocalModel: string;
+  sttLocalEngine?: 'onnx' | 'parakeet';
   sermonLanguage: SermonLanguage;
   obsUrl: string;
   obsPassword: string;
@@ -524,6 +542,7 @@ export interface AppSettingsPatch {
   audioMasterVolume?: number;
   audioMonoMixdown?: boolean;
   ndiFeeds?: NdiOutputFeed[];
+  ndiSuppressBranding?: boolean;
 }
 
 export interface ObsStatus {
@@ -594,6 +613,16 @@ export interface MediaItem {
   missing?: boolean;
   /** Display transform fit: 'contain' (Fit to Screen), 'cover' (Fill/Zoom & Crop), or 'fill' (Stretch to Fit). */
   fit?: 'cover' | 'contain' | 'fill';
+  /** The library folder this entry was filed into. Absent means unfiled. */
+  folderId?: string;
+}
+
+/** A bin in the media library's sidebar. A label on entries, not a directory:
+    the library points at the operator's files and never moves them. */
+export interface MediaFolder {
+  id: string;
+  name: string;
+  createdAt: number;
 }
 
 export interface MediaImportResult {
@@ -605,6 +634,7 @@ export interface MediaImportResult {
 
 export interface BibleVersion {
   id: string;
+  /** What the operator sees; their own wording when they have renamed it. */
   name: string;
   abbreviation: string;
   language: string;
@@ -613,6 +643,8 @@ export interface BibleVersion {
   /** A user file shares this built-in id, so it is not the text in use. */
   hasUserCopy?: boolean;
   userPath?: string;
+  /** True when the name or abbreviation above is the operator's, not the file's. */
+  isRenamed?: boolean;
 }
 
 export interface BibleBook {
@@ -633,6 +665,18 @@ export interface BibleSearchResult extends BibleVerse {
   score?: number;
 }
 
+/** What the shared parser makes of a typed reference. A chapter range ends at
+    chapterEnd; verseGiven says whether the operator named a verse at all, so
+    'John 3' is not mistaken for 'John 3:1-999'. */
+export interface BibleReference {
+  book: string;
+  chapter: number;
+  chapterEnd: number;
+  verseGiven: boolean;
+  verseStart: number;
+  verseEnd: number;
+}
+
 /**
  * studio — preview and program side by side; content lands in preview and only reaches
  *          the audience when you Take it (double-click bypasses straight to program).
@@ -649,7 +693,17 @@ export interface DisplayState {
     isOpen: boolean;
     url: string;
     browserUrl?: string;
-    remoteUrl?: string;
+    /** Null when this machine has no address a phone could reach. */
+    remoteUrl?: string | null;
+    /** The same remote over https, the only form a phone grants a mic to. */
+    secureRemoteUrl?: string | null;
+    /** Every ranked address as an openable link, best first; the first is the one shown. */
+    remoteUrls?: string[];
+    /** When the pairing code in those links stops working. */
+    /** The local server did not bind, so there is nothing to link to. */
+    serverError?: boolean;
+    securePort?: number | null;
+    secureError?: string | null;
     clients: number;
     updatedAt: number;
   };
@@ -715,19 +769,33 @@ export interface AudioMeterState {
 export interface LiveScriptureState {
   isActive: boolean;
   detectionMode: 'bible' | 'song';
-  provider: 'webspeech' | 'deepgram' | 'local' | 'mlx-whisper';
+  provider: 'webspeech' | 'deepgram' | 'local';
   selectedInputId: string;
   transcript: string;
   bestHit: BibleSearchResult | null;
   suggestions: BibleSearchResult[];
+  /**
+   * The ranked detections behind `bestHit`, with their mode and confidence.
+   * In the store rather than in the panel, because the panel can be in a
+   * window of its own: the confidence, the match tier and the two projection
+   * switches under the Best Match card all read them, and a popped-out Live
+   * dock used to show a card with no numbers and switches that did nothing
+   * until a detection happened in that window.
+   */
+  detections: VerseDetection[];
+  detectionsAreFinal: boolean;
   autoProject: boolean;
   autoVersionSwitch: boolean;
   autoProjectQuoted: boolean;
-  syncBibleOnDetection?: boolean;
+  /**
+   * Whether Bible-dock focus follows AI detection on its own. Off by default:
+   * the dock stays on the verse the operator put it on, and only moves when
+   * they click a detected verse (a spoken direct reference still follows).
+   */
+  bibleFollowsDetection?: boolean;
   allowParaphrase?: boolean;
   requestedVersion: string | null;
   meter: AudioMeterState;
-  mlxStatus?: any;
 }
 
 export interface AIProvider {
@@ -803,12 +871,79 @@ export interface WordStudyEntry {
   triggers: string[];
 }
 
+/** One file a phone sent with a message. Pictures and clips are already in the
+    media library; a voice note is a file of the chat and is served from there. */
+export interface CrewAttachment {
+  name: string;
+  type: 'image' | 'video' | 'audio';
+  /** Absent on a voice note: the library only carries what a screen can show. */
+  mediaId?: string;
+  url: string;
+  size: number;
+  /** Length of a recording, in seconds, so its bubble can say it before it loads. */
+  duration?: number;
+}
+
+/** The message a reply is answering, snapshotted so the quote still reads
+    after the original has been dismissed. */
+export interface CrewReply {
+  id: string;
+  fromName: string;
+  text: string;
+  attachmentName: string;
+}
+
+export interface CrewMessage {
+  id: string;
+  at: number;
+  /** in: a phone speaking to the desk. out: the desk answering. */
+  direction: 'in' | 'out';
+  fromKey: string;
+  fromName: string;
+  to: 'desk' | 'all' | 'device' | 'selected';
+  toKey: string;
+  /** On a desk message addressed to several phones, the keys it names. */
+  toKeys?: string[];
+  toName: string;
+  text: string;
+  attachment: CrewAttachment | null;
+  attachmentError?: string;
+  /** Present when this message answers another one. */
+  replyTo?: CrewReply | null;
+  read?: boolean;
+  /** When the author last changed the words. 0 or absent means never. */
+  editedAt?: number;
+}
+
+/** A phone currently connected to the remote page. */
+export interface CrewDevice {
+  key: string;
+  name: string;
+  connectedAt: number;
+}
+
+/**
+ * A phone the desk has paired. It keeps this entry — and the credential the
+ * entry stands for — across a restart, so `connected` is the live socket while
+ * the rest is what the desk can revoke.
+ */
+export interface CrewPairedDevice {
+  key: string;
+  name: string;
+  createdAt: number;
+  lastSeenAt: number;
+  connected: boolean;
+}
+
 declare global {
   interface Window {
     BSP: {
       platform: () => Promise<string>;
       userDataPath: () => Promise<string>;
       version: () => Promise<string>;
+      /** The window is up and the splash is dissolving over it: the boot screen
+          inside the window can go. Returns an unsubscribe. */
+      onBootHandOver?: (cb: () => void) => (() => void);
       getDisplayUrl: () => Promise<string>;
       lexicon?: {
         lookup: (query: string) => Promise<WordStudyEntry | null>;
@@ -837,10 +972,13 @@ declare global {
         getDisplays: () => Promise<DisplayTarget[]>;
         getActive: () => Promise<{ ok: boolean; displayId: string | null; isOpen: boolean }>;
         onListChanged: (cb: (displays: DisplayTarget[]) => void) => () => void;
+        /** The audience output's real state, including open/close that did not
+            come from the top bar. Returns an unsubscribe. */
+        onOutputChanged: (cb: (state: { isOpen: boolean; displayId: string | null }) => void) => () => void;
         sendState: (state: any) => Promise<any>;
         getState: () => Promise<any>;
         isOpen: () => Promise<boolean>;
-        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string; clients: number; updatedAt: number }>;
+        getStatus: () => Promise<{ isOpen: boolean; url: string; browserUrl?: string; remoteUrl?: string | null; remoteUrls?: string[]; secureRemoteUrl?: string | null; securePort?: number | null; secureError?: string | null; serverError?: boolean; clients: number; updatedAt: number }>;
         onMessage: (cb: (message: any) => void) => () => void;
         /** FS/LT for the audience screen, from the phone remote. Returns an unsubscribe. */
         onOutputMode?: (cb: (mode: 'fullscreen' | 'lowerThird') => void) => () => void;
@@ -871,13 +1009,24 @@ declare global {
         getBooks: (versionId: string) => Promise<BibleBook[]>;
         getChapter: (payload: { versionId: string; book: string; chapter: number }) => Promise<BibleVerse[]>;
         search: (payload: { versionId: string; query: string; limit?: number; book?: string }) => Promise<BibleSearchResult[]>;
+        parseReference: (payload: { query: string; versionId: string }) => Promise<{ normalized: string; reference: BibleReference | null }>;
         pick: (payload?: any) => Promise<{ ok: boolean; filePaths?: string[]; canceled?: boolean }>;
         importFile: (payload: { filePath: string; overwrite?: boolean }) => Promise<{ ok: boolean; exists?: boolean; imported?: boolean; versionId?: string; versionName?: string; filePath?: string; error?: string }>;
         deleteVersion: (payload: { versionId: string } | string) => Promise<{ ok: boolean; error?: string; versionId?: string; removedUserCopyOnly?: boolean }>;
+        /** Label only: the id every saved scene resolves through is untouched. */
+        updateVersion: (payload: { versionId: string; name?: string; abbreviation?: string }) => Promise<{ ok: boolean; versions?: BibleVersion[]; error?: string }>;
+        /** Hands a dock move to the other windows; the panel's own event is per window. */
+        relaySync: (detail: { book?: string; chapter?: number; verse?: number; version?: string }) => void;
+        /** A dock move asked for in another window, to be dispatched here. */
+        onSync: (cb: (detail: { book?: string; chapter?: number; verse?: number; version?: string }) => void) => () => void;
       };
 
       verse: {
         detect: (payload: { text: string; options?: { versionId?: string; modes?: string[]; limit?: number; minConfidence?: number; isFinal?: boolean } }) => Promise<VerseDetectionResult>;
+        /** Whether the embedding half of the matcher is available. */
+        matcherStatus: () => Promise<{ ok: boolean; ready: boolean; reason: string; lastQueryMs?: number }>;
+        /** Builds the verse vectors once; later launches read the file. */
+        buildEmbeddings: () => Promise<{ ok: boolean; count?: number; ms?: number; error?: string }>;
       };
       ai: {
         // Unified API
@@ -887,11 +1036,10 @@ declare global {
         dispose: (payload?: any) => Promise<any>;
         setEngine: (engine: string) => Promise<any>;
         setLocalModel: (model: string) => Promise<any>;
-        // Backward-compatible aliases
-        getMlxWhisperStatus: () => Promise<any>;
-        warmupMlxWhisper: (payload?: any) => Promise<any>;
-        transcribeMlxWhisper: (payload?: any) => Promise<any>;
-        disposeMlxWhisper: () => Promise<any>;
+        /** Fetches Parakeet's 640 MB archive, unpacks it, then reports progress. */
+        downloadParakeet: () => Promise<{ ok: boolean; error?: string; ms?: number; bytes?: number; cancelled?: boolean; status?: TranscriptionStatus }>;
+        /** Stops that fetch (or its unpack) where it is; nothing is left behind. */
+        cancelParakeetDownload: () => Promise<{ ok: boolean; error?: string; progress?: { phase: string; received: number; total: number }; status?: TranscriptionStatus }>;
       };
       ndi: {
         start: (payload?: { name?: string; fps?: number; width?: number; height?: number }) => Promise<{ ok: boolean; error?: string; source?: string; status?: NdiStatus }>;
@@ -900,7 +1048,9 @@ declare global {
         startFeed: (feed: NdiOutputFeed) => Promise<{ ok: boolean; error?: string; status?: NdiFeedStatus }>;
         stopFeed: (feedId: string) => Promise<{ ok: boolean; status?: NdiFeedStatus }>;
         saveFeeds: (feeds: NdiOutputFeed[]) => Promise<{ ok: boolean }>;
-        getFeeds: () => Promise<{ ok: boolean; feeds: NdiOutputFeed[] }>;
+        getFeeds: () => Promise<{ ok: boolean; feeds: NdiOutputFeed[]; suppressBranding?: boolean }>;
+        /** Standby, its logo and blackout clear the NDI feed instead of painting it. */
+        setSuppressBranding: (suppress: boolean) => Promise<{ ok: boolean; suppressBranding: boolean }>;
       };
       session: {
         start: (payload?: { name?: string }) => Promise<any>;
@@ -908,6 +1058,8 @@ declare global {
         armEnd: (payload: { armed: boolean }) => Promise<{ ok: boolean; armed: boolean; expiresAt: number | null }>;
         /** Arming is decided in main, so the desk and the phone always agree. */
         onEndArm: (cb: (payload: { armed: boolean; expiresAt: number | null }) => void) => () => void;
+        /** A service started, ended or was renamed, or the end-arm changed. */
+        onChanged: (cb: (payload: { status?: any; sessions?: Array<{ id: string; name?: string; startedAt?: number }> }) => void) => () => void;
         end: () => Promise<any>;
         addEntry: (payload: { type: string; reference: string; book?: string; chapter?: number; verse?: number; text: string; version?: string; mode?: string; source?: string; confidence?: number }) => Promise<any>;
         list: () => Promise<{ ok: boolean; sessions: Array<{ id: string; name: string; startedAt: string; endedAt: string | null; entries: number }> }>;
@@ -974,9 +1126,15 @@ declare global {
         onEvent: (cb: (event: { type: string; status: ObsStatus }) => void) => () => void;
       };
       media: {
-        list: () => Promise<{ ok: boolean; items: MediaItem[] }>;
-        pick: () => Promise<MediaImportResult>;
-        import: (paths: string[]) => Promise<MediaImportResult>;
+        list: () => Promise<{ ok: boolean; items: MediaItem[]; folders?: MediaFolder[] }>;
+        /** The chooser; imports land in `folderId` when the sidebar has a bin open. */
+        pick: (folderId?: string) => Promise<MediaImportResult>;
+        import: (paths: string[], folderId?: string) => Promise<MediaImportResult>;
+        createFolder: (name: string) => Promise<{ ok: boolean; folder?: MediaFolder; error?: string }>;
+        renameFolder: (id: string, name: string) => Promise<{ ok: boolean; folder?: MediaFolder; error?: string }>;
+        /** Removes the bin only: its media goes back to the unfiled list. */
+        removeFolder: (id: string) => Promise<{ ok: boolean; freed?: number; error?: string }>;
+        move: (id: string, folderId: string | null) => Promise<{ ok: boolean; item?: MediaItem; error?: string }>;
         importOptimized: (filePath: string) => Promise<{ ok: boolean; item?: MediaItem; error?: string }>;
         remove: (id: string) => Promise<{ ok: boolean; error?: string }>;
         rename: (id: string, name: string) => Promise<{ ok: boolean; item?: MediaItem }>;
@@ -985,6 +1143,38 @@ declare global {
         reveal: (path: string) => Promise<{ ok: boolean; error?: string }>;
         baseUrl: () => Promise<string>;
         pathForFile: (file: File) => string;
+      };
+      /** The media team's messages to the desk, and the desk's answers. A
+          message never goes to air by itself — the operator decides. */
+      crew?: {
+        list: () => Promise<{ ok: boolean; messages: CrewMessage[]; devices: CrewDevice[] }>;
+        /** The phones the desk has paired, connected or not, and when the code
+            on screen stops pairing. */
+        paired: () => Promise<{ ok: boolean; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        /** A fresh barcode and invite; phones already paired keep their keys. */
+        newInvite: () => Promise<{ ok: boolean; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        revokeDevice: (key: string) => Promise<{ ok: boolean; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        /** Every phone at once, and a barcode that pairs nothing until a new
+            invite is asked for. */
+        lock: () => Promise<{ ok: boolean; removed: number; devices: CrewPairedDevice[]; expiresAt: number | null }>;
+        onPairedChanged: (cb: (payload: { devices: CrewPairedDevice[]; expiresAt: number | null }) => void) => () => void;
+        /** `toKeys` empty (or absent) means everyone connected; one key is that
+            phone; several keys are exactly those phones. `attachmentPath` is a
+            local file the desk picks — it is imported into the media library
+            and travels as the message's attachment. */
+        send: (payload: { toKey?: string; toKeys?: string[]; text: string; replyTo?: CrewReply | null; attachmentPath?: string }) => Promise<{ ok: boolean; error?: string; message?: CrewMessage; messages?: CrewMessage[]; devices?: CrewDevice[] }>;
+        /** Rewrites one of the desk's own replies. Phones hear about it on the socket. */
+        edit: (id: string, text: string) => Promise<{ ok: boolean; error?: string; message?: CrewMessage; messages?: CrewMessage[]; devices?: CrewDevice[] }>;
+        remove: (id: string) => Promise<{ ok: boolean; messages: CrewMessage[] }>;
+    saveAttachment: (id: string, name?: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+        clear: () => Promise<{ ok: boolean; messages: CrewMessage[] }>;
+        onChanged: (cb: (payload: { messages: CrewMessage[]; devices: CrewDevice[] }) => void) => () => void;
+        onMessage: (cb: (message: CrewMessage) => void) => () => void;
+      };
+      /** A monitor taken away under the projector or the stage screen, and the
+          output coming back with it. Returns an unsubscribe. */
+      outputs: {
+        onNotice: (cb: (notice: { target: 'audience' | 'stage'; state: 'suspended' | 'restored'; display: string }) => void) => () => void;
       };
       openStageDisplay: (target?: { displayId?: string } | string | number) => Promise<boolean>;
       closeStageDisplay: () => Promise<{ ok: boolean; open: boolean }>;
@@ -1013,9 +1203,24 @@ declare global {
         onResetLayout: (cb: () => void) => () => void;
         popOut: (id: string) => Promise<{ ok: boolean; error?: string }>;
         closePopout: (id: string) => Promise<{ ok: boolean }>;
+        /** Close the popout and discard the panel rather than docking it back. */
+        discardPopout: (id: string) => Promise<{ ok: boolean }>;
         focusPopout: (id: string) => Promise<{ ok: boolean }>;
         listPopouts: () => Promise<string[]>;
-        onPopoutsChanged: (cb: (ids: string[]) => void) => () => void;
+        /** `closed` names the docks whose popout closed and the operator closed
+         *  the panel with it, so the operator window must not dock them back. */
+        onPopoutsChanged: (cb: (ids: string[], closed?: string[]) => void) => () => void;
+        /** Ask the operator window to open a dock this window cannot. */
+        reveal: (id: string) => void;
+        onReveal: (cb: (id: string) => void) => () => void;
+        /** Hands a song move to the other windows; the panel's own event is per window. */
+        relaySongSync: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void;
+        /** A song move asked for in another window, to be dispatched here. */
+        onSongSync: (cb: (detail: { songId?: string; slideId?: string; linesPerSlide?: number | 'auto'; songTitle?: string; text?: string }) => void) => () => void;
+        /** Hands a message move (Queue row, crew note) to the other windows. */
+        relayMessageSync: (detail: { title?: string; text?: string; type?: string; alertConfig?: unknown }) => void;
+        /** A message move asked for in another window, to be dispatched here. */
+        onMessageSync: (cb: (detail: { title?: string; text?: string; type?: string; alertConfig?: unknown }) => void) => () => void;
       };
       /** Keep the native app menu in the same UI locale as the renderer. */
       i18n?: {
@@ -1037,6 +1242,9 @@ declare global {
       };
       updates?: {
         check: () => Promise<UpdateCheckResult>;
+        download: () => Promise<UpdateResult>;
+        install: () => Promise<UpdateResult>;
+        onStatus: (cb: (status: UpdateStatusEvent) => void) => () => void;
       };
       fonts?: {
         getSystemFonts: () => Promise<string[]>;
@@ -1050,10 +1258,24 @@ export interface UpdateCheckResult {
   updateAvailable: boolean;
   currentVersion: string;
   latestVersion?: string;
-  releaseName?: string;
   releaseNotes?: string;
   releaseUrl?: string;
   publishedAt?: string;
+  /** 'auto' installs in place; 'manual' hands the operator an installer file. */
+  installMode?: 'auto' | 'manual';
+  error?: string;
+}
+
+/** One step of a download, as the main process streams it. */
+export interface UpdateStatusEvent {
+  state: 'downloading' | 'downloaded' | 'error';
+  percent?: number | null;
+  message?: string;
+}
+
+/** A download or install request; progress arrives as UpdateStatusEvent. */
+export interface UpdateResult {
+  ok: boolean;
   error?: string;
 }
 
@@ -1073,7 +1295,15 @@ export interface LocalModelChoice {
   label: string;
   note: string;
   approxSize?: string;
-  family: 'whisper' | 'moonshine';
+  family?: 'whisper' | 'moonshine';
+  /** Which on-device runtime runs it: the transformer catalogue or Parakeet. */
+  engine?: 'onnx' | 'parakeet';
+  /** SPDX-style licence name, shown beside the choice. */
+  licence?: string;
+  /** 'English' or the number of languages the model hears. */
+  languages?: string;
+  /** Big enough that the download needs a warning before it starts. */
+  sizeWarning?: boolean;
   /** Understands more than English, so the sermon language means something. */
   multilingual: boolean;
   /** Already on this computer, so switching to it needs no internet. */
@@ -1109,19 +1339,50 @@ export interface LocalModelStatus {
 
 export interface TranscriptionStatus {
   ok: boolean;
-  activeEngine: string;
+  activeEngine: 'onnx' | 'parakeet';
+  /** What the operator picked, which differs from `activeEngine` when that
+      engine cannot run and the default answered instead. */
+  chosenEngine?: 'onnx' | 'parakeet';
+  /** The recogniser that is open now, by name, with the folder it came from. */
+  loaded?: {
+    engine: 'onnx' | 'parakeet';
+    label: string;
+    modelType: string;
+    modelName: string;
+    modelDir: string;
+    ready: boolean;
+  };
   platform: { os: string; arch: string; isAppleSilicon: boolean };
   engines: {
     onnx: LocalModelStatus;
-    mlx: {
+    parakeet: {
       ok: boolean;
       name: string;
+      provider: string;
+      label: string;
+      modelId: string;
+      downloaded: boolean;
       available: boolean;
       ready: boolean;
       warmupState: string;
+      modelDir: string;
+      loadMs: number;
       lastError: string;
+      licence: string;
+      attribution: string;
+      languages: number;
+      /** sherpa-onnx's model type for this folder, and where it was opened. */
+      modelType?: string;
+      modelName?: string;
+      loadedFrom?: string;
     };
   };
+  /** Everything an operator can pick, whichever runtime runs it. */
+  catalogue?: LocalModelChoice[];
+  /** Bytes of Parakeet's 640 MB archive that have arrived. */
+  parakeetDownload?: { phase: string; received: number; total: number; error: string };
+  /** Set when a chosen engine failed and the default took over. */
+  lastFallback?: { from: string; reason: string } | null;
 }
 
 export interface TranscriptionSegment {

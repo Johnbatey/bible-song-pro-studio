@@ -5,6 +5,7 @@ import { useAssetBaseUrl } from '../hooks/useAssetBaseUrl';
 import { assetUrl } from '../utils/asset-url';
 import { gradientCss, parseBackgroundInfo } from '../utils/background';
 import { fetchInstalledSystemFonts, type FontOptionItem } from '../utils/system-fonts';
+import { useI18n } from '../../i18n/useI18n';
 import './ThemeStudio.css';
 
 export type ThemeSurface = 'full' | 'lt';
@@ -34,6 +35,7 @@ export function StudioSlider({
   hardMax = 5000,
   onChange,
 }: StudioSliderProps) {
+  const { t } = useI18n();
   const [isEditing, setIsEditing] = useState(false);
   const safeVal = Number.isFinite(value) ? value : min;
   const [draft, setDraft] = useState(String(safeVal));
@@ -144,7 +146,7 @@ export function StudioSlider({
             onPointerMove={handleValuePointerMove}
             onPointerUp={handleValuePointerUp}
             onPointerCancel={handleValuePointerUp}
-            title="Drag left/right to adjust, click to type exact value"
+            title={t('theme.sliderDragTitle')}
             style={{ cursor: 'ew-resize', userSelect: 'none' }}
           >
             {displayValue ?? `${safeVal}${unit}`}
@@ -160,7 +162,7 @@ export function StudioSlider({
           value={Math.min(safeVal, effectiveMax)}
           onChange={(e) => onChange(parseFloat(e.target.value))}
           onDoubleClick={handleReset}
-          title={defaultValue !== undefined ? `Double-click to reset to default (${defaultValue}${unit})` : 'Double-click to reset'}
+          title={defaultValue !== undefined ? t('theme.sliderResetTitle', { value: `${defaultValue}${unit}` }) : t('theme.sliderReset')}
           className="studio-range-slider"
           style={{ background: sliderBg, cursor: 'pointer' }}
         />
@@ -206,6 +208,7 @@ interface StudioColorPickerProps {
 }
 
 export function StudioColorPicker({ label, value, disabled = false, onChange }: StudioColorPickerProps) {
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const safeVal = value && value.startsWith('#') ? value : '#ffffff';
   const [draft, setDraft] = useState(safeVal.toUpperCase());
@@ -233,7 +236,7 @@ export function StudioColorPicker({ label, value, disabled = false, onChange }: 
           className="studio-color-swatch"
           style={{ background: safeVal, cursor: disabled ? 'not-allowed' : 'pointer' }}
           onClick={() => !disabled && inputRef.current?.click()}
-          title="Click to open color picker"
+          title={t('theme.openColorPicker')}
         />
         <input
           type="text"
@@ -292,6 +295,7 @@ export function StudioGradientRamp({
   onColorChange,
   onSwapColors,
 }: StudioGradientRampProps) {
+  const { t } = useI18n();
   const [activeStop, setActiveStop] = useState<'start' | 'end'>('start');
   const [startPos, setStartPos] = useState<number>(propStartPos);
   const [endPos, setEndPos] = useState<number>(propEndPos);
@@ -387,11 +391,11 @@ export function StudioGradientRamp({
     <div className="studio-field-box" style={{ gap: 10 }}>
       {/* Header Row: Label & Flip Button */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-        <span className="studio-field-label" style={{ marginBottom: 0 }}>Gradient Ramp</span>
+        <span className="studio-field-label" style={{ marginBottom: 0 }}>{t('theme.gradientRamp')}</span>
         <button
           type="button"
           onClick={onSwapColors}
-          title="Flip Highlight & Shadow Colors"
+          title={t('theme.flipTitle')}
           className="studio-reset-btn"
           style={{
             display: 'flex',
@@ -410,7 +414,7 @@ export function StudioGradientRamp({
             <polyline points="7 23 3 19 7 15" />
             <path d="M21 19H3" />
           </svg>
-          <span>Flip</span>
+          <span>{t('theme.flip')}</span>
         </button>
       </div>
 
@@ -461,7 +465,7 @@ export function StudioGradientRamp({
             alignItems: 'center',
             zIndex: activeStop === 'start' ? 10 : 2,
           }}
-          title={`Highlight Color: ${startColor} (Click handle to choose color)`}
+          title={t('theme.highlightColorTitle', { color: startColor })}
         >
           <div
             style={{
@@ -505,7 +509,7 @@ export function StudioGradientRamp({
             alignItems: 'center',
             zIndex: activeStop === 'end' ? 10 : 2,
           }}
-          title={`Shadow Color: ${endColor} (Click handle to choose color)`}
+          title={t('theme.shadowStopTitle', { color: endColor })}
         >
           <div
             style={{
@@ -569,7 +573,7 @@ export function StudioGradientRamp({
               setActiveStop('start');
               startInputRef.current?.click();
             }}
-            title="Click to choose Highlight color"
+            title={t('theme.chooseHighlight')}
           />
           <input
             type="text"
@@ -587,7 +591,7 @@ export function StudioGradientRamp({
               if (e.key === 'Enter') commitStartHex(startDraft);
             }}
             spellCheck={false}
-            title="Highlight hex code"
+            title={t('theme.highlightHex')}
           />
         </div>
 
@@ -613,7 +617,7 @@ export function StudioGradientRamp({
               setActiveStop('end');
               endInputRef.current?.click();
             }}
-            title="Click to choose Shadow color"
+            title={t('theme.chooseShadow')}
           />
           <input
             type="text"
@@ -631,7 +635,7 @@ export function StudioGradientRamp({
               if (e.key === 'Enter') commitEndHex(endDraft);
             }}
             spellCheck={false}
-            title="Shadow hex code"
+            title={t('theme.shadowHex')}
           />
         </div>
       </div>
@@ -652,6 +656,7 @@ function StudioSection({
   onReset?: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div className="studio-section">
       <div className="studio-section-header">
@@ -679,7 +684,7 @@ function StudioSection({
         <div className="studio-section-actions">
           {onReset && (
             <button type="button" onClick={onReset} className="studio-reset-btn">
-              Reset
+              {t('theme.reset')}
             </button>
           )}
         </div>
@@ -703,6 +708,7 @@ export function ThemeEditorForm({
   onChange: (updates: any) => void;
   surface: ThemeSurface;
 }) {
+  const { t } = useI18n();
   const assetBaseUrl = useAssetBaseUrl();
   const previewMedia = values.backgroundMediaUrl
     ? assetUrl(values.backgroundMediaUrl, assetBaseUrl)
@@ -1064,7 +1070,7 @@ export function ThemeEditorForm({
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
       {/* ── SECTION 1: TYPOGRAPHY & TEXT ── */}
       <StudioSection
-        title="Typography & Text"
+        title={t('theme.typography')}
         open={open.text}
         onToggle={() => toggle('text')}
         onReset={() => {
@@ -1080,7 +1086,7 @@ export function ThemeEditorForm({
       >
         {/* Font Family Custom Selector with Live Hover/Navigation Canvas Preview */}
         <div className="studio-field-box" style={{ position: 'relative' }} ref={fontMenuRef}>
-          <span className="studio-field-label">Font Family</span>
+          <span className="studio-field-label">{t('theme.fontFamily')}</span>
           {(() => {
             const currentVal = values.fontFamily || '-apple-system, SF Pro Display, sans-serif';
             const matchedOpt = fontOptions.find((f) => f.value === currentVal) || defaultBundledFonts.find((f) => f.value === currentVal);
@@ -1197,7 +1203,7 @@ export function ThemeEditorForm({
                           type="text"
                           value={fontSearchQuery}
                           onChange={(e) => setFontSearchQuery(e.target.value)}
-                          placeholder="Search fonts..."
+                          placeholder={t('theme.searchFonts')}
                           style={{
                             flex: 1,
                             background: 'transparent',
@@ -1245,7 +1251,7 @@ export function ThemeEditorForm({
                     >
                       {flatVisibleFonts.length === 0 ? (
                         <div style={{ padding: '16px 12px', textAlign: 'center', fontSize: 11, color: 'var(--text-dim, #717075)' }}>
-                          No fonts found matching "{fontSearchQuery}"
+                          {t('theme.noFonts', { query: fontSearchQuery })}
                         </div>
                       ) : (
                         <>
@@ -1262,7 +1268,7 @@ export function ThemeEditorForm({
                                   fontWeight: 600,
                                 }}
                               >
-                                Recently Used
+                                {t('theme.recentFonts')}
                               </div>
                               {filteredRecent.map((rf) => {
                                 const idx = globalIdxCounter++;
@@ -1319,7 +1325,7 @@ export function ThemeEditorForm({
                                   fontWeight: 600,
                                 }}
                               >
-                                Bundled Fonts
+                                {t('theme.bundledFonts')}
                               </div>
                               {filteredBundled.map((f) => {
                                 const idx = globalIdxCounter++;
@@ -1374,7 +1380,7 @@ export function ThemeEditorForm({
                                   fontWeight: 600,
                                 }}
                               >
-                                Installed PC Fonts ({installedSystemFonts.length})
+                                {t('theme.installedFonts', { count: installedSystemFonts.length })}
                               </div>
                               {filteredInstalled.map((f) => {
                                 const idx = globalIdxCounter++;
@@ -1427,7 +1433,7 @@ export function ThemeEditorForm({
 
         {/* Font Size Slider */}
         <StudioSlider
-          label="Font Size"
+          label={t('theme.fontSize')}
           value={values.fontSize ?? (surface === 'full' ? 65 : 36)}
           min={16}
           max={200}
@@ -1438,30 +1444,30 @@ export function ThemeEditorForm({
 
         {/* Font Weight Dropdown */}
         <div className="studio-field-box">
-          <span className="studio-field-label">Font Weight</span>
+          <span className="studio-field-label">{t('theme.fontWeight')}</span>
           <select
             className="studio-select"
             value={values.fontWeight ? String(values.fontWeight) : '700'}
             onChange={(e) => onChange({ fontWeight: parseInt(e.target.value, 10) || 700 })}
           >
-            <option value="300">Light</option>
-            <option value="400">Regular</option>
-            <option value="500">Medium</option>
-            <option value="600">Semi Bold</option>
-            <option value="700">Bold</option>
-            <option value="800">Extra Bold</option>
-            <option value="900">Black</option>
+            <option value="300">{t('theme.weight.light')}</option>
+            <option value="400">{t('theme.weight.regular')}</option>
+            <option value="500">{t('theme.weight.medium')}</option>
+            <option value="600">{t('theme.weight.semiBold')}</option>
+            <option value="700">{t('theme.weight.bold')}</option>
+            <option value="800">{t('theme.weight.extraBold')}</option>
+            <option value="900">{t('theme.weight.black')}</option>
           </select>
         </div>
 
         {/* Text Alignment */}
         <div className="studio-field-box">
-          <span className="studio-field-label">Text Alignment</span>
+          <span className="studio-field-label">{t('theme.textAlignment')}</span>
           <div className="studio-button-group">
             {[
               {
                 val: 'left',
-                label: 'Left',
+                label: t('theme.align.left'),
                 icon: (
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                     <line x1="17" y1="10" x2="3" y2="10" /><line x1="21" y1="6" x2="3" y2="6" /><line x1="21" y1="14" x2="3" y2="14" /><line x1="17" y1="18" x2="3" y2="18" />
@@ -1470,7 +1476,7 @@ export function ThemeEditorForm({
               },
               {
                 val: 'center',
-                label: 'Center',
+                label: t('theme.align.center'),
                 icon: (
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                     <line x1="18" y1="10" x2="6" y2="10" /><line x1="21" y1="6" x2="3" y2="6" /><line x1="21" y1="14" x2="3" y2="14" /><line x1="18" y1="18" x2="6" y2="18" />
@@ -1479,7 +1485,7 @@ export function ThemeEditorForm({
               },
               {
                 val: 'right',
-                label: 'Right',
+                label: t('theme.align.right'),
                 icon: (
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
                     <line x1="21" y1="10" x2="7" y2="10" /><line x1="21" y1="6" x2="3" y2="6" /><line x1="21" y1="14" x2="3" y2="14" /><line x1="21" y1="18" x2="7" y2="18" />
@@ -1502,14 +1508,14 @@ export function ThemeEditorForm({
 
         {/* Verse Colour */}
         <StudioColorPicker
-          label="Verse Colour"
+          label={t('theme.verseColor')}
           value={values.fontColor || '#ffffff'}
           onChange={(col) => onChange({ fontColor: col })}
         />
 
         {/* Reference Size Slider */}
         <StudioSlider
-          label="Reference Size"
+          label={t('theme.referenceSize')}
           value={values.referenceFontSize ?? (surface === 'full' ? 40 : 24)}
           min={12}
           max={200}
@@ -1521,14 +1527,14 @@ export function ThemeEditorForm({
         {/* Reference Colour & Match Verse Toggle */}
         <div className="studio-grid-2">
           <StudioColorPicker
-            label="Reference Colour"
+            label={t('theme.referenceColor')}
             disabled={Boolean(values.syncRefColor)}
             value={values.syncRefColor ? (values.fontColor || '#ffffff') : (values.referenceColor || values.savedRefColor || '#FF5500')}
             onChange={(col) => onChange({ referenceColor: col, savedRefColor: col, syncRefColor: false })}
           />
           <div className="studio-field-box" style={{ justifyContent: 'center', height: '100%', paddingBottom: 6 }}>
             <StudioToggle
-              label="Match Verse"
+              label={t('theme.matchVerse')}
               checked={Boolean(values.syncRefColor)}
               onChange={(checked) => {
                 const rememberedRefColor = values.referenceColor && values.referenceColor !== values.fontColor
@@ -1546,7 +1552,7 @@ export function ThemeEditorForm({
 
         {surface === 'full' && (
           <StudioSlider
-            label="Line Height"
+            label={t('theme.lineHeight')}
             value={values.lineHeight ?? 1.35}
             min={1.0}
             max={2.4}
@@ -1561,7 +1567,7 @@ export function ThemeEditorForm({
 
       {/* ── SECTION 2: CUSTOM SHADOW ── */}
       <StudioSection
-        title="Custom Shadow"
+        title={t('theme.shadowSection')}
         open={open.shadow}
         onToggle={() => toggle('shadow')}
         onReset={() => {
@@ -1574,7 +1580,7 @@ export function ThemeEditorForm({
         }}
       >
         <StudioToggle
-          label="Enable Drop Shadow"
+          label={t('theme.enableShadow')}
           checked={Boolean(values.textShadowEnabled)}
           onChange={(checked) => onChange({ textShadowEnabled: checked })}
         />
@@ -1583,12 +1589,12 @@ export function ThemeEditorForm({
           <>
             {/* Shadow Level Preset */}
             <div className="studio-field-box">
-              <span className="studio-field-label">Shadow Level</span>
+              <span className="studio-field-label">{t('theme.shadowLevel')}</span>
               <div className="studio-button-group">
                 {[
-                  { val: 'subtle', label: 'Subtle', blur: 4 },
-                  { val: 'medium', label: 'Medium', blur: 8 },
-                  { val: 'heavy', label: 'Heavy', blur: 16 },
+                  { val: 'subtle', label: t('theme.shadow.subtle'), blur: 4 },
+                  { val: 'medium', label: t('theme.shadow.medium'), blur: 8 },
+                  { val: 'heavy', label: t('theme.shadow.heavy'), blur: 16 },
                 ].map((lvl) => (
                   <button
                     key={lvl.val}
@@ -1604,7 +1610,7 @@ export function ThemeEditorForm({
 
             {/* Shadow Blur Slider */}
             <StudioSlider
-              label="Blur"
+              label={t('theme.blur')}
               value={values.textShadowBlur ?? 8}
               min={0}
               max={40}
@@ -1615,7 +1621,7 @@ export function ThemeEditorForm({
 
             {/* Shadow Color */}
             <StudioColorPicker
-              label="Shadow Colour"
+              label={t('theme.shadowColor')}
               value={values.textShadowColor || '#000000'}
               onChange={(col) => onChange({ textShadowColor: col })}
             />
@@ -1625,7 +1631,7 @@ export function ThemeEditorForm({
 
       {/* ── SECTION 3: BACKGROUND & SURFACE ── */}
       <StudioSection
-        title="Background"
+        title={t('theme.backgroundSection')}
         open={open.background}
         onToggle={() => toggle('background')}
         onReset={() => {
@@ -1634,23 +1640,23 @@ export function ThemeEditorForm({
       >
         {/* Fill Type Dropdown */}
         <div className="studio-field-box">
-          <span className="studio-field-label">Fill Type</span>
+          <span className="studio-field-label">{t('theme.fillType')}</span>
           <select
             className="studio-select"
             value={currentBgType || 'solid'}
             onChange={(e) => handleBgTypeChange(e.target.value)}
           >
-            <option value="solid">Solid Color</option>
-            <option value="gradient">Gradient</option>
-            <option value="image">Image</option>
-            <option value="video">Video</option>
-            <option value="transparent">Alpha</option>
+            <option value="solid">{t('theme.fill.solid')}</option>
+            <option value="gradient">{t('theme.fill.gradient')}</option>
+            <option value="image">{t('theme.fill.image')}</option>
+            <option value="video">{t('theme.fill.video')}</option>
+            <option value="transparent">{t('theme.fill.alpha')}</option>
           </select>
         </div>
 
         {/* Opacity Slider */}
         <StudioSlider
-          label="Opacity"
+          label={t('theme.opacity')}
           value={currentOpacity}
           min={0}
           max={1}
@@ -1674,12 +1680,12 @@ export function ThemeEditorForm({
               })}
             />
             <div className="studio-field-box">
-              <span className="studio-field-label">Media Fit</span>
+              <span className="studio-field-label">{t('theme.mediaFit')}</span>
               <div className="studio-button-group">
                 {[
-                  { val: 'cover', label: 'Cover' },
-                  { val: 'contain', label: 'Contain' },
-                  { val: 'fill', label: 'Stretch' },
+                  { val: 'cover', label: t('theme.fit.cover') },
+                  { val: 'contain', label: t('theme.fit.contain') },
+                  { val: 'fill', label: t('theme.fit.stretch') },
                 ].map((fit) => (
                   <button
                     key={fit.val}
@@ -1694,7 +1700,7 @@ export function ThemeEditorForm({
             </div>
             {currentBgType === 'video' && (
               <StudioToggle
-                label="Loop Video Background"
+                label={t('theme.loopVideo')}
                 checked={values.backgroundLoop !== false}
                 onChange={(checked) => onChange({ backgroundLoop: checked })}
               />
@@ -1704,7 +1710,7 @@ export function ThemeEditorForm({
 
         {currentBgType === 'solid' && (
           <StudioColorPicker
-            label="Background Colour"
+            label={t('theme.backgroundColor')}
             value={currentSolid.startsWith('#') ? currentSolid : '#0c0e14'}
             onChange={(col) => onChange({ backgroundColor: col, background: col })}
           />
@@ -1714,7 +1720,7 @@ export function ThemeEditorForm({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* Gradient Type Dropdown */}
             <div className="studio-field-box">
-              <div className="studio-field-label">Gradient Type</div>
+              <div className="studio-field-label">{t('theme.gradientType')}</div>
               <select
                 className="studio-select"
                 value={isRadial ? 'radial' : 'linear'}
@@ -1724,8 +1730,8 @@ export function ThemeEditorForm({
                   if (val === 'linear' && isRadial) handleToggleRadial();
                 }}
               >
-                <option value="linear">Linear Gradient</option>
-                <option value="radial">Radial Gradient (Circular)</option>
+                <option value="linear">{t('theme.gradient.linear')}</option>
+                <option value="radial">{t('theme.gradient.radial')}</option>
               </select>
             </div>
 
@@ -1745,7 +1751,7 @@ export function ThemeEditorForm({
             {!isRadial && (
               <div className="studio-field-box">
                 <div className="studio-slider-labels">
-                  <span className="studio-slider-name">Gradient Angle</span>
+                  <span className="studio-slider-name">{t('theme.gradientAngle')}</span>
                   <span className="studio-slider-value">{numericAngle}°</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -1785,23 +1791,23 @@ export function ThemeEditorForm({
                   style={{ marginTop: 4 }}
                 >
                   <option value="custom" disabled={![0, 45, 90, 135, 180, 225, 270, 315].includes(numericAngle)}>
-                    Custom Angle ({numericAngle}°)
+                    {t('theme.angle.custom', { angle: numericAngle })}
                   </option>
-                  <option value="0">0° — Top to Bottom</option>
-                  <option value="45">45° — Bottom-Left to Top-Right</option>
-                  <option value="90">90° — Left to Right</option>
-                  <option value="135">135° — Top-Left to Bottom-Right</option>
-                  <option value="180">180° — Bottom to Top</option>
-                  <option value="225">225° — Top-Right to Bottom-Left</option>
-                  <option value="270">270° — Right to Left</option>
-                  <option value="315">315° — Bottom-Right to Top-Left</option>
+                  <option value="0">{t('theme.angle.0')}</option>
+                  <option value="45">{t('theme.angle.45')}</option>
+                  <option value="90">{t('theme.angle.90')}</option>
+                  <option value="135">{t('theme.angle.135')}</option>
+                  <option value="180">{t('theme.angle.180')}</option>
+                  <option value="225">{t('theme.angle.225')}</option>
+                  <option value="270">{t('theme.angle.270')}</option>
+                  <option value="315">{t('theme.angle.315')}</option>
                 </select>
               </div>
             )}
 
             {/* Presets Grid (Full Width 6-Column) */}
             <div className="studio-field-box">
-              <div className="studio-field-label">Color Presets</div>
+              <div className="studio-field-label">{t('theme.colorPresets')}</div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6 }}>
                 {PRO_GRADIENT_PRESETS.map((preset) => (
                   <button
@@ -1842,7 +1848,7 @@ export function ThemeEditorForm({
 
       {/* ── SECTION 4: PLACEMENT & GEOMETRY ── */}
       <StudioSection
-        title="Placement & Geometry"
+        title={t('theme.placement')}
         open={open.placement}
         onToggle={() => toggle('placement')}
         onReset={() => {
@@ -1868,7 +1874,7 @@ export function ThemeEditorForm({
           <>
             {/* Lower Third Width Slider */}
             <StudioSlider
-              label="Banner Width"
+              label={t('theme.bannerWidth')}
               value={values.width ?? 75}
               min={20}
               max={100}
@@ -1879,7 +1885,7 @@ export function ThemeEditorForm({
 
             {/* Lower Third Corner Radius Slider */}
             <StudioSlider
-              label="Corner Radius"
+              label={t('theme.cornerRadius')}
               value={values.borderRadius ?? 6}
               min={0}
               max={40}
@@ -1890,7 +1896,7 @@ export function ThemeEditorForm({
 
             {/* Lower Third Padding Slider */}
             <StudioSlider
-              label="Inner Padding"
+              label={t('theme.innerPadding')}
               value={values.padding ?? 20}
               min={0}
               max={60}
@@ -1901,11 +1907,11 @@ export function ThemeEditorForm({
 
             {/* Banner Screen Location: Top / Bottom */}
             <div className="studio-field-box">
-              <span className="studio-field-label">Screen Location</span>
+              <span className="studio-field-label">{t('theme.screenLocation')}</span>
               <div className="studio-button-group">
                 {[
-                  { val: 'bottom', label: 'Bottom' },
-                  { val: 'top', label: 'Top' },
+                  { val: 'bottom', label: t('theme.loc.bottom') },
+                  { val: 'top', label: t('theme.loc.top') },
                 ].map((loc) => {
                   const curPos = values.position || 'bottom-center';
                   const isTop = curPos.startsWith('top');
@@ -1929,12 +1935,12 @@ export function ThemeEditorForm({
 
             {/* Banner Horizontal Alignment: Left / Center / Right */}
             <div className="studio-field-box">
-              <span className="studio-field-label">Horizontal Position</span>
+              <span className="studio-field-label">{t('theme.horizontalPosition')}</span>
               <div className="studio-button-group">
                 {[
-                  { val: 'left', label: 'Left' },
-                  { val: 'center', label: 'Center' },
-                  { val: 'right', label: 'Right' },
+                  { val: 'left', label: t('theme.align.left') },
+                  { val: 'center', label: t('theme.align.center') },
+                  { val: 'right', label: t('theme.align.right') },
                 ].map((align) => {
                   const curPos = values.position || 'bottom-center';
                   const isTop = curPos.startsWith('top');
@@ -1960,7 +1966,7 @@ export function ThemeEditorForm({
           <>
             {/* Full Screen Content Width Slider */}
             <StudioSlider
-              label="Content Width"
+              label={t('theme.contentWidth')}
               value={values.width ?? 92}
               min={40}
               max={100}
@@ -1970,12 +1976,12 @@ export function ThemeEditorForm({
             />
 
             <div className="studio-field-box">
-              <span className="studio-field-label">Vertical Alignment</span>
+              <span className="studio-field-label">{t('theme.verticalAlignment')}</span>
               <div className="studio-button-group">
                 {[
-                  { val: 'top', label: 'Top' },
-                  { val: 'center', label: 'Center' },
-                  { val: 'bottom', label: 'Bottom' },
+                  { val: 'top', label: t('theme.loc.top') },
+                  { val: 'center', label: t('theme.align.center') },
+                  { val: 'bottom', label: t('theme.loc.bottom') },
                 ].map((v) => (
                   <button
                     key={v.val}
@@ -1993,7 +1999,7 @@ export function ThemeEditorForm({
 
         {/* Offset X & Offset Y Sliders */}
         <StudioSlider
-          label="Offset X"
+          label={t('theme.offsetX')}
           value={values.offsetX ?? 0}
           min={-500}
           max={500}
@@ -2003,7 +2009,7 @@ export function ThemeEditorForm({
         />
 
         <StudioSlider
-          label="Offset Y"
+          label={t('theme.offsetY')}
           value={values.offsetY ?? 0}
           min={-500}
           max={500}

@@ -120,7 +120,7 @@ export function StageSettingsPopover({ theme, layout, onChange, onClose, anchorR
               style={{
                 ...styles.swatch,
                 background: color,
-                borderColor: isSelected ? '#FF5500' : 'rgba(255,255,255,0.18)',
+                borderColor: isSelected ? '#FF5500' : 'var(--border-primary)',
                 boxShadow: isSelected ? '0 0 0 2px rgba(255,85,0,0.5)' : 'none',
               }}
             >
@@ -190,7 +190,7 @@ export function StageSettingsPopover({ theme, layout, onChange, onClose, anchorR
               value={theme.fontScale}
               onChange={(e) => handlePatch({ fontScale: Number(e.currentTarget.value) })}
               onDoubleClick={() => handlePatch({ fontScale: 1 })}
-              style={{ width: 64, height: 4, accentColor: 'rgba(255, 255, 255, 0.85)', cursor: 'pointer' }}
+              style={{ width: 64, height: 4, accentColor: 'var(--accent)', cursor: 'pointer' }}
               title="Stage font scale (Double-click to reset to 100%)"
             />
             <span
@@ -216,9 +216,9 @@ export function StageSettingsPopover({ theme, layout, onChange, onClose, anchorR
                   onClick={() => handlePatch({ [key]: !theme[key] } as Partial<StageTheme>)}
                   style={{
                     ...styles.chip,
-                    background: active ? 'rgba(255, 85, 0, 0.18)' : '#141416',
-                    borderColor: active ? '#FF5500' : 'rgba(255, 255, 255, 0.12)',
-                    color: active ? '#ffffff' : '#a1a1aa',
+                    background: active ? 'rgba(255, 85, 0, 0.18)' : 'var(--bg-elevated)',
+                    borderColor: active ? '#FF5500' : 'var(--border-primary)',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
                 >
                   {label} {active ? '✓' : ''}
@@ -237,9 +237,9 @@ export function StageSettingsPopover({ theme, layout, onChange, onClose, anchorR
               onClick={() => setFxSettings({ stageDisplayFxEnabled: fxSettings?.stageDisplayFxEnabled === false })}
               style={{
                 ...styles.chip,
-                background: fxSettings?.stageDisplayFxEnabled !== false ? 'rgba(255, 85, 0, 0.18)' : '#141416',
-                borderColor: fxSettings?.stageDisplayFxEnabled !== false ? '#FF5500' : 'rgba(255, 255, 255, 0.12)',
-                color: fxSettings?.stageDisplayFxEnabled !== false ? '#ffffff' : '#a1a1aa',
+                background: fxSettings?.stageDisplayFxEnabled !== false ? 'rgba(255, 85, 0, 0.18)' : 'var(--bg-elevated)',
+                borderColor: fxSettings?.stageDisplayFxEnabled !== false ? '#FF5500' : 'var(--border-primary)',
+                color: fxSettings?.stageDisplayFxEnabled !== false ? 'var(--text-primary)' : 'var(--text-secondary)',
                 width: '100%',
                 justifyContent: 'center',
               }}

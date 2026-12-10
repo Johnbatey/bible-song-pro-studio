@@ -152,31 +152,59 @@ export function MessagePanel() {
     return () => window.removeEventListener('mousedown', handleClickOutside);
   }, [isNotesListOpen]);
 
+  /* A keystroke made inside the 300ms debounce before the dock closed was lost
+     with the timer: the edit never reached the notes list, and the next open of
+     the dock read the older list back. The pending edit is now written on the
+     way out — to the store and to the file it is persisted in, because the
+     effect that saves the list does not run after the panel is gone. */
+  const applyNoteEdit = (notes: SavedNote[], title: string, content: string) => {
+    const exists = notes.some((n) => n.id === activeNoteId);
+    if (exists) {
+      return notes.map((n) =>
+        n.id === activeNoteId
+          ? { ...n, title: title.trim() || 'Untitled Note', content, updatedAt: Date.now() }
+          : n
+      );
+    }
+    return [
+      ...notes,
+      { id: activeNoteId, title: title.trim() || 'Untitled Note', content, updatedAt: Date.now() },
+    ];
+  };
+
+  const pendingNoteEditRef = useRef<{ title: string; content: string } | null>(null);
+  const flushNoteEditRef = useRef<() => void>(() => {});
+
+  /* Replaced on every render, so the flush reads this render's note id and list
+     rather than the ones the panel was mounted with. */
+  flushNoteEditRef.current = () => {
+    const pending = pendingNoteEditRef.current;
+    if (!pending) return;
+    pendingNoteEditRef.current = null;
+    if (saveDebounceTimer.current) {
+      clearTimeout(saveDebounceTimer.current);
+      saveDebounceTimer.current = null;
+    }
+    const next = applyNoteEdit(savedNotes, pending.title, pending.content);
+    try {
+      localStorage.setItem(STORAGE_KEY_SAVED_NOTES, JSON.stringify(next));
+    } catch {}
+    setSavedNotes(next);
+  };
+
+  useEffect(() => () => flushNoteEditRef.current(), []);
+
   // Auto-save typing with 300ms debounce
   const updateActiveNoteContent = (newTitle: string, newContent: string) => {
     setNoteTitle(newTitle);
     setNoteContent(newContent);
+    pendingNoteEditRef.current = { title: newTitle, content: newContent };
 
     if (saveDebounceTimer.current) {
       clearTimeout(saveDebounceTimer.current);
     }
 
-    saveDebounceTimer.current = setTimeout(() => {
-      setSavedNotes((prev) => {
-        const exists = prev.some((n) => n.id === activeNoteId);
-        if (exists) {
-          return prev.map((n) =>
-            n.id === activeNoteId
-              ? { ...n, title: newTitle.trim() || 'Untitled Note', content: newContent, updatedAt: Date.now() }
-              : n
-          );
-        }
-        return [
-          ...prev,
-          { id: activeNoteId, title: newTitle.trim() || 'Untitled Note', content: newContent, updatedAt: Date.now() },
-        ];
-      });
-    }, 300);
+    saveDebounceTimer.current = setTimeout(flushNoteEditRef.current, 300);
   };
 
   useEffect(() => {
@@ -226,7 +254,7 @@ export function MessagePanel() {
       direction: direction,
       speed: speed,
       cycles: cycles,
-      duration: cycles > 0 ? cycles * (16 / speed) : 0,
+      duration: 0,
       animation: 'crawl',
     });
 
@@ -309,7 +337,7 @@ export function MessagePanel() {
       direction: direction,
       speed: speed,
       cycles: cycles,
-      duration: cycles > 0 ? cycles * (16 / speed) : 0,
+      duration: 0,
       animation: 'crawl',
     };
 
@@ -469,7 +497,7 @@ export function MessagePanel() {
       direction: direction,
       speed: speed,
       cycles: cycles,
-      duration: cycles > 0 ? cycles * (16 / speed) : 0,
+      duration: 0,
       animation: 'crawl',
     });
     pushNotice({
@@ -832,7 +860,7 @@ export function MessagePanel() {
 
             {/* Overlay Parameters (Only visible in Ticker Mode) */}
             {mode === 'overlay' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8, background: 'rgba(255,255,255,0.02)', padding: '6px 8px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.06)', alignItems: 'center' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8, background: 'var(--bg-elevated)', padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border-primary)', alignItems: 'center' }}>
                 <div>
                   <label style={{ ...type.caption, fontSize: 10, color: 'var(--text-dim)', display: 'block', marginBottom: 2 }}>Style</label>
                   <select
@@ -1594,8 +1622,8 @@ export function MessagePanel() {
                       padding: '0 6px',
                       fontSize: 10,
                       fontWeight: 600,
-                      background: isHistorySelectMode ? 'rgba(34, 197, 94, 0.2)' : 'rgba(255, 255, 255, 0.06)',
-                      border: `1px solid ${isHistorySelectMode ? 'var(--tally-preview)' : 'rgba(255, 255, 255, 0.12)'}`,
+                      background: isHistorySelectMode ? 'rgba(34, 197, 94, 0.2)' : 'var(--bg-elevated)',
+                      border: `1px solid ${isHistorySelectMode ? 'var(--tally-preview)' : 'var(--border-primary)'}`,
                       borderRadius: 3,
                       color: isHistorySelectMode ? 'var(--tally-preview)' : 'var(--text-secondary)',
                       cursor: 'pointer',
@@ -1632,7 +1660,7 @@ export function MessagePanel() {
                       padding: '2px 8px',
                       fontSize: 10,
                       fontWeight: 700,
-                      background: selectedHistoryIndices.size > 0 ? 'var(--tally-fault, #ef4444)' : 'rgba(255, 255, 255, 0.05)',
+                      background: selectedHistoryIndices.size > 0 ? 'var(--tally-fault, #ef4444)' : 'var(--bg-elevated)',
                       border: 'none',
                       borderRadius: 3,
                       color: '#ffffff',
@@ -1693,8 +1721,8 @@ export function MessagePanel() {
                       style={{
                         padding: '6px 8px',
                         borderRadius: 4,
-                        background: isChecked ? 'rgba(239, 68, 68, 0.08)' : isHovered ? 'var(--bg-hover)' : 'rgba(255,255,255,0.02)',
-                        border: `1px solid ${isChecked ? 'var(--tally-fault, #ef4444)' : 'rgba(255,255,255,0.06)'}`,
+                        background: isChecked ? 'rgba(239, 68, 68, 0.08)' : isHovered ? 'var(--bg-hover)' : 'var(--bg-elevated)',
+                        border: `1px solid ${isChecked ? 'var(--tally-fault, #ef4444)' : 'var(--border-primary)'}`,
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',

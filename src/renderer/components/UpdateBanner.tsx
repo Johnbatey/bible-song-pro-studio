@@ -1,56 +1,82 @@
 import { useState, useEffect } from 'react';
-import type { UpdateCheckResult } from '../types';
 import { useI18n } from '../../i18n/useI18n';
+import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './UpdatePrompt';
+
+/* This console runs for a whole service, and sometimes a whole conference, so
+   one check at startup would miss a release published while it is open. Two
+   hours is well inside GitHub's unauthenticated rate limit even for a church
+   where several machines share one address. */
+const BACKGROUND_CHECK_MS = 2 * 60 * 60 * 1000;
 
 export function UpdateBanner() {
   const { t } = useI18n();
-  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const flow = useUpdateFlow();
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    async function check() {
-      if (!window.BSP?.updates?.check) return;
-      try {
-        const res = await window.BSP.updates.check();
-        if (res?.updateAvailable) {
-          setUpdateInfo(res);
-        }
-      } catch (err) {
-        // Silent catch for offline or non-GitHub builds
-      }
-    }
     // Check 3 seconds after startup so it doesn't block initial rendering
-    const timer = setTimeout(check, 3000);
-    return () => clearTimeout(timer);
-  }, []);
+    const startup = setTimeout(() => { void flow.check(); }, 3000);
+    const poll = setInterval(() => { void flow.check(); }, BACKGROUND_CHECK_MS);
+    return () => {
+      clearTimeout(startup);
+      clearInterval(poll);
+    };
+    // flow.check is stable (useCallback with no deps)
+  }, [flow.check]);
 
-  if (!updateInfo || !updateInfo.updateAvailable || dismissed) {
+  const info = flow.info;
+  if (!info || !info.updateAvailable) {
+    return null;
+  }
+  /* Dismissal is per version: if the feed moves on to another release, the
+     banner comes back rather than staying silent for the session. */
+  if (dismissedVersion && dismissedVersion === info.latestVersion) {
     return null;
   }
 
-  const handleOpenRelease = () => {
-    if (updateInfo.releaseUrl && window.BSP?.openExternal) {
-      window.BSP.openExternal(updateInfo.releaseUrl);
-    }
-  };
-
   return (
-    <div style={styles.banner}>
-      <div style={styles.content}>
-        <span style={styles.badge}>{t('update.badge')}</span>
-        <span style={styles.text}>
-          {t('update.text', { version: updateInfo.latestVersion || '' })}
-        </span>
+    <>
+      <div style={styles.banner}>
+        <div style={styles.content}>
+          <span style={styles.badge}>{t('update.badge')}</span>
+          <span style={styles.text}>
+            {t('update.text', { version: info.latestVersion || '' })}
+          </span>
+        </div>
+        <div style={styles.actions}>
+          <button style={styles.updateBtn} onClick={() => setOpen(true)}>
+            {t('update.whatsNew')}
+          </button>
+          <button
+            style={styles.closeBtn}
+            onClick={() => setDismissedVersion(info.latestVersion || '')}
+            title={t('update.dismiss')}
+          >
+            ✕
+          </button>
+        </div>
       </div>
-      <div style={styles.actions}>
-        <button style={styles.updateBtn} onClick={handleOpenRelease}>
-          {t('update.download')}
-        </button>
-        <button style={styles.closeBtn} onClick={() => setDismissed(true)} title={t('update.dismiss')}>
-          ✕
-        </button>
-      </div>
-    </div>
+
+      {open && (
+        <div style={styles.overlay} role="dialog" aria-modal="true">
+          <div style={styles.dialog}>
+            <div style={styles.dialogHead}>
+              <div style={styles.dialogTitle}>
+                {t('update.notesTitle', { version: info.latestVersion || '' })}
+              </div>
+              <button style={styles.dialogClose} onClick={() => setOpen(false)} title={t('update.later')}>
+                ✕
+              </button>
+            </div>
+
+            <ReleaseNotes notes={info.releaseNotes} style={styles.dialogNotes} />
+            <UpdateProgress flow={flow} />
+            <UpdateActions flow={flow} onClose={() => setOpen(false)} />
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -114,5 +140,51 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     fontSize: 14,
     padding: '2px 6px',
+  },
+  overlay: {
+    position: 'fixed',
+    inset: 0,
+    background: 'rgba(2, 6, 23, 0.72)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10000,
+  },
+  dialog: {
+    width: 560,
+    maxWidth: 'calc(100vw - 48px)',
+    maxHeight: 'calc(100vh - 80px)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 14,
+    padding: 20,
+    borderRadius: 12,
+    background: 'var(--panel-bg, #14161b)',
+    border: '1px solid var(--settings-line, rgba(255,255,255,0.12))',
+    boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
+    color: 'var(--text-primary, #e2e8f0)',
+    fontFamily: 'var(--font-ui)',
+  },
+  dialogHead: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  dialogTitle: {
+    fontSize: 15,
+    fontWeight: 800,
+    letterSpacing: '-0.01em',
+  },
+  dialogClose: {
+    background: 'transparent',
+    color: 'var(--text-dim, #64748b)',
+    border: 'none',
+    cursor: 'pointer',
+    fontSize: 15,
+    padding: '2px 6px',
+  },
+  dialogNotes: {
+    maxHeight: '46vh',
   },
 };

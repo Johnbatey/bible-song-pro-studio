@@ -8,11 +8,12 @@ import { SlideTextPanel } from '../SlideTextPanel';
 import { CustomDropdown } from '../CustomDropdown';
 import { slideElementsFor } from '../NativeSlideBoard';
 import type { ParsedShape } from '../../slide-engine/parser/slide-parser';
-import type { PresentationSlide, SlideElement } from '../../types';
+import type { PresentationSlide, SlideElement, SlideBackground } from '../../types';
 import { useAppStore } from '../../stores/appStore';
 import { parseBackgroundInfo, gradientCss } from '../../utils/background';
 import { fetchInstalledSystemFonts, type FontOptionItem } from '../../utils/system-fonts';
 import { importSlideImage } from '../../utils/import-slide-image';
+import { importSlideVideo } from '../../utils/import-slide-video';
 import {
   StudioSlider,
   StudioToggle,
@@ -65,8 +66,22 @@ function nativeLayerRows(elements: SlideElement[], selectedIds: string[], t: (ke
     .sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0))
     .map((el) => ({
       id: el.id,
-      label: el.type === 'pencil' ? t('slideEditor.layer.freehandDrawing') : el.type === 'bezier' ? t('slideEditor.layer.penCurve') : (el.content || '').trim().slice(0, 34) || el.type,
-      kind: el.type === 'text' ? 'text' : el.type === 'image' ? 'image' : el.type === 'pencil' ? 'pencil' : el.type === 'bezier' ? 'bezier' : 'shape',
+      label: el.type === 'pencil'
+        ? t('slideEditor.layer.freehandDrawing')
+        : el.type === 'bezier'
+        ? t('slideEditor.layer.penCurve')
+        : el.type === 'video'
+        ? 'Video'
+        : (el.content || '').trim().slice(0, 34) || el.type,
+      kind: el.type === 'text'
+        ? 'text'
+        : el.type === 'image' || el.type === 'video'
+        ? 'image'
+        : el.type === 'pencil'
+        ? 'pencil'
+        : el.type === 'bezier'
+        ? 'bezier'
+        : 'shape',
       selected: selectedIds.includes(el.id),
       locked: Boolean(el.locked),
       hidden: Boolean(el.hidden),
@@ -728,6 +743,7 @@ export function SlideEditorRightSidebar({
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<'design' | 'layer' | 'ai'>('design');
   const bgFileInputRef = useRef<HTMLInputElement>(null);
+  const bgVideoInputRef = useRef<HTMLInputElement>(null);
 
   const [systemFontItems, setSystemFontItems] = useState<FontOptionItem[]>([]);
   const [recentFonts, setRecentFonts] = useState<string[]>(() => {
@@ -791,12 +807,21 @@ export function SlideEditorRightSidebar({
   const defaultThemeBgColor = uiThemeMode !== 'light' ? '#ffffff' : '#18181b';
   const bgType = slide.background?.type || 'color';
   const bgValue = slide.background?.value || defaultThemeBgColor;
+  const currentBgFit: 'cover' | 'contain' | 'fill' =
+    slide.background?.fit === 'contain' ? 'contain' : slide.background?.fit === 'fill' ? 'fill' : 'cover';
 
   // Canvas background memory tracking (restores settings when turning back on or switching modes)
   const lastColorRef = useRef<string>(bgType === 'color' && bgValue !== 'transparent' ? bgValue : defaultThemeBgColor);
   const lastGradientRef = useRef<string>(bgType === 'gradient' ? bgValue : 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)');
   const lastImageRef = useRef<string>(bgType === 'image' ? bgValue : '');
-  const lastNonAlphaModeRef = useRef<'color' | 'gradient' | 'image'>(bgType === 'gradient' ? 'gradient' : bgType === 'image' ? 'image' : 'color');
+  const lastVideoRef = useRef<string>(bgType === 'video' ? bgValue : '');
+  /* Each media kind remembers its own fill, the way the Media panel does, so
+     a stretch set on a clip is not carried onto the picture that replaces it. */
+  const lastImageFitRef = useRef<'cover' | 'contain' | 'fill'>(bgType === 'image' ? currentBgFit : 'cover');
+  const lastVideoFitRef = useRef<'cover' | 'contain' | 'fill'>(bgType === 'video' ? currentBgFit : 'cover');
+  const lastNonAlphaModeRef = useRef<'color' | 'gradient' | 'image' | 'video'>(
+    bgType === 'gradient' ? 'gradient' : bgType === 'image' ? 'image' : bgType === 'video' ? 'video' : 'color',
+  );
 
   useEffect(() => {
     if (bgType === 'color' && bgValue !== 'transparent' && bgValue !== 'none') {
@@ -808,8 +833,13 @@ export function SlideEditorRightSidebar({
     } else if (bgType === 'image') {
       lastImageRef.current = bgValue;
       lastNonAlphaModeRef.current = 'image';
+      if (slide.background?.fit) lastImageFitRef.current = currentBgFit;
+    } else if (bgType === 'video') {
+      lastVideoRef.current = bgValue;
+      lastNonAlphaModeRef.current = 'video';
+      if (slide.background?.fit) lastVideoFitRef.current = currentBgFit;
     }
-  }, [bgType, bgValue]);
+  }, [bgType, bgValue, slide.background?.fit, currentBgFit]);
 
   // Shape and vector fill & border color memory tracking
   const lastFillColorMap = useRef<Record<string, string>>({});
@@ -1116,7 +1146,22 @@ export function SlideEditorRightSidebar({
       window.alert(imported.error);
       return;
     }
-    onUpdateSlide({ background: { type: 'image', value: imported.url } });
+    onUpdateSlide({ background: { type: 'image', value: imported.url, fit: lastImageFitRef.current } });
+  };
+
+  /* A clip is not resized — it is filed in the media library as it is and the
+     slide points at it, the same way the Media panel would. A clip that is
+     already there is reused rather than refused; see import-slide-video. */
+  const handleBgVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const imported = await importSlideVideo(file);
+    if ('error' in imported) {
+      window.alert(imported.error);
+      return;
+    }
+    lastVideoRef.current = imported.url;
+    onUpdateSlide({ background: { type: 'video', value: imported.url, fit: lastVideoFitRef.current } });
   };
 
   const bgInfo = parseBackgroundInfo(bgValue, undefined);
@@ -1144,6 +1189,13 @@ export function SlideEditorRightSidebar({
         accept="image/*"
         style={{ display: 'none' }}
         onChange={handleBgImageUpload}
+      />
+      <input
+        type="file"
+        ref={bgVideoInputRef}
+        accept="video/*"
+        style={{ display: 'none' }}
+        onChange={handleBgVideoUpload}
       />
 
       {/* Tri-Tab Header Row Styled with Theme Studio Pill */}
@@ -1213,7 +1265,9 @@ export function SlideEditorRightSidebar({
                           if (mode === 'gradient') {
                             onUpdateSlide({ background: { type: 'gradient', value: lastGradientRef.current || 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)' } });
                           } else if (mode === 'image') {
-                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '' } });
+                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '', fit: lastImageFitRef.current } });
+                          } else if (mode === 'video') {
+                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '', fit: lastVideoFitRef.current } });
                           } else {
                             onUpdateSlide({ background: { type: 'color', value: lastColorRef.current || '#18181b' } });
                           }
@@ -1224,7 +1278,7 @@ export function SlideEditorRightSidebar({
 
                   {/* Background Mode Pills */}
                   <div className="studio-segmented-pill">
-                    {(['color', 'gradient', 'image', 'none'] as const).map((type) => (
+                    {(['color', 'gradient', 'image', 'video', 'none'] as const).map((type) => (
                       <button
                         key={type}
                         type="button"
@@ -1236,7 +1290,9 @@ export function SlideEditorRightSidebar({
                           } else if (type === 'gradient') {
                             onUpdateSlide({ background: { type: 'gradient', value: lastGradientRef.current || 'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)' } });
                           } else if (type === 'image') {
-                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '' } });
+                            onUpdateSlide({ background: { type: 'image', value: lastImageRef.current || '', fit: lastImageFitRef.current } });
+                          } else if (type === 'video') {
+                            onUpdateSlide({ background: { type: 'video', value: lastVideoRef.current || '', fit: lastVideoFitRef.current } });
                           }
                         }}
                         className={`studio-segmented-tab ${
@@ -1247,10 +1303,45 @@ export function SlideEditorRightSidebar({
                         }`}
                         style={{ fontSize: 11 }}
                       >
-                        {type === 'none' ? 'Alpha' : type === 'color' ? t('slideEditor.sidebar.bgColor') : type === 'gradient' ? t('slideEditor.sidebar.bgGradient') : t('slideEditor.sidebar.bgImage')}
+                        {type === 'none' ? 'Alpha' : type === 'color' ? t('slideEditor.sidebar.bgColor') : type === 'gradient' ? t('slideEditor.sidebar.bgGradient') : type === 'video' ? 'Video' : t('slideEditor.sidebar.bgImage')}
                       </button>
                     ))}
                   </div>
+
+                  {/* Fill for a picture or clip background. The board paints
+                      'cover' when no choice is stored, so a clip that filled
+                      the frame before this control existed looks unchanged. */}
+                  {(bgType === 'image' || bgType === 'video') && bgValue !== 'transparent' && (
+                    <div className="studio-field-box">
+                      <span className="studio-slider-name">{t('slideEditor.sidebar.fitMode')}</span>
+                      <div className="studio-segmented-pill">
+                        {(['cover', 'contain', 'fill'] as const).map((fit) => {
+                          const on = currentBgFit === fit;
+                          return (
+                            <button
+                              key={fit}
+                              type="button"
+                              onClick={() => {
+                                if (bgType === 'image') lastImageFitRef.current = fit;
+                                if (bgType === 'video') lastVideoFitRef.current = fit;
+                                onUpdateSlide({
+                                  background: { ...(slide.background as SlideBackground), fit },
+                                });
+                              }}
+                              className={`studio-segmented-tab ${on ? 'active' : ''}`}
+                              style={{ fontSize: 11 }}
+                            >
+                              {fit === 'contain'
+                                ? t('theme.fit.contain')
+                                : fit === 'fill'
+                                ? t('theme.fit.stretch')
+                                : t('theme.fit.cover')}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Solid Color Picker with Selectable/Copyable Hex */}
                   {bgType === 'color' && bgValue !== 'transparent' && (
@@ -1434,6 +1525,37 @@ export function SlideEditorRightSidebar({
                           <IconCheck size={12} /> {t('slideEditor.sidebar.imageLoaded')}
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* Background Clip. Same job as the image upload above, but
+                      the slide plays it muted and looping behind everything. */}
+                  {bgType === 'video' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => bgVideoInputRef.current?.click()}
+                        style={{
+                          padding: '8px 12px',
+                          background: 'rgba(255, 255, 255, 0.05)',
+                          border: '1px dashed rgba(255, 255, 255, 0.18)',
+                          borderRadius: 6,
+                          color: '#f4f4f5',
+                          fontSize: 12,
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <IconFolder size={14} /> Choose Video
+                      </button>
+                      <div style={{ fontSize: 11, lineHeight: 1.45, color: 'rgba(244, 244, 245, 0.55)' }}>
+                        Plays muted and looping behind the slide — here and on the projector. The
+                        image tool on the toolbar takes a clip too.
+                      </div>
                     </div>
                   )}
                 </div>

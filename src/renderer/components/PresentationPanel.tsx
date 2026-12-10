@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../stores/appStore';
+import { SHIPPED_SLIDE_FX } from '../utils/fxDefaults';
 import { SlideCanvas } from './SlideCanvas';
 import { NativeSlideBoard, NATIVE_BOARD_W, slideElementsFor } from './NativeSlideBoard';
 import { useDeckPreview } from '../hooks/useDeckPreview';
 import { useDeckPackage } from '../hooks/useDeckPackage';
+import { ensureModifierSlideParsed } from '../slide-engine/parser/presentation';
+import { state as engineState } from '../slide-engine/state';
 import { projectNativeSlide, projectParsedSlide } from '../utils/slide-projection';
 import type { PresentationDeck, PresentationSlide, Scene, SlideBackground, SlideProjection } from '../types';
 import type { ParsedSlide, SlideSizeEmu } from '../slide-engine/state';
@@ -27,7 +30,19 @@ interface SlideItem {
   subtitle?: string;
 }
 
-const CARD_THUMB_W = 200;
+/** Whether a card is wholly inside the dock body that scrolls it. */
+function cardFullyVisible(el: HTMLElement): boolean {
+  let node = el.parentElement;
+  while (node) {
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === 'auto' || overflow === 'scroll') break;
+    node = node.parentElement;
+  }
+  if (!node) return true;
+  const card = el.getBoundingClientRect();
+  const box = node.getBoundingClientRect();
+  return card.top >= box.top - 1 && card.bottom <= box.bottom + 1;
+}
 
 const CARD_BACKGROUNDS = [
   'linear-gradient(135deg, #f97316 0%, #7c2d12 100%)',
@@ -51,9 +66,14 @@ function ProjectSlideThumb({
   fallbackBg?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(210);
+  /* No guessed width: the board is measured before the first paint and then
+     drawn once, at the size the card actually is. Starting at a guessed 210px
+     and correcting in an effect painted the slide twice — a card several
+     hundred pixels wide showed a shrunken board for a frame, then every layer
+     re-laid out at its real size. That double paint is the flicker on open. */
+  const [width, setWidth] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = containerRef.current;
     if (!node) return;
     const measure = () => {
@@ -86,14 +106,14 @@ function ProjectSlideThumb({
         borderBottom: '1px solid var(--block-line)',
       }}
     >
-      {isParsed ? (
+      {isParsed && width > 0 ? (
         <SlideCanvas
           slide={slide as ParsedSlide}
           slideSizeEmu={slideSizeEmu}
           width={width}
           dynamicAutofit
         />
-      ) : isNative ? (
+      ) : isNative && width > 0 ? (
         /* The same board the editor draws and the display projects, shrunk to
            the card. A card that showed its own summary of the slide would go
            on disagreeing with both. */
@@ -102,6 +122,7 @@ function ProjectSlideThumb({
           background={(slide as PresentationSlide).background}
           width={width}
           boardHeight={Math.round(NATIVE_BOARD_W * aspect)}
+          videoBackground="still"
         />
       ) : (
         <div
@@ -142,9 +163,10 @@ function ProjectSlideThumb({
 /** Card thumbnail: the deck's actual first slide once it scrolls into view. */
 function CardThumb({ deck, fallback, caption }: { deck?: PresentationDeck; fallback: string; caption?: string }) {
   const { ref, preview } = useDeckPreview(deck);
-  const [width, setWidth] = useState(CARD_THUMB_W);
+  const [width, setWidth] = useState(0);
 
-  useEffect(() => {
+  /* Same rule as the project's own slides: measured before paint, drawn once. */
+  useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
     const measure = () => {
@@ -161,18 +183,19 @@ function CardThumb({ deck, fallback, caption }: { deck?: PresentationDeck; fallb
 
   return (
     <div ref={ref} style={{ ...styles.cardThumb, background: (preview || firstNativeSlide) ? '#000' : fallback }}>
-      {preview ? (
+      {preview && width > 0 ? (
         <SlideCanvas
           slide={preview.slide}
           slideSizeEmu={preview.slideSizeEmu}
           width={width}
           dynamicAutofit
         />
-      ) : firstNativeSlide ? (
+      ) : firstNativeSlide && width > 0 ? (
         <NativeSlideBoard
           elements={slideElementsFor(firstNativeSlide)}
           background={firstNativeSlide.background}
           width={width}
+          videoBackground="still"
         />
       ) : (
         <div style={styles.cardTitleOverlay}>{caption}</div>
@@ -197,7 +220,9 @@ export function PresentationPanel() {
   const clearProgram = useAppStore((s) => s.clearProgram);
   const setPreviewScene = useAppStore((s) => s.setPreviewScene);
   const isStudio = useAppStore((s) => s.display.mode) === 'studio';
-  const slideFxSettings = useAppStore((s) => s.slideFxSettings) || { transitionType: 'fade', duration: 0.5, animateBackground: false };
+  /* The fallback is the shipped look, not the one it replaced: a slide that
+     arrives here without settings must still cut. */
+  const slideFxSettings = useAppStore((s) => s.slideFxSettings) || SHIPPED_SLIDE_FX;
 
   /* Page navigation state: null = Decks List (Page 1), string = Open Project View (Page 2) */
   const [selectedDeckId, setSelectedDeckId] = useState<string | null>(null);
@@ -206,6 +231,7 @@ export function PresentationPanel() {
   const { position: barPosition, move: moveBar } = useBarPosition('bsp_slidesBarPosition');
   const [activeMenu, setActiveMenu] = useState<{ id: string; x: number; y: number; btnRect?: DOMRect } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [deckMenuPos, setDeckMenuPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [isFxPopoverOpen, setIsFxPopoverOpen] = useState(false);
   const fxButtonRef = useRef<HTMLButtonElement | null>(null);
   const { inputRef, pick: pickPptx, onInputChange, status, clearStatus } = usePptxImport();
@@ -237,6 +263,34 @@ export function PresentationPanel() {
       window.removeEventListener('scroll', handleScrollResize, true);
       window.removeEventListener('resize', handleScrollResize);
     };
+  }, [activeMenu]);
+
+  /* Measured, not guessed. The menu is mounted hidden at the deck's own button,
+     then placed against its real width and height: the old 185px estimate put
+     the last row of a taller menu — a long translation pushed the labels to two
+     lines — past the bottom of the window, where it could not be reached. */
+  useLayoutEffect(() => {
+    if (!activeMenu) {
+      setDeckMenuPos(null);
+      return;
+    }
+    const el = menuRef.current;
+    if (!el) return;
+    const margin = 8;
+    /* One cap, used both to place the menu and to size it. */
+    const maxHeight = Math.min(360, Math.round(window.innerHeight * 0.72));
+    const h = Math.min(el.offsetHeight || 0, maxHeight);
+    const w = el.offsetWidth || 175;
+    const anchorTop = activeMenu.btnRect ? activeMenu.btnRect.top : activeMenu.y;
+    const anchorBottom = activeMenu.btnRect ? activeMenu.btnRect.bottom : activeMenu.y;
+    const anchorRight = activeMenu.btnRect ? activeMenu.btnRect.right : activeMenu.x;
+    const spaceBelow = window.innerHeight - anchorBottom - margin;
+    const spaceAbove = anchorTop - margin;
+    const top = spaceBelow >= h || spaceBelow >= spaceAbove
+      ? Math.max(margin, Math.min(anchorBottom + 4, window.innerHeight - h - margin))
+      : Math.max(margin, anchorTop - h - 4);
+    const left = Math.max(margin, Math.min(anchorRight - w, window.innerWidth - w - margin));
+    setDeckMenuPos({ top, left, maxHeight });
   }, [activeMenu]);
 
   const selectedDeck = presentationDecks.find((d) => d.id === selectedDeckId) || null;
@@ -488,6 +542,33 @@ export function PresentationPanel() {
     return { scene, text };
   }
 
+  /* A card under the pointer is a card about to be taken: parse it on hover,
+     not on the click, so the take that follows finds the work already done. It
+     waits for the pointer to settle first — a sweep across the grid must not
+     start a parse per card it crosses, which on the icon slides would be
+     seconds of work for a click that never came. The engine parses each slide
+     once however many callers ask, so this cannot duplicate the background
+     queue's work on the same slide. */
+  const prewarmTimer = useRef<number | null>(null);
+  const cancelPrewarm = useCallback(() => {
+    if (prewarmTimer.current === null) return;
+    clearTimeout(prewarmTimer.current);
+    prewarmTimer.current = null;
+  }, []);
+  useEffect(() => cancelPrewarm, [cancelPrewarm]);
+  const prewarmSlide = useCallback((index: number) => {
+    cancelPrewarm();
+    if (!isPptxSelected) return;
+    const slide = pkg.slides[index];
+    if (!slide || slide.parsed) return;
+    prewarmTimer.current = window.setTimeout(() => {
+      prewarmTimer.current = null;
+      void ensureModifierSlideParsed(index)
+        .then(() => pkg.refresh())
+        .catch(() => { /* the take reports a parse that really failed */ });
+    }, 120);
+  }, [cancelPrewarm, isPptxSelected, pkg]);
+
   /* Projects a slide live onto Program / Output display */
   function handleProjectSlide(
     slide: PresentationSlide | ParsedSlide,
@@ -496,6 +577,22 @@ export function PresentationPanel() {
     customReveal?: number
   ) {
     if (!selectedDeck) return;
+
+    /* An imported deck parses slide 1 at once and fills the rest from an idle
+       queue. A slide the queue has not reached yet carries no shapes, so taking
+       it now would paint an empty slide on the projector and fill it in behind
+       the operator's back. Parse that one slide first — one slide, tens of
+       milliseconds — and take the record it produces. Slides already parsed,
+       which is every slide after the queue has caught up, are untouched. */
+    if (isPptxSelected && !(slide as ParsedSlide).parsed) {
+      void ensureModifierSlideParsed(index)
+        .then(() => {
+          pkg.refresh();
+          handleProjectSlide(engineState.slides[index] || slide, index, direct, customReveal);
+        })
+        .catch((err) => console.warn('[PresentationPanel] Slide parse failed before take:', err));
+      return;
+    }
 
     const { scene } = buildSlideScene(selectedDeck, slide, index, customReveal);
 
@@ -841,20 +938,37 @@ export function PresentationPanel() {
     };
   }, [selectedDeck, filteredPage2Slides, currentScene, previewScene, isStudio, slideFxSettings]);
 
-  /* Follow-Live Auto-Scroll: Keeps the active/cued slide smoothly in view */
-  useEffect(() => {
-    if (!selectedDeck) return;
-    const liveIndex = filteredPage2Slides.findIndex((e) => isSlideLive(e.index));
-    const cuedIndex = filteredPage2Slides.findIndex((e) => isSlideCued(e.index));
-    const targetItem = liveIndex >= 0 ? filteredPage2Slides[liveIndex] : (cuedIndex >= 0 ? filteredPage2Slides[cuedIndex] : null);
+  /* Follow the slide that is on Program (or cued in Studio) — once per change of
+     target, and only when that card is out of view.
 
-    if (targetItem) {
-      const el = slideCardRefs.current.get(targetItem.index);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-      }
+     This used to scroll smoothly on every render that followed a scene change,
+     including a re-click of the card already under the pointer. In a long deck
+     that slid the whole grid ~115px across ~270ms under the operator's hand on
+     every click, which reads exactly like the dock flickering. A card that is
+     already on screen has nothing to follow, and the one that is not needs no
+     animation — so this moves instantly and only when it must. */
+  const followedTarget = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedDeck) {
+      followedTarget.current = null;
+      return;
     }
-  }, [currentScene, previewScene, selectedDeck, filteredPage2Slides]);
+    const live = filteredPage2Slides.find((e) => isSlideLive(e.index));
+    const cued = isStudio ? filteredPage2Slides.find((e) => isSlideCued(e.index)) : undefined;
+    const target = live || cued;
+    if (!target) {
+      followedTarget.current = null;
+      return;
+    }
+
+    const key = `${live ? 'live' : 'cued'}:${target.index}`;
+    const el = slideCardRefs.current.get(target.index);
+    if (!el || key === followedTarget.current) return;
+    followedTarget.current = key;
+    if (cardFullyVisible(el)) return;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [currentScene, previewScene, selectedDeck, filteredPage2Slides, isStudio]);
 
   const cardMinW = Math.max(120, Math.round(210 * cardZoom));
   const dynamicGridStyle: React.CSSProperties = {
@@ -1134,8 +1248,14 @@ export function PresentationPanel() {
                     if (el) slideCardRefs.current.set(index, el);
                     else slideCardRefs.current.delete(index);
                   }}
-                  className={`card card-hover ${live ? 'glass-accent' : ''}`}
+                  /* No glass-accent here: its backdrop-filter gives the card a
+                     new compositing layer at the moment of the click, which
+                     re-rasterises the thumbnail under the pointer. The inline
+                     border and glow say LIVE on their own. */
+                  className="card card-hover"
                   draggable
+                  onPointerEnter={() => prewarmSlide(index)}
+                  onPointerLeave={cancelPrewarm}
                   onDragStart={(e) => {
                     if (!selectedDeck) return;
                     const { scene, text } = buildSlideScene(selectedDeck, slide, index);
@@ -1183,7 +1303,7 @@ export function PresentationPanel() {
                         width: 28,
                         height: 28,
                         borderRadius: 4,
-                        background: live ? '#FF5500' : cued ? '#22c55e' : 'rgba(255,255,255,0.06)',
+                        background: live ? '#FF5500' : cued ? '#22c55e' : 'var(--bg-hover, rgba(255,255,255,0.06))',
                         color: (live || cued) ? '#ffffff' : 'var(--text-secondary)',
                         fontSize: 12,
                         fontWeight: 700,
@@ -1241,8 +1361,10 @@ export function PresentationPanel() {
                   if (el) slideCardRefs.current.set(index, el);
                   else slideCardRefs.current.delete(index);
                 }}
-                className={`card card-hover ${live ? 'glass-accent' : ''}`}
+                className="card card-hover"
                 draggable
+                onPointerEnter={() => prewarmSlide(index)}
+                onPointerLeave={cancelPrewarm}
                 onDragStart={(e) => {
                   if (!selectedDeck) return;
                   const { scene, text } = buildSlideScene(selectedDeck, slide, index);
@@ -1259,6 +1381,7 @@ export function PresentationPanel() {
                 }}
                 style={{
                   ...styles.projectSlideCard,
+                  background: live ? 'rgba(255, 85, 0, 0.06)' : 'var(--block-bg)',
                   borderColor: live
                     ? 'var(--border-accent, #FF5500)'
                     : cued
@@ -1561,30 +1684,19 @@ export function PresentationPanel() {
         const activeDeck = presentationDecks.find((d) => d.id === activeMenu.id);
         if (!activeDeck) return null;
 
+        /* First paint is a hidden pass at the anchor; the layout effect above
+           measures it and hands back the placed position. */
         const menuW = 175;
-        const menuH = 185;
-        const padding = 8;
-        let top = 0;
-        let left = 0;
-
-        if (activeMenu.btnRect) {
-          const rect = activeMenu.btnRect;
-          const spaceBelow = window.innerHeight - rect.bottom;
-          const spaceAbove = rect.top;
-
-          if (spaceBelow >= menuH + padding || spaceBelow >= spaceAbove) {
-            top = Math.min(rect.bottom + 4, window.innerHeight - menuH - padding);
-          } else {
-            top = Math.max(padding, rect.top - menuH - 4);
-          }
-          left = Math.max(padding, Math.min(rect.right - menuW, window.innerWidth - menuW - padding));
-        } else {
-          const spaceBelow = window.innerHeight - activeMenu.y;
-          top = spaceBelow >= menuH + padding
-            ? activeMenu.y + 4
-            : Math.max(padding, activeMenu.y - menuH - 4);
-          left = Math.max(padding, Math.min(activeMenu.x, window.innerWidth - menuW - padding));
-        }
+        const margin = 8;
+        const top = deckMenuPos
+          ? deckMenuPos.top
+          : (activeMenu.btnRect ? activeMenu.btnRect.bottom + 4 : activeMenu.y + 4);
+        const left = deckMenuPos
+          ? deckMenuPos.left
+          : Math.max(margin, Math.min(
+              activeMenu.btnRect ? activeMenu.btnRect.right - menuW : activeMenu.x,
+              window.innerWidth - menuW - margin,
+            ));
 
         return createPortal(
           <div
@@ -1593,6 +1705,9 @@ export function PresentationPanel() {
               position: 'fixed',
               top,
               left,
+              visibility: deckMenuPos ? 'visible' : 'hidden',
+              maxHeight: deckMenuPos ? deckMenuPos.maxHeight : Math.min(360, Math.round(window.innerHeight * 0.72)),
+              overflowY: 'auto',
               zIndex: 99999,
               background: 'var(--bg-secondary)',
               border: '1px solid var(--border-primary)',
@@ -1779,7 +1894,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 6,
     overflow: 'hidden',
     cursor: 'pointer',
-    transition: 'all 0.15s ease',
+    transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease',
   },
   cardThumb: {
     display: 'flex',
@@ -1857,7 +1972,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: 0,
     overflow: 'hidden',
     cursor: 'pointer',
-    transition: 'all 0.15s ease',
+    transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease',
   },
   projectSlideThumbBox: {
     position: 'relative',

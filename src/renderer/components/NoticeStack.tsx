@@ -73,6 +73,12 @@ interface NoticeItem {
 }
 
 function Notice({ item, onDismiss }: { item: NoticeItem; onDismiss: () => void }) {
+  /* An on-screen row is a standing statement, not a toast: the ticker it
+     reports is still crawling until someone stops it. Running the usual
+     four-second clock on it fired dismissAlert() and took the message off the
+     projector — which is why a continuous ticker vanished seconds after it
+     appeared, while a loop count that carried its own duration survived. */
+  const timed = !item.onScreen;
   const total = durationMs(item.alert.duration);
   const tone = toneFor(item.alert, item.onScreen);
   const [leaving, setLeaving] = useState(false);
@@ -93,6 +99,7 @@ function Notice({ item, onDismiss }: { item: NoticeItem; onDismiss: () => void }
   };
 
   const run = () => {
+    if (!timed) return;
     startedAt.current = Date.now();
     timer.current = window.setTimeout(close, remaining.current);
   };
@@ -127,10 +134,12 @@ function Notice({ item, onDismiss }: { item: NoticeItem; onDismiss: () => void }
           <path d="M1.5 1.5l7 7M8.5 1.5l-7 7" />
         </svg>
       </button>
-      <span
-        className="notice__timer"
-        style={{ animationDuration: `${total}ms` }}
-      />
+      {timed && (
+        <span
+          className="notice__timer"
+          style={{ animationDuration: `${total}ms` }}
+        />
+      )}
     </div>
   );
 }

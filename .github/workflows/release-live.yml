@@ -1,0 +1,83 @@
+# Fails a release that was published but that no installed copy can see.
+#
+# release.yml stops at a draft and leaves `gh release edit "$TAG" --draft=false
+# --latest` to a person, because publishing is the one step a rerun cannot take
+# back and /releases/latest is what every installed copy polls. That person's
+# command is then the only step in the path with nothing on it, and its two
+# mistakes are both silent: leaving --latest off leaves a finished release that
+# endpoint never names, and --prerelease leaves one GitHub deliberately omits
+# from it. Either way the tag build was green, the release looks complete, and
+# every install keeps being offered the version before it.
+#
+# So this runs on the release event, after that flip, and asks the questions a
+# draft cannot answer: /releases/latest must name this release with draft and
+# prerelease both false, and the release it serves must be one the guard accepts
+# with --remote. scripts/verify-release-live.cjs is the whole check; the harness
+# pins its verdicts against a fake gh.
+#
+# Publishing a prerelease on purpose therefore fails this job. That is the
+# intent rather than an accident: a prerelease is not a release installed copies
+# are offered, so the run that made one should say so. workflow_dispatch is the
+# way to re-check afterwards, with or without a tag.
+#
+# The record the release is held to is the one its build run kept — the feeds and
+# the sha256 each upload hashed to — so this reads that run's artifacts. That is
+# what makes the two DMGs checkable at all: once the macOS feed is deleted at
+# publish, the digest the build recorded is the only thing that can say the .dmg
+# on the release is the one the build wrote. It also means the installers are
+# compared by the digest GitHub reports rather than downloaded and hashed.
+
+name: release live check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check; defaults to the version in package.json
+        required: false
+
+# contents for the release itself, actions for the artifacts of the run that built
+# it — which is where the DMGs' digest record lives. A permissions block turns
+# every scope it does not name off.
+permissions:
+  contents: read
+  actions: read
+
+# Two publishes are two checks, and neither is worth cancelling the other for.
+concurrency:
+  group: release-live-${{ github.event.release.tag_name || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: The release installed copies are offered
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+
+      # The release event names its own tag; a dispatch may name one, and with
+      # neither the check falls back to the version this tree packages.
+      - name: /releases/latest names the published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${RELEASE_TAG:-${INPUT_TAG:-}}"
+          if [ -n "$tag" ]; then
+            node scripts/verify-release-live.cjs --tag "$tag"
+          else
+            node scripts/verify-release-live.cjs
+          fi

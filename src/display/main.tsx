@@ -87,6 +87,9 @@ function DisplayHost() {
         state={displayState}
         assetBaseUrl={assetBaseUrl}
         isExternalDisplay={true}
+        /* The audience window is the room's output, so it is the one surface
+           allowed to make a clip audible. Every other copy is muted. */
+        audioOwner
       />
     </div>
   );

@@ -60,6 +60,18 @@ export function t(key: MessageKey, vars?: Vars): string {
   return text;
 }
 
+/**
+ * A measured number as the operator's locale writes it: French reads "16,0",
+ * English "16.0". The UI language decides, not the OS, so a message's number
+ * and its words always agree.
+ */
+export function formatNumber(value: number, locale: UiLocale, fractionDigits = 0): string {
+  return new Intl.NumberFormat(locale, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  }).format(value);
+}
+
 export function dockMessageKey(dockId: string): MessageKey | null {
   const key = `dock.${dockId}` as MessageKey;
   return key in en ? key : null;

@@ -1,10 +1,11 @@
-import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import type { PresentationSlide, SlideElement } from '../../types';
 import { useAssetBaseUrl } from '../../hooks/useAssetBaseUrl';
 import { slideElementsFor, hexToRgba } from '../NativeSlideBoard';
 import { assetUrl } from '../../utils/asset-url';
 import type { ActiveTool } from './SlideEditorQuickToolbar';
 import { useI18n } from '../../../i18n/useI18n';
+import { mediaBoxPercents, naturalRatio } from '../../utils/slide-media-geometry';
 
 function computeTextShadow(el: SlideElement): string | undefined {
   if (el.shadowEnabled) {
@@ -123,6 +124,13 @@ export function SlideEditorCanvasBoard({
 
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number }>({});
+
+  /* The picture's transform menu. Placed after measuring, like the rail's
+     folder menu: a fixed estimate puts a menu near the bottom of the pane off
+     the screen, where its last items cannot even be reached. */
+  const [mediaMenu, setMediaMenu] = useState<{ elementId: string; x: number; y: number } | null>(null);
+  const [mediaMenuPos, setMediaMenuPos] = useState<{ left: number; top: number } | null>(null);
+  const mediaMenuRef = useRef<HTMLDivElement>(null);
 
   const [dragState, setDragState] = useState<{
     elementId: string;
@@ -594,7 +602,14 @@ export function SlideEditorCanvasBoard({
         const dragEl = elementsRef.current.find((item) => item.id === dragState.elementId);
         const isCircle = dragEl?.content === 'circle';
         const isAlt = e.altKey;
-        const isShift = e.shiftKey || isCircle;
+        /* A corner handle on a picture keeps the source's shape without a
+           modifier: a handle that silently squashes a photograph is how a
+           deck ends up with 4:3 faces. Edge handles still adjust one axis,
+           and the picture letterboxes inside the box rather than distorting. */
+        const isCorner = ['br', 'bl', 'tr', 'tl'].includes(dragState.handle);
+        const isMedia = dragEl?.type === 'image' || dragEl?.type === 'video';
+        const mediaRatio = isMedia ? naturalRatio(dragEl?.mediaNatural) : null;
+        const isShift = e.shiftKey || isCircle || (isMedia && isCorner);
 
         const initX = dragState.initialX;
         const initY = dragState.initialY;
@@ -623,7 +638,7 @@ export function SlideEditorCanvasBoard({
           if (isShift && ['br', 'bl', 'tr', 'tl'].includes(handle)) {
             const initPxW = (initW / 100) * BOARD_WIDTH;
             const initPxH = (initH / 100) * BOARD_HEIGHT;
-            const ratio = isCircle ? 1.0 : (initPxW > 0 ? initPxH / initPxW : 1.0);
+            const ratio = isCircle ? 1.0 : (mediaRatio ?? (initPxW > 0 ? initPxH / initPxW : 1.0));
             const pxW = (nw / 100) * BOARD_WIDTH;
             const pxH = pxW * ratio;
             nh = (pxH / BOARD_HEIGHT) * 100;
@@ -649,7 +664,7 @@ export function SlideEditorCanvasBoard({
           if (isShift && ['br', 'bl', 'tr', 'tl'].includes(handle)) {
             const initPxW = (initW / 100) * BOARD_WIDTH;
             const initPxH = (initH / 100) * BOARD_HEIGHT;
-            const ratio = isCircle ? 1.0 : (initPxW > 0 ? initPxH / initPxW : 1.0);
+            const ratio = isCircle ? 1.0 : (mediaRatio ?? (initPxW > 0 ? initPxH / initPxW : 1.0));
             const pxW = (nw / 100) * BOARD_WIDTH;
             const pxH = pxW * ratio;
             const newHPercent = (pxH / BOARD_HEIGHT) * 100;
@@ -710,6 +725,49 @@ export function SlideEditorCanvasBoard({
       window.removeEventListener('pointerup', onPointerUp);
     };
   }, [dragState, scale, pan, smartSnap, viewMode, artboardLayout, totalWidth, totalHeight, currentActiveIndex, hoveredDropSlideIndex, activeSelection, onUpdateElement, onCommitHistory, onMoveElementBetweenSlides]);
+
+  const menuElement = mediaMenu
+    ? slideElementsFor(slideList[currentActiveIndex] ?? slide).find((item) => item.id === mediaMenu.elementId) || null
+    : null;
+
+  useEffect(() => {
+    if (!mediaMenu) return;
+    const close = () => setMediaMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', close);
+    };
+  }, [mediaMenu]);
+
+  useLayoutEffect(() => {
+    if (!mediaMenu || !mediaMenuRef.current) return;
+    const el = mediaMenuRef.current;
+    const h = el.offsetHeight || 150;
+    const w = el.offsetWidth || 210;
+    const left = Math.max(8, Math.min(mediaMenu.x, window.innerWidth - w - 8));
+    const below = mediaMenu.y + h <= window.innerHeight - 8;
+    const top = below ? mediaMenu.y : mediaMenu.y - h - 8;
+    setMediaMenuPos({ left, top: Math.max(8, Math.min(top, window.innerHeight - h - 8)) });
+  }, [mediaMenu]);
+
+  const applyMediaFit = (fit: 'contain' | 'cover' | 'fill') => {
+    if (!menuElement) return;
+    onUpdateElement(menuElement.id, { mediaFit: fit }, false);
+    if (onCommitHistory) onCommitHistory();
+    setMediaMenu(null);
+  };
+
+  const resetToNaturalSize = () => {
+    if (!menuElement?.mediaNatural) return;
+    onUpdateElement(menuElement.id, { ...mediaBoxPercents(menuElement.mediaNatural), mediaFit: 'contain' }, false);
+    if (onCommitHistory) onCommitHistory();
+    setMediaMenu(null);
+  };
 
   /* Calculate canvas-local pixel position from pointer event */
   const getCanvasPoint = (e: React.PointerEvent | PointerEvent) => {
@@ -1356,6 +1414,14 @@ export function SlideEditorCanvasBoard({
           const isBeingDragged = artboardDrag?.slideIndex === curIdx && artboardDrag.isDragging;
           const curBgValue = curSlide.background?.value || '#18181b';
           const curBgType = curSlide.background?.type || 'color';
+          /* The same fill the projected board uses, so the artboard is the
+             picture of the slide and not a second opinion about it. */
+          const curBgFit: 'cover' | 'contain' | 'fill' =
+            curSlide.background?.fit === 'contain'
+              ? 'contain'
+              : curSlide.background?.fit === 'fill'
+              ? 'fill'
+              : 'cover';
           const curElements = isActive ? elements : slideElementsFor(curSlide);
 
           return (
@@ -1406,6 +1472,56 @@ export function SlideEditorCanvasBoard({
                   : 'opacity 0.36s cubic-bezier(0.16, 1, 0.3, 1), left 0.28s cubic-bezier(0.2, 0, 0, 1), top 0.28s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.18s ease, outline 0.18s ease',
               }}
             >
+              {/* The slide's own picture, behind everything. Drawn as an
+                  element rather than a CSS background so a clip can play while
+                  the operator is still laying the slide out — the same reason
+                  the projected board uses a <video>. */}
+              {(curBgType === 'image' || curBgType === 'video') && curBgValue && (
+                curBgType === 'video' ? (
+                  /* Only the slide being edited plays. Every other artboard —
+                     invisible in single view, small in artboard view — draws a
+                     poster frame, so a deck of clips costs one decoder rather
+                     than one per slide. */
+                  isActive ? (
+                    <video
+                      src={mediaSrc(curBgValue)}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      style={{
+                        position: 'absolute', inset: 0, width: '100%', height: '100%',
+                        objectFit: curBgFit, pointerEvents: 'none',
+                      }}
+                    />
+                  ) : (
+                    <div
+                      aria-hidden
+                      style={{
+                        position: 'absolute', inset: 0,
+                        background: '#0B0B0C',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      <svg width="12%" height="12%" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+                        <rect x={2} y={4} width={20} height={16} rx={2} />
+                        <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.45)" stroke="none" />
+                      </svg>
+                    </div>
+                  )
+                ) : (
+                  <img
+                    src={mediaSrc(curBgValue)}
+                    alt=""
+                    style={{
+                      position: 'absolute', inset: 0, width: '100%', height: '100%',
+                      objectFit: curBgFit, pointerEvents: 'none',
+                    }}
+                  />
+                )
+              )}
+
               {/* Artboard Header Tag (Only in Artboard View) */}
               {viewMode === 'artboard' && (
                 <div
@@ -1565,7 +1681,20 @@ export function SlideEditorCanvasBoard({
                       onSelectElement(el.id, false);
                       if (el.type === 'text') setEditingTextId(el.id);
                     }}
+                    onContextMenu={(e) => {
+                      if (el.type !== 'image' && el.type !== 'video') return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!isActive) {
+                        onSelectSlide?.(curIdx);
+                        onSelectElement(el.id, false);
+                      }
+                      setMediaMenuPos(null);
+                      setMediaMenu({ elementId: el.id, x: e.clientX, y: e.clientY });
+                    }}
                     onPointerDown={(e) => {
+                      /* A right-click opens a menu; it is not the start of a drag. */
+                      if (e.button !== 0) return;
                       if (!isActive) {
                         e.stopPropagation();
                         onSelectSlide?.(curIdx);
@@ -1724,7 +1853,11 @@ export function SlideEditorCanvasBoard({
                         alt=""
                         draggable={false}
                         style={{
-                          width: '100%', height: '100%', objectFit: 'cover',
+                          width: '100%', height: '100%',
+                          /* What the operator chose on the element; absent
+                             means 'cover', which is how decks built before
+                             the choice existed were drawn. */
+                          objectFit: el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover',
                           borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
                           borderColor: el.borderColor || 'transparent',
                           borderWidth: el.borderWidth !== undefined ? `${el.borderWidth}px` : '0px',
@@ -1736,6 +1869,45 @@ export function SlideEditorCanvasBoard({
                           userSelect: 'none',
                         } as React.CSSProperties & { WebkitUserDrag?: string }}
                       />
+                    )}
+
+                    {/* Clip Element — a picture layer whose source plays.
+                        Only the slide being edited mounts a player: every
+                        other artboard draws a poster, so a deck of clips
+                        costs one decoder rather than one per slide. */}
+                    {el.type === 'video' && (
+                      isActive ? (
+                        <video
+                          src={mediaSrc(el.content)}
+                          autoPlay
+                          muted
+                          loop
+                          playsInline
+                          style={{
+                            width: '100%', height: '100%',
+                            objectFit: el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover',
+                            borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
+                            opacity: el.opacity ?? 1,
+                            boxSizing: 'border-box',
+                            pointerEvents: 'none',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden
+                          style={{
+                            width: '100%', height: '100%',
+                            background: '#0B0B0C',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          <svg width="34%" height="34%" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+                            <rect x={2} y={4} width={20} height={16} rx={2} />
+                            <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.45)" stroke="none" />
+                          </svg>
+                        </div>
+                      )
                     )}
 
                     {/* Pencil or Bezier Vector Element */}
@@ -2140,6 +2312,101 @@ export function SlideEditorCanvasBoard({
           );
         })}
       </div>
+
+      {/* The picture's own transform menu, in the media dock's words. */}
+      {mediaMenu && menuElement && (
+        <div
+          ref={mediaMenuRef}
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            left: mediaMenuPos ? mediaMenuPos.left : mediaMenu.x,
+            top: mediaMenuPos ? mediaMenuPos.top : mediaMenu.y,
+            visibility: mediaMenuPos ? 'visible' : 'hidden',
+            zIndex: 4000,
+            width: 210,
+            padding: 4,
+            background: 'var(--bg-elevated, #1D1B1C)',
+            border: '1px solid var(--border-primary, #2A282A)',
+            borderRadius: 'var(--radius-md, 8px)',
+            boxShadow: '0 14px 36px rgba(0, 0, 0, 0.6)',
+          }}
+        >
+          <div
+            style={{
+              padding: '3px 8px 4px',
+              fontSize: 9,
+              fontWeight: 700,
+              letterSpacing: '0.05em',
+              textTransform: 'uppercase',
+              color: 'var(--text-mute)',
+            }}
+          >
+            Transform / Aspect Ratio
+          </div>
+          {([
+            { fit: 'contain' as const, label: 'Fit', desc: 'The whole picture, nothing cropped' },
+            { fit: 'cover' as const, label: 'Fill (Zoom & Crop)', desc: 'Fills the frame, crops the edges' },
+            { fit: 'fill' as const, label: 'Stretch to Fit', desc: 'Stretches to the frame — distorts the picture' },
+          ]).map((opt) => {
+            const active = (menuElement.mediaFit || 'cover') === opt.fit;
+            return (
+              <button
+                key={opt.fit}
+                type="button"
+                role="menuitem"
+                title={opt.desc}
+                onClick={() => applyMediaFit(opt.fit)}
+                onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = active ? 'var(--accent-dim, rgba(255, 85, 0, 0.12))' : 'transparent'; }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  padding: '6px 8px',
+                  border: 'none',
+                  borderRadius: 'var(--radius-sm)',
+                  background: active ? 'var(--accent-dim, rgba(255, 85, 0, 0.12))' : 'transparent',
+                  color: active ? 'var(--accent, #FF5500)' : 'var(--text-primary)',
+                  fontWeight: active ? 600 : 400,
+                  fontSize: 11,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                }}
+              >
+                <span>{opt.label}</span>
+                {active && <span style={{ fontSize: 12, fontWeight: 700 }}>✓</span>}
+              </button>
+            );
+          })}
+          <div style={{ height: 1, background: 'var(--border-primary)', margin: '3px 0' }} />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={!menuElement.mediaNatural}
+            title={menuElement.mediaNatural ? 'Back to the size it arrived at' : 'No natural size recorded for this picture'}
+            onClick={resetToNaturalSize}
+            onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-hover)'; }}
+            onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            style={{
+              display: 'block',
+              width: '100%',
+              padding: '6px 8px',
+              border: 'none',
+              borderRadius: 'var(--radius-sm)',
+              background: 'transparent',
+              color: menuElement.mediaNatural ? 'var(--text-primary)' : 'var(--text-mute)',
+              fontSize: 11,
+              textAlign: 'left',
+              cursor: menuElement.mediaNatural ? 'pointer' : 'default',
+            }}
+          >
+            Reset to natural size
+          </button>
+        </div>
+      )}
     </section>
   );
 }

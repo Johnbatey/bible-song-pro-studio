@@ -4,21 +4,24 @@
  * preload, webSecurity on — then drives it over the same IPC the main process
  * uses and asserts what came out.
  *
- * The three things this exists to catch, all of which the old vanilla page
- * could fail silently:
+ * The things this exists to catch, all of which the old vanilla page could
+ * fail silently:
  *   - the program pane is a real component, not an <iframe> onto some origin
  *   - operator state arrives over IPC and reaches the screen
  *   - a window opened mid-service catches up from the retained snapshot
+ *   - the projector's own display feed paints in the program pane
  *   - nothing the page loads is blocked by its own CSP
  *
  * Usage: electron scripts/verify-stage-display.cjs   (after `vite build`)
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
+
+const { inkShare } = require('./lib/ink.cjs');
 
 const distEntry = path.resolve(__dirname, '../dist/stage-display.html');
-const outDir = path.join(process.cwd(), 'artifacts', 'stage-display');
+const outDir = path.resolve(__dirname, '../artifacts/stage-display');
 
 /** What a window opening mid-service would be handed to catch up. */
 const SNAPSHOT = {
@@ -29,13 +32,43 @@ const SNAPSHOT = {
   timer: { running: false, startedAtMs: null, accumulatedSeconds: 125 },
 };
 
-function averageLuma(buffer) {
-  let total = 0;
-  for (let i = 0; i < buffer.length; i += 4) {
-    total += (buffer[i] * 0.2126) + (buffer[i + 1] * 0.7152) + (buffer[i + 2] * 0.0722);
-  }
-  return total / Math.max(1, buffer.length / 4);
-}
+/* What the projector is showing, for the program pane. This is the
+   "Bible Fullscreen" case from
+   src/renderer/components/display/programSurfaceFixtures.ts, restated: the
+   page under test is the built bundle, which does not carry the fixture
+   module, and this check runs without a dev server. Keep the verse text in
+   step with that fixture if it ever changes. */
+const PROGRAM = {
+  outputMode: 'fullscreen',
+  bgFill: 'linear-gradient(135deg, #171b26, #35281b)',
+  scene: {
+    id: 'verify-program-feed',
+    name: 'John 3:16',
+    type: 'bible',
+    content: {
+      text: 'For God so loved the world, that he gave his only begotten Son.',
+      reference: 'John 3:16',
+      version: 'KJV',
+    },
+  },
+};
+
+/* A glyph, not a frame average. The region is the stage surface itself — a
+   16:9 box letterboxed inside the window — so bright pixels in it are verse
+   drawn on the stage's own ground: 0.32% at the point step 5 captures (step 3
+   has just replaced the snapshot's Psalm 23:1 with the shorter John 3:16),
+   with the idle ring, "Stage Ready" and the watermark all below the threshold;
+   0.000% with no content at all. A stage whose stylesheet never loaded paints
+   a white page and reads ~95%, which is what the ceiling is for.
+
+   Pixels cannot say the verse is *this* verse — the document assertions above
+   do — only that the region composited a painted stage: visible, not covered,
+   not a white page. */
+/* 3x below what the stage measures with the live verse on it, and above the
+   zero a blank one paints; a substituted font would have to lose two thirds of
+   its coverage to trip it. */
+const MIN_STAGE_INK = 0.001;
+const MAX_STAGE_INK = 0.85;
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -66,15 +99,27 @@ async function main() {
 
   /* Record CSP violations from the moment the document exists. font-src was
      too narrow for the @font-face set the page installs from the asset server,
-     so themed fonts fell back to system ones with nothing reported anywhere. */
-  win.webContents.on('did-start-loading', () => {
-    win.webContents.executeJavaScript(`
-      window.__cspViolations = [];
+     so themed fonts fell back to system ones with nothing reported anywhere.
+
+     Armed twice on purpose: did-start-loading can land before there is a
+     document to listen on, and catching violations raised while parsing means
+     the listener has to be in place early. dom-ready retries it. The flag makes
+     the retry keep the first listener instead of replacing it and the array it
+     has already collected into. Step 4 then asserts the recorder was armed —
+     otherwise a listener that never installed would read as "no violations". */
+  const armCspRecorder = () => win.webContents.executeJavaScript(`
+    (() => {
+      window.__cspViolations = window.__cspViolations || [];
+      if (window.__cspArmed) return true;
+      window.__cspArmed = true;
       document.addEventListener('securitypolicyviolation', (e) => {
         window.__cspViolations.push(e.violatedDirective + ' <- ' + e.blockedURI);
       });
-    `).catch(() => {});
-  });
+      return true;
+    })()
+  `).catch(() => false);
+  win.webContents.on('did-start-loading', armCspRecorder);
+  win.webContents.on('dom-ready', armCspRecorder);
 
   await win.loadURL(`file://${distEntry}`);
   await new Promise((resolve) => setTimeout(resolve, 800));
@@ -104,24 +149,80 @@ async function main() {
   assert(after.includes('For God so loved the world'), 'Live stage:message did not reach the screen');
 
   // 4. Nothing the page asked for was refused by its own policy.
-  const violations = await win.webContents.executeJavaScript('window.__cspViolations || []');
-  assert(violations.length === 0, `CSP blocked ${violations.length}: ${violations.join(', ')}`);
+  const csp = await win.webContents.executeJavaScript(
+    '({ armed: window.__cspArmed === true, violations: window.__cspViolations || [] })',
+  );
+  assert(csp.armed, 'The CSP recorder never installed, so "no violations" would mean nothing was watched');
+  assert(csp.violations.length === 0, `CSP blocked ${csp.violations.length}: ${csp.violations.join(', ')}`);
 
-  // 5. It is not a black rectangle.
-  const image = await win.webContents.capturePage();
+  /* 5. It is drawn — not a black rectangle, and not a white one either.
+     Measured on the stage's own box rather than the window: the stage is a
+     16:9 surface letterboxed inside it, so a window-wide share pads itself
+     with black bars and describes the window instead. The rect is in CSS
+     pixels, which is the unit capturePage takes. One capture serves both the
+     number and the saved screenshot, so the artifact shows what was measured. */
+  const box = await win.webContents.executeJavaScript(`(() => {
+    const stage = document.querySelector('.stage-display');
+    if (!stage) return null;
+    const r = stage.getBoundingClientRect();
+    return { left: r.left, top: r.top, width: r.width, height: r.height };
+  })()`);
+  assert(box && box.width >= 1 && box.height >= 1, 'The stage window painted no stage to measure');
+  const shot = await win.webContents.capturePage({
+    x: Math.round(box.left),
+    y: Math.round(box.top),
+    width: Math.round(box.width),
+    height: Math.round(box.height),
+  });
   const pngPath = path.join(outDir, 'stage.png');
-  fs.writeFileSync(pngPath, image.toPNG());
-  const luma = averageLuma(nativeImage.createFromBuffer(image.toPNG()).resize({ width: 64, height: 64 }).toBitmap());
-  assert(Number.isFinite(luma) && luma > 1, `Stage appears blank; average luma=${luma}`);
+  fs.writeFileSync(pngPath, shot.toPNG());
+  const ink = inkShare(shot.toBitmap());
+  assert(
+    ink >= MIN_STAGE_INK,
+    `Only ${(ink * 100).toFixed(2)}% of the stage is bright text — it mounted but drew no verse`,
+  );
+  assert(
+    ink <= MAX_STAGE_INK,
+    `${(ink * 100).toFixed(0)}% of the stage is bright — that is a filled rectangle, not a stage`,
+  );
 
-  console.log(`Stage display verified: no iframes, ProgramSurface mounted, IPC snapshot + live update rendered, no CSP violations, luma ${luma.toFixed(2)}, screenshot ${pngPath}`);
+  /* 6. The other feed. Step 2 only proved a ProgramSurface was in the tree;
+     what it was handed was the `{}` display:getState stub above, because
+     nothing ever sent a display:update. That left the stage's whole program
+     feed — the reason it shares a component with the projector — unexercised.
+     Program mode is what makes the pane visible; the assertion is scoped to
+     it, since the same verse appears in the confidence zones from step 3. */
+  win.webContents.send('stage:message', { mode: 'program' });
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  win.webContents.send('display:message', { type: 'display:update', state: PROGRAM });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const pane = await win.webContents.executeJavaScript(`(() => {
+    const section = document.querySelector('.stage-display .stage-program');
+    return {
+      present: !!section,
+      visible: !!section && getComputedStyle(section).display !== 'none'
+        && section.getBoundingClientRect().height > 0,
+      hasSurface: !!(section && section.querySelector('.program-surface')),
+      text: section ? section.innerText : '',
+    };
+  })()`);
+  assert(pane.present && pane.hasSurface, 'The program pane lost its ProgramSurface');
+  assert(pane.visible, 'Program mode did not reveal the program pane, so its paint cannot be checked');
+  assert(pane.text.includes('For God so loved the world'), 'A display:update did not reach the stage program pane');
+  assert(pane.text.includes('John 3:16'), 'The program pane dropped the verse reference from the display feed');
+
+  console.log(
+    'Stage display verified: no iframes, ProgramSurface mounted, IPC snapshot + live update rendered, display feed '
+    + `painted in the program pane, no CSP violations, ${(ink * 100).toFixed(2)}% of the stage is verse paint, `
+    + `screenshot ${pngPath}`,
+  );
   win.destroy();
   app.quit();
 }
 
 main().catch((error) => {
   console.error(error);
-  process.exitCode = 1;
-  app.quit();
-  setTimeout(() => process.exit(1), 500);
+  /* app.exit, not quit + a deferred process.exit: quit can tear the process
+     down first, which is how a failed check once reported success. */
+  app.exit(1);
 });

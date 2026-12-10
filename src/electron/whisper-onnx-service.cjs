@@ -22,6 +22,11 @@
 const fs = require('fs');
 const path = require('path');
 
+/* The loaded module is cached per service, not per process: Node caches the
+   import itself, so a second service gets the same object, while a caller that
+   supplies its own importer never hands its stand-in to the next service. */
+const defaultImportTransformers = () => import('@huggingface/transformers');
+
 /**
  * What an operator can pick from.
  *
@@ -44,6 +49,17 @@ const path = require('path');
  * No download sizes here on purpose. The real figures depend on which weight
  * files the runtime picks for the dtype it settles on, and a number printed in
  * the UI that disagrees with the progress bar is worse than no number.
+ *
+ * What is NOT here, and why: Moonshine Streaming Small and Medium.
+ *
+ * Those models are real (moonshine-ai/moonshine-streaming, MIT), but they are
+ * not usable by this runtime. The streaming checkpoints are a five-graph
+ * pipeline — frontend, encoder, adapter, cross_kv, decoder_kv — and
+ * transformers.js has no `moonshine_streaming` implementation to load them:
+ * there is no `onnx-community` export of them, and pointing this catalogue at
+ * the safetensors repo downloads half a gigabyte to fail at the architecture
+ * lookup. Listing them here would be the same empty promise the mlx engine was.
+ * See docs/asr-engines.md for the probe and the decision.
  */
 const MODELS = [
   {
@@ -54,6 +70,8 @@ const MODELS = [
     note: 'The recommended default. Built for live speech with superior accuracy on names and citations.',
     family: 'moonshine',
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'English',
   },
   {
     key: 'moonshine-tiny',
@@ -63,6 +81,8 @@ const MODELS = [
     note: 'Built for live speech — ultra fast response time with a lightweight footprint.',
     family: 'moonshine',
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'English',
   },
   {
     key: 'whisper-tiny-en',
@@ -73,6 +93,8 @@ const MODELS = [
     family: 'whisper',
     multilingual: false,
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'English',
   },
   {
     key: 'whisper-tiny-multi',
@@ -83,6 +105,8 @@ const MODELS = [
     family: 'whisper',
     multilingual: true,
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'multilingual',
   },
   {
     key: 'whisper-base-multi',
@@ -93,6 +117,8 @@ const MODELS = [
     family: 'whisper',
     multilingual: true,
     dtype: 'q8',
+    licence: 'MIT',
+    languages: 'multilingual',
   },
 ];
 
@@ -134,11 +160,188 @@ function findModel(value) {
   return MODELS.find((m) => m.key === value || m.id === value) || null;
 }
 
+/**
+ * The cache repair below exists because of #38.
+ *
+ * A 145 MB download that is interrupted — the app closed mid-model, the machine
+ * slept, antivirus quarantined a file, a cloud-synced folder held it — leaves a
+ * truncated `.onnx` in the cache. transformers.js then treats that file as
+ * present and dies opening it, which on Windows surfaces as `EPERM: operation
+ * not permitted`, and every retry dies the same way. The only way out an
+ * operator could find was uninstalling the app and installing it again.
+ *
+ * So a model is only "downloaded" when its weights are actually there, a model
+ * that is not all there is cleared before the next attempt writes into it, and
+ * a file the attempt could not write is cleared and the load tried once more.
+ * The raw syscall name is translated into something a booth can act on.
+ */
+
+/** Where a model's own files live under the cache. */
+function modelCacheDir(cacheDir, candidate) {
+  return path.join(cacheDir, candidate.id);
+}
+
+/* A weight file smaller than this is a fragment, not a model: every checkpoint
+   in the catalogue has at least one .onnx of tens of megabytes. It is the size
+   of an interrupted write — the file Windows then refuses to open with EPERM. */
+const MIN_WEIGHT_BYTES = 1024 * 1024;
+
+/** Every `.onnx` file under a model's folder that is big enough to be weights. */
+function weightFiles(dir, depth = 0) {
+  if (depth > 3) return [];
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...weightFiles(full, depth + 1));
+    } else if (entry.name.endsWith('.onnx')) {
+      try {
+        if (fs.statSync(full).size >= MIN_WEIGHT_BYTES) found.push(full);
+      } catch (_) {}
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether a model is on disk. Its weights, not its folder: an aborted download
+ * leaves the folder behind with a zero-length or truncated file in it, and
+ * asking only whether the folder exists told the operator it was downloaded,
+ * pointed them at a model that cannot load, and never offered the download
+ * again.
+ */
+function isModelCached(cacheDir, candidate) {
+  return weightFiles(modelCacheDir(cacheDir, candidate)).length > 0;
+}
+
+/* Windows answers a write to a file another process has open with EPERM; a
+   folder it cannot empty adds ENOTEMPTY. */
+const LOCKED_FILE_CODES = new Set(['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY', 'EEXIST']);
+
+function isLockedFileError(err) {
+  return Boolean(err && LOCKED_FILE_CODES.has(err.code));
+}
+
+/** `realpath` that falls back to the resolved path when the file is gone. */
+function realpathOf(target) {
+  try {
+    return fs.realpathSync.native(target);
+  } catch {
+    return target;
+  }
+}
+
+/**
+ * Removes the one file an attempt could not write, when it can be named and it
+ * belongs to this model — a re-download then refetches that file rather than
+ * the whole model. Returns false when nothing could be removed, so the caller
+ * clears the entry instead.
+ */
+function discardBlockedFile(cacheDir, candidate, filePath) {
+  if (!filePath) return false;
+  const dir = path.resolve(modelCacheDir(cacheDir, candidate));
+  const resolved = path.resolve(String(filePath));
+  /* Only ever inside this model's own folder: err.path comes from a library,
+     and a stray path must not delete anything else on the disk. Compared
+     case-insensitively on Windows, where the drive and folder names are, and
+     through the real path on both, because a profile reached through a symlink
+     (/var for /private/var on macOS) spells the same folder two ways. */
+  const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const realDir = realpathOf(dir);
+  const realFile = realpathOf(resolved);
+  const inside = samePath(realDir, realFile)
+    ? false
+    : (realFile + path.sep).startsWith(realDir + path.sep);
+  if (!inside) return false;
+  try {
+    fs.rmSync(resolved, { force: true });
+    return true;
+  } catch (err) {
+    console.warn('[whisper-onnx] Could not remove', resolved, '-', err.message);
+    return false;
+  }
+}
+
+/** Forgets a model's download, so the next attempt fetches it again. */
+function discardModelCache(cacheDir, candidate) {
+  const dir = modelCacheDir(cacheDir, candidate);
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 120 });
+    return true;
+  } catch (err) {
+    console.warn('[whisper-onnx] Could not clear', dir, '-', err.message);
+    return false;
+  }
+}
+
+/**
+ * The operator's version of a load failure.
+ *
+ * "EPERM: operation not permitted, open '…decoder_model_merged_quantized.onnx'"
+ * tells someone in a church booth nothing they can act on. What happened is
+ * that the computer would not let the app write the model file, which in
+ * practice means another copy of the app is still running, or antivirus or a
+ * synced folder is holding it. Say that, say what was cleared, and say that the
+ * download button is enough to retry.
+ */
+function describeModelLoadError(cacheDir, err, candidate) {
+  const detail = (err && err.message) || String(err || 'The model could not be loaded.');
+  if (!isLockedFileError(err)) return detail;
+  const dir = modelCacheDir(cacheDir, candidate);
+  const name = (err && err.path) ? path.basename(String(err.path)) : path.basename(dir);
+  return `This computer would not let Bible Song Pro write ${name} in ${dir}. `
+    + 'Another copy of the app still running, antivirus, or a cloud-synced folder holding that file is the usual cause. '
+    + 'Whatever was left of the download has been cleared — close any other copy of the app and press the download button again.';
+}
+
+/**
+ * One model load, repairing the cache and retrying once (#38).
+ *
+ * `load` is the pipeline call, so this stays testable without a model or a
+ * network: scripts/verify-ai-model-cache.cjs drives it with a loader that fails
+ * the way Windows did.
+ */
+async function loadWithCacheRepair({ cacheDir, model, load, attempts = 3, pauseMs = 250 }) {
+  /* A model that is not all there is started over: writing into the folder of a
+     half-finished download is how the same truncated file gets reused. */
+  if (!isModelCached(cacheDir, model)) discardModelCache(cacheDir, model);
+  let lastError = null;
+  for (let attempt = 1; attempt <= Math.max(1, attempts); attempt += 1) {
+    try {
+      return await load();
+    } catch (err) {
+      if (!isLockedFileError(err)) throw err;
+      lastError = err;
+      /* The lock can be the very file this attempt left open, or antivirus
+         reading it as it lands. On Windows the lock outlives the failure by a
+         moment, so the next attempt is made after a pause, and the file named
+         is cleared first (or the entry, when it cannot be named). */
+      if (!discardBlockedFile(cacheDir, model, err.path)) discardModelCache(cacheDir, model);
+      if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, pauseMs * attempt));
+    }
+  }
+  /* Every attempt was refused. The cache is cleared rather than left with the
+     file that failed: a next launch that reused it would meet the same lock and
+     never download again, which is how #38 came to need a reinstall. */
+  discardModelCache(cacheDir, model);
+  throw lastError;
+}
+
+/* `loadPipeline` is a test seam: scripts/verify-ai-warmup.cjs drives the
+   warm-up, dispose and retry rules with a loader of its own, so they are
+   checked without a 145 MB model or a download. Production never passes it. */
 function createOnnxWhisperService({
   app,
+  loadPipeline,
   /* The device test supplies a stand-in; the app always takes the default. */
-  importTransformers = () => import('@huggingface/transformers'),
-}) {
+  importTransformers = defaultImportTransformers,
+} = {}) {
   let transformers = null;
   const userData = app ? app.getPath('userData') : process.cwd();
   const cacheDir = path.join(userData, 'huggingface-cache');
@@ -148,24 +351,18 @@ function createOnnxWhisperService({
   let lastError = '';
   /** A note about a successful-but-adjusted run. Never an error. */
   let lastNotice = '';
-  /** Why a CUDA request ended on CPU. Kept apart from lastNotice because
-      transcribe() clears that one after every successful call, and this is a
-      property of the loaded session rather than of one utterance. */
+  /* The execution provider the loaded session actually got, and why it is CPU
+     when CUDA was asked for. Kept apart from lastNotice because a successful
+     transcript clears that one, and the reason CUDA is off must survive it. */
+  let activeDevice = 'cpu';
   let deviceNotice = '';
   let model = DEFAULT_MODEL;
   let downloadProgress = 0;
-  /** Which execution provider the loaded pipeline actually got. cpu unless
-      BSP_WHISPER_DEVICE asked for CUDA and the session really came up on it. */
-  let activeDevice = 'cpu';
 
-  /** A model is on disk when its cache folder exists — that is what makes the
+  /** A model is on disk when its weights are — that is what makes the
       difference between "will start instantly" and "needs the internet". */
   function isCached(candidate) {
-    try {
-      return fs.existsSync(path.join(cacheDir, candidate.id));
-    } catch {
-      return false;
-    }
+    return isModelCached(cacheDir, candidate);
   }
 
   function status() {
@@ -180,10 +377,12 @@ function createOnnxWhisperService({
       ready: warmupState === 'ready' && Boolean(pipe),
       warmupState,
       downloadProgress,
-      device: activeDevice,
       cacheDir,
       lastError,
       lastNotice: lastNotice || deviceNotice,
+      /* Which provider is really in use. CUDA is an opt-in request, so the
+         Settings row must show what the session got, not what was asked for. */
+      device: activeDevice,
       backends: ['onnxruntime-node'],
       /* Whether the running model can be told a language at all. The Language
          settings row reads this: offering French to an English-only recogniser
@@ -198,6 +397,8 @@ function createOnnxWhisperService({
         approxSize: m.approxSize,
         family: m.family,
         multilingual: Boolean(m.multilingual),
+        licence: m.licence || '',
+        languages: m.languages || '',
         downloaded: isCached(m),
       })),
     };
@@ -231,22 +432,79 @@ function createOnnxWhisperService({
        from. */
     pipe = null;
     warmupState = 'idle';
-    activeDevice = 'cpu';
     activeWarmupPromise = null;
     downloadProgress = 0;
     lastError = '';
     lastNotice = '';
-    deviceNotice = '';
     return { ok: true, status: status() };
   }
 
+  /** The one place a pipeline is built; tests replace it, production does not. */
+  const loadPipe = loadPipeline || (async () => {
+    const { pipeline } = await loadTransformers();
+    return loadModel(pipeline);
+  });
+
+  /** CUDA is asked for only where this build has its provider: Linux x64. */
+  function wantsCuda() {
+    return process.env.BSP_WHISPER_DEVICE === 'cuda'
+      && process.platform === 'linux'
+      && process.arch === 'x64';
+  }
+
+  /** One attempt at loading the current model, with its progress in the status. */
+  function loadModel(pipeline) {
+    const options = {
+      dtype: model.dtype,
+      progress_callback: (progress) => {
+        if (progress.status === 'progress') {
+          warmupState = 'downloading';
+          downloadProgress = Math.round(progress.progress || 0);
+        } else if (progress.status === 'done') {
+          downloadProgress = 100;
+        }
+      },
+    };
+    if (!wantsCuda()) return pipeline('automatic-speech-recognition', model.id, options);
+    /* The execution provider is picked here and nowhere else: transformers.js
+       derives it from `device`, and its default in Node is ['cpu'], so an
+       installed CUDA provider would otherwise sit unused. */
+    return pipeline('automatic-speech-recognition', model.id, { ...options, device: 'cuda' })
+      .then((loaded) => {
+        activeDevice = 'cuda';
+        deviceNotice = '';
+        return loaded;
+      })
+      .catch((cudaError) => {
+        /* CUDA is a request, never a requirement: the CPU provider ships with
+           onnxruntime-node and always loads. A CUDA session that fails must
+           still leave the operator a recogniser rather than an error that
+           reads as a dead microphone. The weights are already on disk. */
+        activeDevice = 'cpu';
+        deviceNotice = `CUDA was requested but did not load, so this session runs on CPU: ${cudaError.message}`;
+        return pipeline('automatic-speech-recognition', model.id, options);
+      });
+  }
+
+  /**
+   * Loads the model, or answers at once when it is already loaded.
+   *
+   * The single-flight promise is what stops two callers starting two loads.
+   * It has to be cleared from a continuation of the promise that was actually
+   * cached, not from inside the work: a warm pipeline answers without ever
+   * suspending, so the body finished (and cleared the slot) before the
+   * assignment put the resolved promise back into it. That left a permanent
+   * "already warm" answer in the cache — and after dispose(), which empties
+   * the pipeline, every later warm-up reported success over a null pipeline
+   * and every transcription failed with "pipe is not a function".
+   */
   async function warmup(payload = {}) {
     // If a warmup is already in progress, reuse the existing single-flight promise to prevent concurrent stream collisions
     if (activeWarmupPromise) {
       return activeWarmupPromise;
     }
 
-    activeWarmupPromise = (async () => {
+    const run = (async () => {
       try {
         const requested = payload.modelId || payload.modelKey;
         if (requested) {
@@ -257,60 +515,30 @@ function createOnnxWhisperService({
 
         warmupState = 'loading';
         downloadProgress = 0;
+        /* Each load starts from the CPU, so a session that fell back earlier
+           does not leave a stale reason on the row. */
         activeDevice = 'cpu';
         deviceNotice = '';
-        const { pipeline } = await loadTransformers();
-        const options = {
-          dtype: model.dtype,
-          progress_callback: (progress) => {
-            if (progress.status === 'progress') {
-              warmupState = 'downloading';
-              downloadProgress = Math.round(progress.progress || 0);
-            } else if (progress.status === 'done') {
-              downloadProgress = 100;
-            }
-          },
-        };
-
-        /* The execution provider is picked here and nowhere else: transformers.js
-           derives it from `device`, and its default in Node is ['cpu'], so an
-           installed CUDA provider would otherwise sit unused. */
-        const wantsCuda =
-          process.env.BSP_WHISPER_DEVICE === 'cuda' &&
-          process.platform === 'linux' &&
-          process.arch === 'x64';
-
-        try {
-          pipe = await pipeline(
-            'automatic-speech-recognition',
-            model.id,
-            wantsCuda ? { ...options, device: 'cuda' } : options,
-          );
-          if (wantsCuda) activeDevice = 'cuda';
-        } catch (cudaError) {
-          if (!wantsCuda) throw cudaError;
-          /* CUDA is a request, never a requirement: the CPU provider ships with
-             onnxruntime-node and always loads. A CUDA session that fails must
-             still leave the operator a recogniser rather than an error that
-             reads as a dead microphone. The weights are already on disk. */
-          pipe = await pipeline('automatic-speech-recognition', model.id, options);
-          deviceNotice = `CUDA was requested but did not load, so this session runs on CPU: ${cudaError.message}`;
-        }
+        pipe = await loadWithCacheRepair({ cacheDir, model, load: loadPipe });
         warmupState = 'ready';
         downloadProgress = 100;
         lastError = '';
         return { ok: true, warmedUp: true, modelId: model.id, status: status() };
       } catch (err) {
         warmupState = 'error';
-        lastError = err.message;
+        lastError = describeModelLoadError(cacheDir, err, model);
         pipe = null;
-        return { ok: false, error: err.message, status: status() };
-      } finally {
-        activeWarmupPromise = null;
+        return { ok: false, error: lastError, status: status() };
       }
     })();
 
-    return activeWarmupPromise;
+    activeWarmupPromise = run;
+    /* Only while it is still the cached one: a dispose or a model switch may
+       have started something newer, and that one owns the slot now. */
+    run.finally(() => {
+      if (activeWarmupPromise === run) activeWarmupPromise = null;
+    }).catch(() => {});
+    return run;
   }
 
   async function transcribe(payload = {}) {
@@ -394,9 +622,11 @@ function createOnnxWhisperService({
     try {
       pipe = null;
       warmupState = 'idle';
-      activeDevice = 'cpu';
-      deviceNotice = '';
       downloadProgress = 0;
+      /* A warm-up in flight now belongs to a model that is no longer loaded.
+         Leaving it cached would make the next warm-up answer "already warm"
+         over an empty pipeline. */
+      activeWarmupPromise = null;
       return { ok: true, status: status() };
     } catch (err) {
       return { ok: false, error: err.message, status: status() };
@@ -406,4 +636,16 @@ function createOnnxWhisperService({
   return { status, warmup, transcribe, dispose, setModel, models: MODELS };
 }
 
-module.exports = { createOnnxWhisperService, LOCAL_MODELS: MODELS, SUPPORTED_LANGUAGES, generationOptions };
+module.exports = {
+  createOnnxWhisperService,
+  MIN_WEIGHT_BYTES,
+  LOCAL_MODELS: MODELS,
+  SUPPORTED_LANGUAGES,
+  generationOptions,
+  modelCacheDir,
+  isModelCached,
+  discardModelCache,
+  isLockedFileError,
+  describeModelLoadError,
+  loadWithCacheRepair,
+};

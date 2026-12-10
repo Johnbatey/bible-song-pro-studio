@@ -1,4 +1,4 @@
-const { createClient, LiveTranscriptionEvents } = require('@deepgram/sdk');
+const { createClient: sdkCreateClient, LiveTranscriptionEvents } = require('@deepgram/sdk');
 
 const SAMPLE_RATE = 16000;
 const MAX_RECONNECT_ATTEMPTS = 6;
@@ -16,7 +16,10 @@ const BACKOFF_MAX_MS = 10000;
  * distinguishable from "nobody is speaking". So we track handshake failures separately
  * from drops, and watch for audio going out with nothing coming back.
  */
-function createDeepgramService({ emit }) {
+/* `createClient` is a test seam: scripts/verify-deepgram-connection.cjs opens
+   sockets it can drive by hand, so the rules below are checked without a
+   network or an API key. Production never passes it. */
+function createDeepgramService({ emit, createClient = sdkCreateClient }) {
   let connection = null;
   let running = false;
   let closingIntentionally = false;
@@ -145,11 +148,12 @@ function createDeepgramService({ emit }) {
     try {
       setState('connecting');
       generation += 1;
+      const myGeneration = generation;
       if (connectTimer) clearTimeout(connectTimer);
       connectTimer = setTimeout(() => failAttempt('handshake timed out'), HANDSHAKE_TIMEOUT_MS);
 
       const client = createClient(apiKey);
-      connection = client.listen.live({
+      const conn = client.listen.live({
         model: model || 'nova-2',
         language: language || 'en',
         encoding: 'linear16',
@@ -178,7 +182,16 @@ function createDeepgramService({ emit }) {
         ],
       });
 
-      connection.on(LiveTranscriptionEvents.Open, () => {
+      connection = conn;
+      /* A socket that has been replaced — by a stop and start, or by a
+         reconnect — can still raise Open, Error, Close or transcripts. Acting
+         on those would let a dead socket drive the live one: its Close used to
+         null the current connection and schedule a second reconnect, after
+         which audio was sent to nothing while the state still said "live". */
+      const isCurrent = () => myGeneration === generation && connection === conn;
+
+      conn.on(LiveTranscriptionEvents.Open, () => {
+        if (!isCurrent()) return;
         if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
         everConnected = true;
         reconnectAttempts = 0;
@@ -195,7 +208,7 @@ function createDeepgramService({ emit }) {
           pendingAudioQueue = [];
           for (const buf of queue) {
             try {
-              connection.send(buf);
+              conn.send(buf);
               bytesSent += buf.length;
               bytesSinceLastResult += buf.length;
             } catch (_) {}
@@ -203,7 +216,8 @@ function createDeepgramService({ emit }) {
         }
       });
 
-      connection.on(LiveTranscriptionEvents.Transcript, (data) => {
+      conn.on(LiveTranscriptionEvents.Transcript, (data) => {
+        if (!isCurrent()) return;
         const alt = data?.channel?.alternatives?.[0];
         const text = alt?.transcript || '';
         lastResultAt = Date.now();
@@ -218,22 +232,26 @@ function createDeepgramService({ emit }) {
         });
       });
 
-      connection.on(LiveTranscriptionEvents.UtteranceEnd, () => {
+      conn.on(LiveTranscriptionEvents.UtteranceEnd, () => {
+        if (!isCurrent()) return;
         emit?.({ type: 'utterance-end' });
       });
 
-      connection.on(LiveTranscriptionEvents.Metadata, () => {
+      conn.on(LiveTranscriptionEvents.Metadata, () => {
+        if (!isCurrent()) return;
         lastResultAt = Date.now();
         bytesSinceLastResult = 0;
       });
 
-      connection.on(LiveTranscriptionEvents.Error, (err) => {
+      conn.on(LiveTranscriptionEvents.Error, (err) => {
+        if (!isCurrent()) return;
         lastError = err?.message || String(err);
         emit?.({ type: 'error', error: lastError });
         if (running && !closingIntentionally) failAttempt(lastError);
       });
 
-      connection.on(LiveTranscriptionEvents.Close, (event) => {
+      conn.on(LiveTranscriptionEvents.Close, (event) => {
+        if (!isCurrent()) return;
         connection = null;
         pendingAudioQueue = [];
         if (closingIntentionally || !running) { setState('idle'); return; }
@@ -300,6 +318,10 @@ function createDeepgramService({ emit }) {
   function stop(opts = {}) {
     closingIntentionally = true;
     running = false;
+    /* Supersede what we are closing, so a late word from it is stale before it
+       arrives rather than only after the next connection is up. */
+    generation += 1;
+    settledGeneration = generation;
     pendingAudioQueue = [];
     clearTimers();
     if (connection) {

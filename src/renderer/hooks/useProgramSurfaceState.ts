@@ -34,6 +34,9 @@ export function useProgramSurfaceState(): ProgramSurfaceState {
   const blackout = useAppStore((s) => s.display.blackout);
   const showStandbyBrand = useAppStore((s) => s.showStandbyBrand);
   const standbyMedia = useAppStore((s) => s.standbyMedia);
+  /* The logo screen holds what is on air: the Program pane has to show the
+     hold too, or it would claim the room is seeing a scene it is not. */
+  const logoActive = useAppStore((s) => s.logoActive);
   /* Only when the transport is pointed here — a surface handed someone else's
      transport would answer play and seek meant for a different clip. */
   const videoTransport = useAppStore((s) =>
@@ -45,13 +48,13 @@ export function useProgramSurfaceState(): ProgramSurfaceState {
   return useMemo(
     () => ({
       scene, outputMode, theme, activeAlert, transcription, videoTransport,
-      blackout, showStandbyBrand, standbyMedia,
+      blackout, showStandbyBrand, standbyMedia, logoActive,
       fxAnimation: fxSettings,
       animateBackground: fxSettings?.animateBackground,
       /* Read here as well as in App's sendState, or the operator's own panes
          loop a clip the audience window has stopped looping. */
       bgVideoLoop: resolveBgVideoLoop(scene?.background, theme),
     }),
-    [scene, outputMode, theme, activeAlert, transcription, videoTransport, blackout, showStandbyBrand, standbyMedia, fxSettings],
+    [scene, outputMode, theme, activeAlert, transcription, videoTransport, blackout, showStandbyBrand, standbyMedia, logoActive, fxSettings],
   );
 }

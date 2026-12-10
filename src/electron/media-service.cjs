@@ -96,6 +96,10 @@ function createMediaService({ app }) {
   const userData = app ? app.getPath('userData') : process.cwd();
   const mediaDir = path.join(userData, 'media');
   const indexPath = path.join(mediaDir, 'index.json');
+  /* Folders live beside the index rather than inside it: an index.json written
+     by an older build is a bare array, and rewriting that file's shape would
+     make every earlier library unreadable to roll back to. */
+  const foldersPath = path.join(mediaDir, 'folders.json');
 
   function ensureDir() {
     if (!fs.existsSync(mediaDir)) fs.mkdirSync(mediaDir, { recursive: true });
@@ -116,6 +120,23 @@ function createMediaService({ app }) {
     const tmp = indexPath + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(items, null, 2), 'utf8');
     fs.renameSync(tmp, indexPath);
+  }
+
+  function readFolders() {
+    try {
+      if (!fs.existsSync(foldersPath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(foldersPath, 'utf8'));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeFolders(folders) {
+    ensureDir();
+    const tmp = foldersPath + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(folders, null, 2), 'utf8');
+    fs.renameSync(tmp, foldersPath);
   }
 
   /** The path an entry actually plays from: its own location, or a legacy copy. */
@@ -140,7 +161,7 @@ function createMediaService({ app }) {
       ...item,
       missing: locate(item) === null,
     }));
-    return { ok: true, items };
+    return { ok: true, items, folders: readFolders() };
   }
 
   /**
@@ -196,9 +217,12 @@ function createMediaService({ app }) {
     return { ok: true, item: { ...item, missing: false } };
   }
 
-  function importPaths(paths) {
+  function importPaths(paths, folderId) {
     ensureDir();
     const items = readIndex();
+    /* An import lands in the folder the operator is looking at, so filing is a
+       side effect of importing rather than a second step nobody remembers. */
+    const into = folderId && readFolders().some((folder) => folder.id === folderId) ? folderId : null;
     const added = [];
     const errors = [];
 
@@ -238,6 +262,7 @@ function createMediaService({ app }) {
           type: kind,
           size: stat.size,
           addedAt: Date.now(),
+          ...(into ? { folderId: into } : {}),
         };
         item.url = '/media/' + item.id;
         items.push(item);
@@ -317,6 +342,80 @@ function createMediaService({ app }) {
     return { ok: true, item: target };
   }
 
+  /* ── Folders ───────────────────────────────────────────────────────────
+   * A bin in the library's sidebar. It is a label on entries, not a directory
+   * on disk: the library points at the operator's own files and never moves
+   * them, so a folder here must not either. Removing one therefore returns its
+   * media to the unfiled list rather than deleting anything.
+   * ─────────────────────────────────────────────────────────────────────── */
+  function cleanFolderName(name) {
+    const clean = String(name || '').trim().replace(/\s+/g, ' ');
+    if (!clean) return { error: 'Give the folder a name' };
+    if (clean.length > 60) return { error: 'That name is too long — 60 characters is plenty' };
+    return { clean };
+  }
+
+  function createFolder(name) {
+    const named = cleanFolderName(name);
+    if (named.error) return { ok: false, error: named.error };
+    const folders = readFolders();
+    if (folders.some((folder) => folder.name.toLowerCase() === named.clean.toLowerCase())) {
+      return { ok: false, error: `There is already a folder called "${named.clean}"` };
+    }
+    const folder = { id: crypto.randomUUID(), name: named.clean, createdAt: Date.now() };
+    folders.push(folder);
+    writeFolders(folders);
+    return { ok: true, folder };
+  }
+
+  function renameFolder(id, name) {
+    const named = cleanFolderName(name);
+    if (named.error) return { ok: false, error: named.error };
+    const folders = readFolders();
+    const target = folders.find((folder) => folder.id === id);
+    if (!target) return { ok: false, error: 'Not found' };
+    if (folders.some((folder) => folder.id !== id && folder.name.toLowerCase() === named.clean.toLowerCase())) {
+      return { ok: false, error: `There is already a folder called "${named.clean}"` };
+    }
+    target.name = named.clean;
+    writeFolders(folders);
+    return { ok: true, folder: target };
+  }
+
+  function deleteFolder(id) {
+    const folders = readFolders();
+    if (!folders.some((folder) => folder.id === id)) return { ok: false, error: 'Not found' };
+    /* The entries are unfiled *before* the folder record goes. The two files
+       cannot be written as one, and a crash between them must not leave
+       folderIds pointing at a bin that no longer exists — that would be media
+       that is in the library and in no view. */
+    const items = readIndex();
+    let freed = 0;
+    items.forEach((item) => {
+      if (item.folderId !== id) return;
+      delete item.folderId;
+      freed += 1;
+    });
+    if (freed > 0) writeIndex(items);
+    writeFolders(folders.filter((folder) => folder.id !== id));
+    return { ok: true, freed };
+  }
+
+  /** File an entry, or return it to the unfiled list with `null`. */
+  function moveItem(id, folderId) {
+    const items = readIndex();
+    const target = items.find((item) => item.id === id);
+    if (!target) return { ok: false, error: 'Not found' };
+    const wanted = folderId ? String(folderId) : null;
+    if (wanted && !readFolders().some((folder) => folder.id === wanted)) {
+      return { ok: false, error: 'That folder is gone' };
+    }
+    if (wanted) target.folderId = wanted;
+    else delete target.folderId;
+    writeIndex(items);
+    return { ok: true, item: { ...target, missing: locate(target) === null } };
+  }
+
   /**
    * Resolves a /media/<key> request to an on-disk path.
    *
@@ -340,13 +439,19 @@ function createMediaService({ app }) {
   }
 
   function clearAll() {
-    try {
-      if (fs.existsSync(indexPath)) fs.unlinkSync(indexPath);
-    } catch (_) {}
+    for (const file of [indexPath, foldersPath]) {
+      try {
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+      } catch (_) {}
+    }
     return { ok: true };
   }
 
-  return { list, importPaths, importOptimizedImage, relink, remove, rename, resolve, clearAll, mediaDir, IMAGE_EXTS, VIDEO_EXTS };
+  return {
+    list, importPaths, importOptimizedImage, relink, remove, rename, resolve, clearAll,
+    createFolder, renameFolder, deleteFolder, moveItem,
+    mediaDir, IMAGE_EXTS, VIDEO_EXTS,
+  };
 }
 
 module.exports = { createMediaService, IMAGE_EXTS, VIDEO_EXTS };

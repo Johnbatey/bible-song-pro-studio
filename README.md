@@ -44,21 +44,26 @@ One operator machine drives an audience projector, an on-stage confidence monito
 - **Native NDI Output**: Stream program surfaces directly to OBS Studio, vMix, and hardware vision mixers.
 - **Remote Web Console**: Web-based mobile and tablet remote control for worship leaders and pastors.
 
-### 🔄 7. In-App Automatic Updates & Maintenance
-- **Automatic Release Check**: Instant in-app update notifications when a new release is published.
+### 💬 7. Crew Chat — Desk Inbox & Phone Messages
+- **Crew Inbox on the Desk**: The media team's thread as a dock panel or a floating card, with Copy for the clipboard and To Announce to load a note straight into the Announce editor.
+- **Messages on the Phone**: The same thread on the web remote — replies, edits and attachments, plus voice notes scrubbed in their own bubble.
+
+### 🔄 8. In-App Automatic Updates & Maintenance
+- **Automatic Release Check**: Instant in-app update notifications when a new release is published, and a two-hour background check.
+- **Install From the App**: Downloads and restarts into the new version on Windows and AppImage; an unsigned Mac build gets the DMG in Downloads. Windows updates download only what changed.
 - **Complete Factory Reset**: One-click library, user Bibles, and settings wipe for clean maintenance.
 
 ---
 
 ## 📦 Downloads & Releases
 
-Official v3.4.0 production installers are available on the [GitHub Releases Page](https://github.com/Johnbatey/bible-song-pro-studio/releases/tag/v3.4.0):
+Official v3.5.1 production installers are available on the [GitHub Releases Page](https://github.com/Johnbatey/bible-song-pro-studio/releases/tag/v3.5.1):
 
-- **Mac (Apple Silicon M1/M2/M3/M4)**: `Bible.Song.Pro.Studio-3.4.0-mac-arm64.dmg` (or `.zip`)
-- **Mac (Intel x64)**: `Bible.Song.Pro.Studio-3.4.0-mac-x64.dmg` (or `.zip`)
-- **Windows (Setup Wizard Installer)**: `Bible.Song.Pro.Studio-3.4.0-win-x64.exe`
-- **Linux (AppImage)**: `Bible.Song.Pro.Studio-3.4.0-linux-x86_64.AppImage`
-- **Linux (Debian/Ubuntu)**: `Bible.Song.Pro.Studio-3.4.0-linux-amd64.deb`
+- **Mac (Apple Silicon M1/M2/M3/M4)**: `Bible-Song-Pro-Studio-3.5.1-mac-arm64.dmg`
+- **Mac (Intel x64)**: `Bible-Song-Pro-Studio-3.5.1-mac-x64.dmg`
+- **Windows (Setup Wizard Installer)**: `Bible-Song-Pro-Studio-3.5.1-win-x64.exe`
+- **Linux (AppImage)**: `Bible-Song-Pro-Studio-3.5.1-linux-x86_64.AppImage`
+- **Linux (Debian/Ubuntu)**: `Bible-Song-Pro-Studio-3.5.1-linux-amd64.deb`
 
 ---
 

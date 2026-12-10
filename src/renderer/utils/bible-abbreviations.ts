@@ -383,6 +383,19 @@ export function shortenBibleVersionName(name: string): string {
   // If already an uppercase acronym like "NLT", "KJV", "ESV", "NASB"
   if (/^[A-Z0-9]{2,6}$/.test(withoutParenYear)) return withoutParenYear;
 
+  /* Files in the wild name the version inside a longer title ("English KJV",
+     "Ewe 2014 ...", "Twi DC ..."), which the whole-name match cannot see, so the
+     initials fallback labelled every English import "EN" — three translations,
+     one button. A version named anywhere in the title, or the short all-caps
+     token these files use for it, is the label an operator recognizes. */
+  const titleWords = trimmed.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const knownVersion = titleWords
+    .map((word) => BIBLE_VERSION_MAP[word.toLowerCase()])
+    .find(Boolean);
+  if (knownVersion) return knownVersion;
+  const acronymToken = titleWords.find((word) => /^[A-Z][A-Z0-9]{1,5}$/.test(word));
+  if (acronymToken) return acronymToken;
+
   // Split PascalCase, camelCase, words, underscores, or digits
   const splitWords = withoutParenYear
     .replace(/([a-z])([A-Z])/g, '$1 $2')

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../stores/appStore';
-import type { BibleBook, BibleSearchResult, BibleVerse, BibleVersion, Scene, WordStudyEntry } from '../types';
+import type { BibleBook, BibleReference, BibleSearchResult, BibleVerse, BibleVersion, Scene, WordStudyEntry } from '../types';
 import { WordStudyCard } from './WordStudyCard';
 import { annotateTextWithStrongsSync } from '../services/lexicon-annotator';
 import { type, fontWeight, numeric } from '../styles/type';
@@ -14,6 +14,31 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
+/* Default import, then read the names off it: the dev server serves this
+   CommonJS file with a default export only, so a named import boots a blank
+   page. */
+import dualVerse from '../../shared/dual-verse.cjs';
+const { secondaryVerseNumber, secondaryMissing, SECONDARY_MISSING_NOTICE } = dualVerse;
+
+/** The service owns the reference grammar, so the panel asks it what the box
+    holds rather than carrying a second one; a missing bridge or a failed call
+    is simply "not a reference". */
+async function parseViaService(query: string, versionId: string) {
+  try {
+    return (await window.BSP?.bible?.parseReference?.({ query, versionId })) ?? null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Where a reference starts and stops, whichever order it names its verses, and
+    whether it is a passage — a verse or chapter range — rather than one place.
+    An unnamed verse end comes back as 999, so only a named range spans. */
+function referenceBounds(ref: BibleReference) {
+  const start = Math.min(ref.verseStart, ref.verseEnd);
+  const end = Math.max(ref.verseStart, ref.verseEnd);
+  return { start, end, spans: ref.chapterEnd > ref.chapter || (ref.verseGiven && end > start) };
+}
 
 const FALLBACK_BOOKS = ['Genesis', 'Exodus', 'Psalms', 'Isaiah', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', 'Revelation'];
 
@@ -29,22 +54,73 @@ const FALLBACK_VERSIONS: BibleVersion[] = [
   { id: 'RV1909', name: 'Reina-Valera 1909', abbreviation: 'RVR', language: 'es', books: [] },
 ];
 
+/** The fast-version bar has five slots — the number it has always had. The
+    operator fills them; an unset key means "not chosen yet", which shows the
+    first five installed so a fresh profile looks exactly as it did before. */
+const PIN_STORAGE_KEY = 'bsp_biblePinnedVersions';
+const PIN_SLOTS = 5;
+
+function readPinnedVersions(): string[] | null {
+  try {
+    const raw = localStorage.getItem(PIN_STORAGE_KEY);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    return parsed.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, PIN_SLOTS);
+  } catch (_) {
+    return null;
+  }
+}
+
+function storePinnedVersions(ids: string[]) {
+  try {
+    localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify(ids.slice(0, PIN_SLOTS)));
+  } catch (_) { /* a full quota is not a reason to stop switching translations */ }
+}
+
+/**
+ * Where the dock was left: translation, book and chapter.
+ *
+ * The panel is created from scratch in a window of its own when it is popped
+ * out — and again when it is closed and reopened — so without this it opened
+ * on Genesis 1 KJV and the operator lost the passage they were reading. It is
+ * the same file both windows read, so both open on the same place.
+ */
+const POSITION_STORAGE_KEY = 'bsp_biblePosition';
+
+type BiblePosition = { version: string; book: string; chapter: number };
+
+function readBiblePosition(): Partial<BiblePosition> {
+  try {
+    const raw = localStorage.getItem(POSITION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const version = typeof parsed.version === 'string' && parsed.version ? parsed.version : undefined;
+    const book = typeof parsed.book === 'string' && parsed.book ? parsed.book : undefined;
+    const chapter = Number(parsed.chapter);
+    return {
+      ...(version ? { version } : {}),
+      ...(book ? { book } : {}),
+      ...(Number.isFinite(chapter) && chapter >= 1 ? { chapter: Math.floor(chapter) } : {}),
+    };
+  } catch (_) {
+    return {};
+  }
+}
+
+function storeBiblePosition(position: BiblePosition) {
+  try {
+    localStorage.setItem(POSITION_STORAGE_KEY, JSON.stringify(position));
+  } catch (_) { /* a full quota is not a reason to move the dock */ }
+}
+
 function normalizeSearchText(value: string) {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-function normalizeReferenceQuery(value: string) {
-  return normalizeSearchText(value)
-    .replace(/^([1-3])(?=\p{L})/u, '$1 ')
-    .replace(/^(.+?\s+\d+)\s+(\d+(?:\s*[-–]\s*\d+)?)$/u, '$1:$2')
-    .replace(/\b(chapters?|chap|ch)\s+(\d+)\b/gi, '$2')
-    .replace(/\b(verses?|vs?|v)\s+(\d+(?:\s*[-–]\s*\d+)?)\b/gi, ':$2')
-    .replace(/\s*:\s*/g, ':')
-    .replace(/\s*[-–]\s*/g, '-');
 }
 
 function toSuperscript(num: number): string {
@@ -168,60 +244,114 @@ const BOOK_ALIASES: Record<string, string> = {
   rev: 'Revelation', re: 'Revelation', revelations: 'Revelation',
 };
 
-function parseReferenceQuery(query: string, books: BibleBook[]) {
-  const normalized = normalizeReferenceQuery(query);
-  const match = normalized.match(/^(.+?)\s+(\d+)(?::(\d*)(?:\s*[-–]\s*(\d+))?)?$/u);
-  if (!match) return null;
+/* The 66 books in canon order. Scripture files list books in this order, so
+   when a translation prints the names in another language ("Ecclésiaste",
+   "Eclesiastés") a typed English abbreviation still finds the right book by
+   position — name lookup alone resolves to nothing there. */
+const CANONICAL_BOOK_ORDER = [
+  'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth',
+  '1 Samuel', '2 Samuel', '1 Kings', '2 Kings', '1 Chronicles', '2 Chronicles', 'Ezra',
+  'Nehemiah', 'Esther', 'Job', 'Psalms', 'Proverbs', 'Ecclesiastes', 'Song of Solomon',
+  'Isaiah', 'Jeremiah', 'Lamentations', 'Ezekiel', 'Daniel', 'Hosea', 'Joel', 'Amos',
+  'Obadiah', 'Jonah', 'Micah', 'Nahum', 'Habakkuk', 'Zephaniah', 'Haggai', 'Zechariah',
+  'Malachi', 'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', '1 Corinthians',
+  '2 Corinthians', 'Galatians', 'Ephesians', 'Philippians', 'Colossians', '1 Thessalonians',
+  '2 Thessalonians', '1 Timothy', '2 Timothy', 'Titus', 'Philemon', 'Hebrews', 'James',
+  '1 Peter', '2 Peter', '1 John', '2 John', '3 John', 'Jude', 'Revelation',
+];
 
-  const rawBook = match[1].trim().toLowerCase();
-  const chapterNum = Number(match[2]);
-  if (isNaN(chapterNum) || chapterNum <= 0) return null;
+/** One key shape for "ecc" and "Eccl." and "1 The" — folding and stripping
+    punctuation so a typed abbreviation compares to a book name directly. */
+function foldBookKey(value: string) {
+  return normalizeSearchText(value).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
 
-  const verseStr = match[3]?.trim();
-  const verseNum = verseStr && !isNaN(Number(verseStr)) && Number(verseStr) > 0 ? Number(verseStr) : null;
-  const endVerseStr = match[4]?.trim();
-  const endVerseNum = endVerseStr && !isNaN(Number(endVerseStr)) && Number(endVerseStr) > 0 ? Number(endVerseStr) : null;
+const FOLDED_BOOK_ALIASES = new Map<string, string>();
+for (const [alias, book] of Object.entries(BOOK_ALIASES)) {
+  const key = foldBookKey(alias);
+  if (key && !FOLDED_BOOK_ALIASES.has(key)) FOLDED_BOOK_ALIASES.set(key, book);
+}
 
-  const aliasMatch = BOOK_ALIASES[rawBook] || BOOK_ALIASES[rawBook.replace(/\s+/g, '')];
+/** What the operator sees for a translation: its abbreviation, not the id.
+    An imported plugin shares its text with the bundled translation and only the
+    id differs, so "KJV_EWB" on the projector would be an internal name read out
+    to the congregation. */
+function versionLabelFor(id: string | undefined, versions: BibleVersion[]) {
+  if (!id) return '';
+  return versions.find((v) => v.id === id)?.abbreviation || id;
+}
 
-  let matchedBookName = '';
-  if (aliasMatch) {
-    const foundInBooks = books.find((b) => b.name.toLowerCase() === aliasMatch.toLowerCase());
-    if (foundInBooks) {
-      matchedBookName = foundInBooks.name;
-    } else {
-      const canonicalIdx = FALLBACK_BOOKS.findIndex((fb) => fb.toLowerCase() === aliasMatch.toLowerCase());
-      if (canonicalIdx !== -1 && books[canonicalIdx]) {
-        matchedBookName = books[canonicalIdx].name;
-      }
-    }
+function resolveBookName(canonical: string, books: BibleBook[]) {
+  const exact = books.find((b) => foldBookKey(b.name) === foldBookKey(canonical));
+  if (exact) return exact.name;
+  if (books.length < 66) return null;
+  const index = CANONICAL_BOOK_ORDER.indexOf(canonical);
+  return index >= 0 ? books[index]?.name || null : null;
+}
+
+/**
+ * Completes the book name the operator is part-way through typing, the way
+ * EasyWorship finishes "1 The" as "1 Thessalonians": an exact abbreviation or
+ * an unambiguous beginning. "Ecc" → "Ecclesiastes"; "e" stays as typed,
+ * because Exodus, Ezra, Esther, Job… are all still in play.
+ */
+function completeBookName(input: string, books: BibleBook[]): string | null {
+  const typed = foldBookKey(input);
+  /* An optional leading book number, then letters only — a chapter number
+     makes this a reference, not a book name. Three letters before anything
+     happens: "am", "he", "is" are words as often as they are books, and this
+     box also searches the text. */
+  if (!/^[1-3]?[a-z]{3,}$/.test(typed)) return null;
+
+  const exactAlias = FOLDED_BOOK_ALIASES.get(typed);
+  if (exactAlias) {
+    const resolved = resolveBookName(exactAlias, books);
+    if (resolved) return resolved;
   }
 
-  if (!matchedBookName) {
-    const candidateLower = normalizeSearchText(rawBook).toLowerCase();
-    const candidateCompact = candidateLower.replace(/\s+/g, '');
+  const matches = new Set<string>();
+  books.forEach((book) => {
+    if (foldBookKey(book.name).startsWith(typed)) matches.add(book.name);
+  });
+  FOLDED_BOOK_ALIASES.forEach((canonical, alias) => {
+    if (!alias.startsWith(typed)) return;
+    const resolved = resolveBookName(canonical, books);
+    if (resolved) matches.add(resolved);
+  });
 
-    const found = books.find((b) => {
-      const name = normalizeSearchText(b.name).toLowerCase();
-      const compactName = name.replace(/\s+/g, '');
-      return name === candidateLower || compactName === candidateCompact;
-    }) || books.find((b) => {
-      const name = normalizeSearchText(b.name).toLowerCase();
-      const compactName = name.replace(/\s+/g, '');
-      return name.startsWith(candidateLower) || compactName.startsWith(candidateCompact);
-    });
+  return matches.size === 1 ? [...matches][0] : null;
+}
 
-    if (found) matchedBookName = found.name;
-  }
+/**
+ * The books a part-typed name could still become, in canon order — what the
+ * picker lists when "jo" or "1 " fits several. Empty once one book is left:
+ * that one gets the faint completion instead.
+ */
+function bookMatches(input: string, books: BibleBook[]): string[] {
+  const typed = foldBookKey(input);
+  /* A book still being typed: an optional leading book number, then letters. */
+  if (!typed || !/^[1-3]?[a-z]*$/.test(typed)) return [];
+  if (completeBookName(input, books)) return [];
 
-  if (!matchedBookName) return null;
+  const matches = books
+    .filter((book) => foldBookKey(book.name).startsWith(typed))
+    .map((book) => book.name);
+  /* An abbreviation can name a book whose translated name does not share the
+     letters at all, so the aliases are asked too. */
+  FOLDED_BOOK_ALIASES.forEach((canonical, alias) => {
+    if (!alias.startsWith(typed)) return;
+    const resolved = resolveBookName(canonical, books);
+    if (resolved && !matches.includes(resolved)) matches.push(resolved);
+  });
+  return matches.slice(0, 8);
+}
 
-  return {
-    bookName: matchedBookName,
-    chapter: chapterNum,
-    verse: verseNum,
-    endVerse: endVerseNum,
-  };
+/** The letters the app would add after the caret — the faint preview that
+    shows which book is about to be completed. A trailing space has already
+    ended the word, so there is nothing left to preview. */
+function bookCompletionSuffix(input: string, books: BibleBook[]) {
+  const book = completeBookName(input, books);
+  return book && input === input.trimEnd() ? book.slice(input.length) : '';
 }
 
 interface AnnotatedVerseTextProps {
@@ -333,6 +463,8 @@ export function BiblePanel() {
   const setBibleOutputMode = useAppStore((s) => s.setBibleOutputMode);
   const operatingMode = useAppStore((s) => s.display.mode);
   const activeTheme = useAppStore((s) => s.activeTheme);
+  const currentBibleVersion = useAppStore((s) => s.currentBibleVersion);
+  const setCurrentBibleVersion = useAppStore((s) => s.setCurrentBibleVersion);
   const updateTheme = useAppStore((s) => s.updateTheme);
   const isThemeFsLtLinked = useAppStore((s) => s.isThemeFsLtLinked);
   const toggleThemeFsLtLinked = useAppStore((s) => s.toggleThemeFsLtLinked);
@@ -350,20 +482,44 @@ export function BiblePanel() {
 
   const [versions, setVersions] = useState<BibleVersion[]>([]);
   const [books, setBooks] = useState<BibleBook[]>([]);
-  const [selectedVersion, setSelectedVersion] = useState('KJV');
+  /* The store's shared choice first, then where this dock was left, then the
+     shipped default — so "Follow Bible" in Live follows the translation the
+     operator picked here, in either window. */
+  const [selectedVersion, setSelectedVersion] = useState(
+    () => currentBibleVersion?.id || readBiblePosition().version || 'KJV',
+  );
   const [secondaryVersion, setSecondaryVersion] = useState('ASV');
   const [dualVersion, setDualVersion] = useState(false);
+  /* True when the second translation has no verse for the one on show. */
+  const [secondaryNotice, setSecondaryNotice] = useState(false);
   const [dualLayout, setDualLayout] = useState<'vertical' | 'horizontal'>(activeTheme?.bibleOptions?.dualLayout || 'vertical');
   const [showManageTranslations, setShowManageTranslations] = useState(false);
+  /** Which of the five fast-version slots the operator wants, in their order. */
+  const [pinnedVersionIds, setPinnedVersionIds] = useState<string[] | null>(readPinnedVersions);
+  const [isPinEditorOpen, setIsPinEditorOpen] = useState(false);
+  const pinButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [editingVersionId, setEditingVersionId] = useState<string | null>(null);
+  const [editVersionName, setEditVersionName] = useState('');
+  const [editVersionAbbreviation, setEditVersionAbbreviation] = useState('');
+  const [savingVersionLabel, setSavingVersionLabel] = useState(false);
 
   useEffect(() => {
     if (activeTheme?.bibleOptions?.dualLayout) {
       setDualLayout(activeTheme.bibleOptions.dualLayout);
     }
   }, [activeTheme?.bibleOptions?.dualLayout]);
-  const [selectedBook, setSelectedBook] = useState('Genesis');
-  const [chapter, setChapter] = useState(1);
+  const [selectedBook, setSelectedBook] = useState(() => readBiblePosition().book || 'Genesis');
+  const [chapter, setChapter] = useState(() => readBiblePosition().chapter || 1);
   const [query, setQuery] = useState('');
+  /** Picker state for a part-typed book: which row is highlighted, which
+      query the operator dismissed it with, and where it sits on screen. */
+  const [bookPick, setBookPick] = useState(0);
+  const [bookPickDismissed, setBookPickDismissed] = useState<string | null>(null);
+  const [bookPickRect, setBookPickRect] = useState<{ left: number; bottom: number; width: number } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  /** Where the caret belongs once the completion's value has rendered. Applied
+      only while the box still holds that value, so a later keystroke wins. */
+  const pendingCaretRef = useRef<{ value: string; caret: number } | null>(null);
   const [mode, setMode] = useState<'text' | 'buttons'>('buttons');
   const [results, setResults] = useState<BibleSearchResult[]>([]);
   const [chapterVerses, setChapterVerses] = useState<BibleVerse[]>([]);
@@ -376,6 +532,8 @@ export function BiblePanel() {
   const [enableHoverLookup, setEnableHoverLookup] = useState(true);
   const [hoveredStrongs, setHoveredStrongs] = useState<{ entry: WordStudyEntry; x: number; y: number; verse?: BibleVerse } | null>(null);
   const [pinnedStrongs, setPinnedStrongs] = useState<{ entry: WordStudyEntry; x: number; y: number; verse?: BibleVerse } | null>(null);
+  const strongsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [strongsPopoverPos, setStrongsPopoverPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const [importing, setImporting] = useState(false);
   const [pendingOverwrite, setPendingOverwrite] = useState<{
     versionId: string;
@@ -390,6 +548,15 @@ export function BiblePanel() {
   const bgPickerRef = useRef<HTMLButtonElement>(null);
   const [isLoading, setIsLoading] = useState(false);
   const searchTimerRef = useRef<number | null>(null);
+  /* Only the newest chapter read may take the body. A click and a spoken
+     reference can both be in flight, and the slower, older reply used to land
+     last — the header showed the new chapter over the previous one's verses. */
+  const chapterLoadSeqRef = useRef(0);
+  /* Search results belong to the text in the box, not to whichever reply
+     arrives last. */
+  const searchSeqRef = useRef(0);
+  /* The scroll-to-verse retry chain: cancelled by the next jump and on close. */
+  const focusVerseTimerRef = useRef<number | null>(null);
 
   const reloadVersions = async (selectVersionId?: string) => {
     try {
@@ -461,6 +628,45 @@ export function BiblePanel() {
     }
   };
 
+  /* A half-finished rename must not survive the dialog: reopening it used to
+     land straight back in the edit row the last Close walked away from. */
+  const closeManageTranslations = () => {
+    setShowManageTranslations(false);
+    setEditingVersionId(null);
+  };
+
+  const beginEditVersion = (version: BibleVersion) => {
+    setEditingVersionId(version.id);
+    setEditVersionName(version.name);
+    setEditVersionAbbreviation(version.abbreviation);
+  };
+
+  const handleSaveVersionLabel = async (version: BibleVersion, reset = false) => {
+    if (savingVersionLabel) return;
+    setSavingVersionLabel(true);
+    try {
+      const res = await window.BSP?.bible?.updateVersion?.({
+        versionId: version.id,
+        name: reset ? '' : editVersionName,
+        abbreviation: reset ? '' : editVersionAbbreviation,
+      });
+      if (!res || res.ok === false) {
+        notify(res?.error || 'Could not rename that translation.', 'warning');
+        return;
+      }
+      if (res.versions) setVersions(res.versions);
+      setEditingVersionId(null);
+      notify(reset
+        ? `Restored the name the file gives ${version.id}.`
+        : `Renamed ${version.id} to "${editVersionName.trim() || editVersionAbbreviation.trim()}".`);
+    } catch (err) {
+      console.error('Bible label save failed:', err);
+      notify('Could not rename that translation.', 'warning');
+    } finally {
+      setSavingVersionLabel(false);
+    }
+  };
+
   const handleDeleteVersion = async (versionId: string) => {
     try {
       const res = await window.BSP?.bible?.deleteVersion(versionId);
@@ -486,6 +692,38 @@ export function BiblePanel() {
   const currentVersion = versions.find((v) => v.id === selectedVersion);
   const versionOptions = useMemo(() => (versions.length ? versions : FALLBACK_VERSIONS), [versions]);
 
+  /* The five the bar offers, in the operator's order. A translation deleted
+     since it was pinned drops out instead of leaving a dead pill behind. */
+  const pinnedVersions = useMemo(() => {
+    const byId = new Map(versionOptions.map((version) => [version.id, version]));
+    const ids = pinnedVersionIds ?? versionOptions.slice(0, PIN_SLOTS).map((version) => version.id);
+    return ids
+      .map((id) => byId.get(id))
+      .filter((version): version is BibleVersion => Boolean(version))
+      .slice(0, PIN_SLOTS);
+  }, [pinnedVersionIds, versionOptions]);
+
+  const savePinnedVersions = (ids: string[]) => {
+    const next = ids.slice(0, PIN_SLOTS);
+    setPinnedVersionIds(next);
+    storePinnedVersions(next);
+  };
+  const pinVersion = (id: string) => {
+    if (pinnedVersions.length >= PIN_SLOTS) return;
+    if (pinnedVersions.some((version) => version.id === id)) return;
+    savePinnedVersions([...pinnedVersions.map((version) => version.id), id]);
+  };
+  const unpinVersion = (id: string) => {
+    savePinnedVersions(pinnedVersions.filter((version) => version.id !== id).map((version) => version.id));
+  };
+  const movePin = (index: number, delta: number) => {
+    const ids = pinnedVersions.map((version) => version.id);
+    const target = index + delta;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    savePinnedVersions(ids);
+  };
+
   /* Memoized because it is an effect dependency. Rebuilding the fallback list
      on every render gave it a new identity each time, so the search effect
      below re-ran, called setResults([]) with a fresh empty array — never
@@ -499,6 +737,48 @@ export function BiblePanel() {
 
   /** The term the result rows highlight — empty while browsing a chapter. */
   const searchTerm = results.length ? normalizeSearchText(query).trim() : '';
+
+  /** Faint completion after the typed book name, e.g. "Ecc" + "clesiastes". */
+  const bookGhost = useMemo(() => bookCompletionSuffix(query, bookOptions), [query, bookOptions]);
+
+  /** Books the typed prefix still fits, when it fits more than one. */
+  const bookChoices = useMemo(() => bookMatches(query, bookOptions), [query, bookOptions]);
+  const showBookChoices = bookChoices.length > 0 && bookPickDismissed !== query;
+
+  useEffect(() => {
+    setBookPick(0);
+  }, [bookChoices]);
+
+  useEffect(() => {
+    const pending = pendingCaretRef.current;
+    const input = searchInputRef.current;
+    if (!pending || !input || input.value !== pending.value) return;
+    pendingCaretRef.current = null;
+    input.selectionStart = input.selectionEnd = Math.min(pending.caret, pending.value.length);
+  }, [query]);
+
+  /* Drawn in a portal above the bar, so the dock's own scroll area cannot
+     clip it — this box sits at the bottom edge of the panel. */
+  useEffect(() => {
+    if (!showBookChoices) return;
+    const measure = () => {
+      const input = searchInputRef.current;
+      if (!input) return;
+      const rect = input.getBoundingClientRect();
+      setBookPickRect({
+        left: rect.left,
+        bottom: window.innerHeight - rect.top + 4,
+        width: rect.width,
+      });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [showBookChoices, bookChoices]);
 
   /**
    * A whole-reference hit is as good as it gets; past that the backend has
@@ -554,6 +834,16 @@ export function BiblePanel() {
     loadChapter();
   }, [selectedVersion, selectedBook, chapter]);
 
+  /* Where the dock is, kept for the next window that opens it, and the
+     translation announced to the store — live "Follow Bible" reads the store,
+     so picking a translation here has to reach it. */
+  useEffect(() => {
+    storeBiblePosition({ version: selectedVersion, book: selectedBook, chapter });
+    if (versions.length === 0) return;
+    const chosen = versions.find((v) => v.id === selectedVersion);
+    if (chosen && currentBibleVersion?.id !== chosen.id) setCurrentBibleVersion(chosen);
+  }, [selectedVersion, selectedBook, chapter, versions, currentBibleVersion?.id, setCurrentBibleVersion]);
+
   useEffect(() => {
     const normalized = normalizeSearchText(query);
     if (!normalized) {
@@ -567,56 +857,63 @@ export function BiblePanel() {
       setLexiconResult(res);
     }).catch(() => {});
 
-    const parsedRef = parseReferenceQuery(query, bookOptions);
-    if (parsedRef) {
-      if (parsedRef.bookName !== selectedBook) {
-        setSelectedBook(parsedRef.bookName);
+    let cancelled = false;
+
+    const searchKeywords = () => {
+      setHighlightedVerse(null);
+      const referenceLike = /^.+?\s+\d+(?::\d*(?:-\d*)?)?$/u.test(normalized);
+      const shouldSearch = normalized.length >= 2 && (referenceLike || normalized.split(/\s+/).some((token) => token.length >= 2));
+
+      if (searchTimerRef.current) {
+        window.clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
       }
-      if (parsedRef.chapter !== chapter) {
-        setChapter(parsedRef.chapter);
+
+      if (!shouldSearch) {
+        setResults([]);
+        return;
       }
-      if (parsedRef.verse && parsedRef.endVerse) {
-        const start = Math.min(parsedRef.verse, parsedRef.endVerse);
-        const end = Math.max(parsedRef.verse, parsedRef.endVerse);
-        const range: number[] = [];
-        for (let i = start; i <= end; i++) range.push(i);
-        setSelectedVerseNumbers(range);
-        setHighlightedVerse(start);
-      } else {
-        setHighlightedVerse(parsedRef.verse);
-        setSelectedVerseNumbers(parsedRef.verse ? [parsedRef.verse] : []);
+
+      const delay = normalized.includes(':') ? 0 : 120;
+      searchTimerRef.current = window.setTimeout(() => {
+        void runSearch(query);
+        searchTimerRef.current = null;
+      }, delay);
+    };
+
+    /* The service owns the reference grammar, so a passage it understands — a
+       chapter range like "Ps 23-24" included — opens here instead of being
+       searched for as text. */
+    void (async () => {
+      const ref = (await parseViaService(query, selectedVersion))?.reference || null;
+      if (cancelled) return;
+      if (!ref) {
+        searchKeywords();
+        return;
       }
+      if (ref.book !== selectedBook) setSelectedBook(ref.book);
+      if (ref.chapter !== chapter) setChapter(ref.chapter);
+      const { start, end, spans } = referenceBounds(ref);
+      /* A passage that runs into the next chapter opens where it starts; within
+         one chapter the verses it names are selected; a bare chapter is a place
+         to read, with nothing selected. */
+      let selection: number[] = [];
+      if (ref.chapterEnd > ref.chapter) selection = [start];
+      else if (spans) selection = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+      else if (ref.verseGiven) selection = [start];
+      setSelectedVerseNumbers(selection);
+      setHighlightedVerse(selection.length ? start : null);
       setResults([]);
-      return;
-    }
-
-    setHighlightedVerse(null);
-    const referenceLike = /^.+?\s+\d+(?::\d*(?:-\d*)?)?$/u.test(normalized);
-    const shouldSearch = normalized.length >= 2 && (referenceLike || normalized.split(/\s+/).some((token) => token.length >= 2));
-
-    if (searchTimerRef.current) {
-      window.clearTimeout(searchTimerRef.current);
-      searchTimerRef.current = null;
-    }
-
-    if (!shouldSearch) {
-      setResults([]);
-      return;
-    }
-
-    const delay = normalized.includes(':') ? 0 : 120;
-    searchTimerRef.current = window.setTimeout(() => {
-      void runSearch(query, { normalizeInput: false });
-      searchTimerRef.current = null;
-    }, delay);
+    })();
 
     return () => {
+      cancelled = true;
       if (searchTimerRef.current) {
         window.clearTimeout(searchTimerRef.current);
         searchTimerRef.current = null;
       }
     };
-  }, [query, selectedVersion, bookOptions]);
+  }, [query, selectedVersion]);
 
   useEffect(() => {
     if (!highlightedVerse) return;
@@ -646,21 +943,61 @@ export function BiblePanel() {
       setChapterVerses([]);
       return;
     }
-    const verses = await window.BSP.bible.getChapter({ versionId: selectedVersion, book: selectedBook, chapter }).catch(() => []);
-    setChapterVerses(verses);
+    await fetchChapter(selectedVersion, selectedBook, chapter);
   }
 
-  async function runSearch(nextQuery = query, opts: { normalizeInput?: boolean } = {}) {
+  /**
+   * Reads a chapter and keeps it only if it is the newest read asked for.
+   *
+   * Returns the verses it applied, or null when a newer read replaced it or
+   * the read failed. A failed read keeps the rows that are already on screen
+   * instead of blanking the dock — a chapter that went empty on one refused
+   * call never came back until the operator moved to another book.
+   */
+  async function fetchChapter(versionId: string, book: string, targetChapter: number) {
+    if (!window.BSP?.bible) return null;
+    const seq = ++chapterLoadSeqRef.current;
+    const verses = await window.BSP.bible
+      .getChapter({ versionId, book, chapter: targetChapter })
+      .catch(() => null);
+    if (seq !== chapterLoadSeqRef.current) return null;
+    if (!verses) return null;
+    setChapterVerses(verses);
+    return verses;
+  }
+
+  /** Every verse a parsed reference covers, across the chapters a range spans. */
+  async function passageVerses(ref: BibleReference) {
     if (!window.BSP?.bible) return [];
-    const searchQuery = normalizeReferenceQuery(nextQuery);
-    if (opts.normalizeInput !== false && searchQuery !== nextQuery) setQuery(searchQuery);
+    const { start, end } = referenceBounds(ref);
+    const verses: BibleVerse[] = [];
+    for (let target = ref.chapter; target <= ref.chapterEnd; target += 1) {
+      const loaded = await window.BSP.bible.getChapter({
+        versionId: selectedVersion,
+        book: ref.book,
+        chapter: target,
+      }).catch(() => []);
+      (loaded || []).forEach((verse) => {
+        if (target === ref.chapter && verse.verse < start) return;
+        if (target === ref.chapterEnd && verse.verse > end) return;
+        verses.push(verse);
+      });
+    }
+    return verses;
+  }
+
+  async function runSearch(nextQuery = query) {
+    if (!window.BSP?.bible) return [];
+    const seq = ++searchSeqRef.current;
     setIsLoading(true);
     const found = await window.BSP.bible.search({
       versionId: selectedVersion,
-      query: searchQuery,
+      query: nextQuery,
       limit: 200,
       book: '',
     }).catch(() => []);
+    /* A slow reply for "joh" must not replace the list under "john 3". */
+    if (seq !== searchSeqRef.current) return found;
     setResults(found);
     setIsLoading(false);
     return found;
@@ -673,7 +1010,10 @@ export function BiblePanel() {
     const secondary = await window.BSP?.bible?.search({ versionId: verToFetch, query: verse.reference, limit: 1 }).catch(() => []);
     const second = secondary?.[0];
     if (!second) return undefined;
-    return { text: second.text, reference: second.reference, version: verToFetch };
+    /* The number is the one the fetched row carries, not the primary's: the two
+       translations can number the same passage differently, and the second
+       column must print its own verse's number. See shared/dual-verse.cjs. */
+    return { text: second.text, reference: second.reference, version: verToFetch, verse: secondaryVerseNumber(second) };
   }
 
   const visibleVerses = results.length ? results : chapterVerses;
@@ -704,6 +1044,30 @@ export function BiblePanel() {
     if (!activeReference) return;
     verseRefs.current[activeReference]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [activeReference, visibleVerses]);
+
+  /* Placed after it is measured. The card's own height decides whether it opens
+     downward or upward, so a lookup from a verse at the bottom of the window is
+     not cut off there — the old 480px guess both misplaced short cards and
+     pushed tall ones past the bottom edge. */
+  useLayoutEffect(() => {
+    if (!pinnedStrongs && !hoveredStrongs) {
+      setStrongsPopoverPos(null);
+      return;
+    }
+    const el = strongsPopoverRef.current;
+    if (!el) return;
+    const anchor = pinnedStrongs || hoveredStrongs!;
+    const margin = 12;
+    /* One cap, used both to place the card and to size it. */
+    const maxHeight = Math.min(600, window.innerHeight - margin * 2);
+    const h = Math.min(el.offsetHeight || 0, maxHeight);
+    const w = 360;
+    const left = Math.max(margin, Math.min(anchor.x + 12, window.innerWidth - w - margin));
+    const top = window.innerHeight - (anchor.y + 12) - margin >= h
+      ? Math.max(margin, Math.min(anchor.y + 12, window.innerHeight - h - margin))
+      : Math.max(margin, anchor.y - h - 12);
+    setStrongsPopoverPos({ top, left, maxHeight });
+  }, [pinnedStrongs, hoveredStrongs]);
 
   /* ESC key unpins / closes the pinned Lexicon lookup popover card */
   useEffect(() => {
@@ -742,6 +1106,38 @@ export function BiblePanel() {
     }
   }, [showStrongs]);
 
+  /* The verse the panel should be sitting on is named by a reference, and the
+     chapter it belongs to may still be loading when the request arrives — the
+     row cannot be scrolled to before it exists. One scroll on a fixed timer is
+     a race the load can win on a slow chapter, which left the panel at the top
+     of the right chapter instead of on the verse; asking again until the row is
+     there lands it on the verse. */
+  function focusVerseRow(reference: string, attempt = 0) {
+    /* The newest jump cancels the older one's chain: two moves in a row used to
+       leave both scrolling, with the older one able to settle last. */
+    if (focusVerseTimerRef.current) {
+      window.clearTimeout(focusVerseTimerRef.current);
+      focusVerseTimerRef.current = null;
+    }
+    const row = verseRefs.current[reference];
+    if (row) {
+      row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (attempt >= 12) return;
+    focusVerseTimerRef.current = window.setTimeout(() => {
+      focusVerseTimerRef.current = null;
+      focusVerseRow(reference, attempt + 1);
+    }, 60);
+  }
+
+  /* A row can still be pending when the dock closes; its timer belongs to the
+     closed panel. */
+  useEffect(() => () => {
+    if (focusVerseTimerRef.current) window.clearTimeout(focusVerseTimerRef.current);
+    focusVerseTimerRef.current = null;
+  }, []);
+
   /* Sync from Live Scripture: when a best match / verse is detected or displayed,
      load that book and chapter in the Bible window and focus/highlight the verse */
   useEffect(() => {
@@ -763,36 +1159,48 @@ export function BiblePanel() {
         });
 
       const bookName = matched ? matched.name : rawBook;
-      const targetVersion = detail.version || selectedVersion;
+      /* The chapter is read in the version the move names, so the dock has to
+         say so too — otherwise the body was the detected translation under a
+         pill that named the operator's, and the next load flipped it back. */
+      const knownVersion = detail.version && versions.some((v) => v.id === detail.version);
+      const targetVersion = knownVersion ? (detail.version as string) : selectedVersion;
+      if (targetVersion !== selectedVersion) setSelectedVersion(targetVersion);
 
+      /* A detection follows the live verse, and it used to take the search box
+         with it: every hit reset the panel to the detected chapter, so a
+         reference being typed was wiped mid-word while Live Scripture ran — the
+         panel moved the ground under the operator's hands. The chapter still
+         moves underneath, because following live is the point, but while the
+         operator is in the box what they typed and the results it produced stay
+         until they take a verse or clear it themselves. */
+      const typing = document.activeElement === searchInputRef.current;
       setSelectedBook(bookName);
       setChapter(detail.chapter);
-      setQuery('');
-      setResults([]);
+      if (!typing) {
+        setQuery('');
+        setResults([]);
+      }
       setShowGridPicker(false);
 
       if (window.BSP?.bible) {
-        const verses = await window.BSP.bible.getChapter({
-          versionId: targetVersion,
-          book: bookName,
-          chapter: detail.chapter,
-        }).catch(() => []);
-        setChapterVerses(verses);
-        const vNum = detail.verse != null ? detail.verse : (verses.length > 0 ? verses[0].verse : null);
+        /* The same guarded read the effect uses, so a move made either way
+           obeys one rule: the newest wins. It may return null when the
+           chapter change has already started a newer read of its own; the
+           highlight and the scroll still belong to this move, and the retry
+           chain waits for the rows. */
+        const verses = await fetchChapter(targetVersion, bookName, detail.chapter);
+        const vNum = detail.verse != null ? detail.verse : (verses && verses.length > 0 ? verses[0].verse : null);
         if (vNum != null) {
           setHighlightedVerse(vNum);
           setSelectedVerseNumbers([vNum]);
-          const targetRef = `${bookName} ${detail.chapter}:${vNum}`;
-          setTimeout(() => {
-            verseRefs.current[targetRef]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }, 80);
+          focusVerseRow(`${bookName} ${detail.chapter}:${vNum}`);
         }
       }
     };
 
     window.addEventListener('bsp:sync-bible', handleSync);
     return () => window.removeEventListener('bsp:sync-bible', handleSync);
-  }, [bookOptions, selectedVersion]);
+  }, [bookOptions, selectedVersion, versions]);
 
   function bibleSceneId(verse: BibleVerse, isDual = dualVersion, secVer = secondaryVersion, layout = dualLayout) {
     return isDual
@@ -811,6 +1219,9 @@ export function BiblePanel() {
     const layoutToUse = overrideLayout !== undefined ? overrideLayout : dualLayout;
     const secVerToUse = customSecondaryVer || secondaryVersion;
     const secondaryVerse = isDualActive ? await fetchSecondary(verse, secVerToUse, isDualActive) : undefined;
+    /* A passage the other translation does not have is said so, quietly, rather
+       than left as a gap where a second column should be. */
+    setSecondaryNotice(isDualActive && secondaryMissing(secondaryVerse));
     const sceneId = bibleSceneId(verse, isDualActive, secVerToUse, layoutToUse);
     const goesLive = opts.direct || operatingMode === 'basic';
     const activeScene = goesLive ? currentScene : previewScene;
@@ -834,14 +1245,14 @@ export function BiblePanel() {
       background: undefined,
       content: {
         text: verseText,
-        reference: `${verse.reference} (${primaryVer})`,
+        reference: `${verse.reference} (${versionLabelFor(primaryVer, versions)})`,
         version: primaryVer,
         dualLayout: isDualActive ? layoutToUse : undefined,
         secondaryVerse: secondaryVerse
           ? {
               ...secondaryVerse,
-              text: `${toSuperscript(verse.verse)}\u00A0${secondaryVerse.text}`,
-              reference: `${secondaryVerse.reference || verse.reference} (${secondaryVer})`,
+              text: `${toSuperscript(secondaryVerseNumber(secondaryVerse) ?? verse.verse)}\u00A0${secondaryVerse.text}`,
+              reference: `${secondaryVerse.reference || verse.reference} (${versionLabelFor(secondaryVer, versions)})`,
               version: secondaryVer,
             }
           : undefined,
@@ -940,7 +1351,7 @@ export function BiblePanel() {
                   ? {
                       ...sec,
                       text: sec.text,
-                      reference: `${sec.reference || currentScene.name} (${secVerToUse})`,
+                      reference: `${sec.reference || currentScene.name} (${versionLabelFor(secVerToUse, versions)})`,
                       version: secVerToUse,
                     }
                   : undefined,
@@ -999,7 +1410,9 @@ export function BiblePanel() {
     if (!verses || verses.length === 0) return;
     if (verses.length === 1) return sendVerse(verses[0], opts);
 
-    const sorted = [...verses].sort((a, b) => a.verse - b.verse);
+    /* Chapter before verse: a passage that spans chapters would otherwise sort
+       24:1 ahead of 23:20 and send its text out of order. */
+    const sorted = [...verses].sort((a, b) => (a.chapter - b.chapter) || (a.verse - b.verse));
     const first = sorted[0];
     const last = sorted[sorted.length - 1];
 
@@ -1059,7 +1472,7 @@ export function BiblePanel() {
       background: undefined,
       content: {
         text: combinedText,
-        reference: `${refTitle} (${primaryVer})`,
+        reference: `${refTitle} (${versionLabelFor(primaryVer, versions)})`,
         version: primaryVer,
         secondaryVerse: secondaryVerseObj,
       },
@@ -1182,7 +1595,55 @@ export function BiblePanel() {
     setPinned((items) => [verse, ...items.filter((item) => item.reference !== verse.reference)].slice(0, 8));
   }
 
+  /** Replaces the typed reference and puts the caret where typing resumes. */
+  function setQueryWithCaret(next: string, caret: number) {
+    pendingCaretRef.current = { value: next, caret };
+    setQuery(next);
+    searchInputRef.current?.focus();
+  }
+
+  /** Takes a book from the picker: names it, caret ready for the chapter. */
+  function acceptBookPick(book: string) {
+    setQueryWithCaret(`${book} `, book.length + 1);
+    setBookPickDismissed(null);
+  }
+
+  /** Space and Tab alike accept the book being typed. True when it did. */
+  function acceptBookCompletion(event: React.KeyboardEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const cursorPos = input.selectionStart ?? query.length;
+    const typed = query.slice(0, cursorPos);
+    const book = completeBookName(typed, bookOptions);
+    if (!book || foldBookKey(book) === foldBookKey(typed)) return false;
+    /* Everything before the caret is the book — "1 The" is one token to a
+       reader and two to a regex — so the completion replaces all of it. */
+    event.preventDefault();
+    setQueryWithCaret(`${book} ${query.slice(cursorPos)}`, book.length + 1);
+    return true;
+  }
+
   function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    /* A picker is open: arrows walk it, Enter or Tab takes the highlighted
+       book, Escape puts it away until the next keystroke. */
+    if (showBookChoices) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setBookPick((index) => (index + step + bookChoices.length) % bookChoices.length);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setBookPickDismissed(query);
+        return;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault();
+        acceptBookPick(bookChoices[bookPick] || bookChoices[0]);
+        return;
+      }
+    }
+
     const isSpaceKey = event.key === ' ' || event.key === 'Space' || event.code === 'Space';
     if (isSpaceKey) {
       const input = event.currentTarget;
@@ -1195,54 +1656,41 @@ export function BiblePanel() {
         event.preventDefault();
         let displayBook = String(match[1] || '').trim().replace(/\s+/g, ' ');
         displayBook = displayBook.replace(/^([1-3])(?=\p{L})/u, '$1 ');
-        const next = `${displayBook} ${match[2]}:${textAfterCursor}`;
-        const nextCursor = `${displayBook} ${match[2]}:`.length;
-        setQuery(next);
-        window.requestAnimationFrame(() => {
-          input.selectionStart = input.selectionEnd = nextCursor;
-        });
+        setQueryWithCaret(`${displayBook} ${match[2]}:${textAfterCursor}`, `${displayBook} ${match[2]}:`.length);
         return;
       }
+
+      /* Still typing the book: the space finishes it. "Ecc" becomes
+         "Ecclesiastes" and the operator goes straight on to the chapter. */
+      if (acceptBookCompletion(event)) return;
     }
+
+    /* Tab accepts the completion without typing the separating space. */
+    if (event.key === 'Tab') acceptBookCompletion(event);
 
     if (event.key === 'Enter') {
       event.preventDefault();
       void (async () => {
-        const parsedRef = parseReferenceQuery(query, bookOptions);
-        if (parsedRef && parsedRef.verse && parsedRef.endVerse) {
-          let verses = chapterVerses;
-          if (parsedRef.bookName !== selectedBook || parsedRef.chapter !== chapter || !verses.length) {
-            verses = (await window.BSP?.bible?.getChapter({
-              versionId: selectedVersion,
-              book: parsedRef.bookName,
-              chapter: parsedRef.chapter,
-            }).catch(() => [])) || [];
-          }
-          const start = Math.min(parsedRef.verse, parsedRef.endVerse);
-          const end = Math.max(parsedRef.verse, parsedRef.endVerse);
-          const targetVerses = verses.filter((v) => v.verse >= start && v.verse <= end);
-          if (targetVerses.length > 0) {
-            void sendVerses(targetVerses, { direct: true });
+        /* A book on its own is a place, not a keyword: "Ecc" + Enter reads
+           Ecclesiastes 1 instead of searching the text for "ecc". */
+        const typedBook = completeBookName(query.trim(), bookOptions);
+        const effectiveQuery = typedBook ? `${typedBook} 1` : query;
+        if (effectiveQuery !== query) setQuery(effectiveQuery);
+        const ref = (await parseViaService(effectiveQuery, selectedVersion))?.reference || null;
+        /* A reference sends from the service's own text, so the chapter on
+           screen can never answer for a different one. A passage that spans
+           verses or chapters is one scene; anything shorter is the verse it
+           names. */
+        if (ref) {
+          const verses = await passageVerses(ref);
+          if (verses.length > 0) {
+            if (referenceBounds(ref).spans) void sendVerses(verses, { direct: true });
+            else void sendVerse(verses[0], { direct: true });
             return;
           }
         }
-
-        let verseToSend: BibleVerse | undefined;
-        if (parsedRef && parsedRef.verse) {
-          verseToSend = chapterVerses.find((v) => v.verse === parsedRef.verse);
-          if (!verseToSend) {
-            const verses = await window.BSP?.bible?.getChapter({
-              versionId: selectedVersion,
-              book: parsedRef.bookName,
-              chapter: parsedRef.chapter,
-            }).catch(() => []);
-            verseToSend = verses.find((v) => v.verse === parsedRef.verse);
-          }
-        }
-        if (!verseToSend) {
-          const found = await runSearch();
-          verseToSend = found[0] || results[0];
-        }
+        const found = await runSearch(effectiveQuery);
+        const verseToSend = found[0] || results[0];
         if (verseToSend) void sendVerse(verseToSend, { direct: true });
       })();
     }
@@ -1291,7 +1739,7 @@ export function BiblePanel() {
       window.removeEventListener('bsp:step-next', handleStepNext);
       window.removeEventListener('bsp:step-prev', handleStepPrev);
     };
-  }, [visibleVerses, currentScene, previewScene, dualVersion, secondaryVersion, selectedVersion, outputMode, operatingMode]);
+  }, [visibleVerses, currentScene, previewScene, dualVersion, secondaryVersion, selectedVersion, versions, outputMode, operatingMode]);
 
   const chapterLabel = results.length
     ? `Search results · ${results.length}`
@@ -1432,6 +1880,12 @@ export function BiblePanel() {
             <rect x="13" y="3" width="8" height="18" rx="1.5" />
           </svg>
         </button>
+
+        {secondaryNotice && (
+          <span style={{ fontSize: 11, color: 'var(--text-dim)', padding: '0 2px' }} data-secondary-missing>
+            {SECONDARY_MISSING_NOTICE}
+          </span>
+        )}
 
         {dualVersion && (
           <button
@@ -1579,15 +2033,16 @@ export function BiblePanel() {
           workspaceLabel="Bible"
         />
 
-        {/* 7. Fast-Version Switcher Pills */}
+        {/* 7. Fast-Version Switcher Pills — five slots the operator fills */}
         <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginLeft: 4 }}>
-          {versionOptions.slice(0, 5).map((v) => {
+          {pinnedVersions.map((v) => {
             const isActive = selectedVersion === v.id;
             return (
               <button
                 key={v.id}
                 type="button"
                 className="bible-fast-version-pill"
+                data-version-id={v.id}
                 data-active={isActive || undefined}
                 onClick={() => handleVersionChange(v.id)}
                 title={`Switch to ${v.name} (${v.abbreviation})`}
@@ -1596,7 +2051,33 @@ export function BiblePanel() {
               </button>
             );
           })}
+          <button
+            ref={pinButtonRef}
+            type="button"
+            className="bible-fast-version-pill bible-fast-version-pill--edit"
+            data-active={isPinEditorOpen || undefined}
+            onClick={() => setIsPinEditorOpen((open) => !open)}
+            title="Choose and order the translations shown here"
+            aria-label="Choose fast versions"
+            aria-haspopup="dialog"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 17v5" />
+              <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+            </svg>
+          </button>
         </div>
+
+        <VersionPinsPopover
+          isOpen={isPinEditorOpen}
+          onClose={() => setIsPinEditorOpen(false)}
+          anchorRef={pinButtonRef}
+          versions={versionOptions}
+          pinned={pinnedVersions}
+          onPin={pinVersion}
+          onUnpin={unpinVersion}
+          onMove={movePin}
+        />
 
         <div style={{ flex: 1 }} />
 
@@ -1638,14 +2119,64 @@ export function BiblePanel() {
         )}
 
         {/* 2. Unified Search Input (reference or keyword) */}
-        <input
-          style={styles.searchInput}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onBlur={() => setQuery((current) => normalizeReferenceQuery(current))}
-          onKeyDown={handleSearchKeyDown}
-          placeholder={t('bible.searchPlaceholder')}
-        />
+        <div style={styles.searchField}>
+          <input
+            ref={searchInputRef}
+            data-bible-search
+            style={styles.searchInput}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onBlur={() => {
+              const typed = query;
+              void (async () => {
+                const normalized = (await parseViaService(typed, selectedVersion))?.normalized || '';
+                /* Only canonize what the operator left in the box, never what
+                   they typed after it. */
+                if (normalized) setQuery((current) => (current === typed ? normalized : current));
+              })();
+            }}
+            onKeyDown={handleSearchKeyDown}
+            placeholder={t('bible.searchPlaceholder')}
+          />
+          {bookGhost && (
+            <div style={styles.searchGhost} aria-hidden data-bible-book-ghost>
+              <span style={{ visibility: 'hidden' }}>{query}</span>
+              <span>{bookGhost}</span>
+            </div>
+          )}
+          {showBookChoices && bookPickRect && createPortal(
+            <div
+              role="listbox"
+              aria-label="Matching books"
+              data-bible-book-picker
+              style={{ ...styles.bookPickList, left: bookPickRect.left, bottom: bookPickRect.bottom, width: bookPickRect.width }}
+            >
+              {bookChoices.map((book, index) => (
+                <button
+                  key={book}
+                  type="button"
+                  role="option"
+                  aria-selected={index === bookPick}
+                  data-bible-book={book}
+                  /* Keeps the caret in the box, so the next typed digit still
+                     lands in the reference. */
+                  onMouseDown={(e) => e.preventDefault()}
+                  /* Movement, not arrival: a list that opens under a parked
+                     pointer must not steal the highlight from the keyboard. */
+                  onMouseMove={() => setBookPick(index)}
+                  onClick={() => acceptBookPick(book)}
+                  style={{ ...styles.bookPickRow, ...(index === bookPick ? styles.bookPickRowActive : {}) }}
+                >
+                  <span>{book}</span>
+                  <span style={styles.bookPickMeta}>
+                    {bookOptions.find((b) => b.name === book)?.chapters || 1}
+                  </span>
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )}
+        </div>
 
         {/* 3. Previous and next verse navigation */}
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -1902,6 +2433,12 @@ export function BiblePanel() {
                 <div
                   key={`${verse.reference}-${verse.version}`}
                   className="row-hover"
+                  /* Which verse this row is, and whether the panel is sitting on
+                     it, stated in the DOM rather than only in the border's
+                     colour — a dock sync and a click both have to be able to
+                     ask the panel where it landed. */
+                  data-verse={verse.verse}
+                  data-highlighted={isHighlighted ? 'true' : 'false'}
                   ref={(el) => { verseRefs.current[verse.reference] = el; }}
                   onClick={(e) => handleRowClick(verse, index, e, false)}
                   onDoubleClick={(e) => handleRowClick(verse, index, e, true)}
@@ -1914,7 +2451,7 @@ export function BiblePanel() {
                       type: 'bible',
                       content: {
                         text: verse.text,
-                        reference: `${verse.reference} (${verse.version || selectedVersion})`,
+                        reference: `${verse.reference} (${versionLabelFor(verse.version || selectedVersion, versions)})`,
                         version: verse.version || selectedVersion,
                       },
                       transition: {
@@ -2067,7 +2604,7 @@ export function BiblePanel() {
                         type: 'bible',
                         content: {
                           text: verse.text,
-                          reference: `${verse.reference} (${verse.version || selectedVersion})`,
+                          reference: `${verse.reference} (${versionLabelFor(verse.version || selectedVersion, versions)})`,
                           version: verse.version || selectedVersion,
                         },
                         transition: {
@@ -2123,13 +2660,15 @@ export function BiblePanel() {
         const isPinned = !!pinnedStrongs;
         return (
           <div
+            ref={strongsPopoverRef}
             style={{
               position: 'fixed',
-              left: Math.min(activePopover.x + 12, window.innerWidth - 380),
-              top: Math.min(activePopover.y + 12, window.innerHeight - 480),
+              left: strongsPopoverPos ? strongsPopoverPos.left : Math.min(activePopover.x + 12, window.innerWidth - 372),
+              top: strongsPopoverPos ? strongsPopoverPos.top : activePopover.y + 12,
+              visibility: strongsPopoverPos ? 'visible' : 'hidden',
               zIndex: 9999,
               width: 360,
-              maxHeight: 'calc(100vh - 80px)',
+              maxHeight: strongsPopoverPos ? strongsPopoverPos.maxHeight : Math.min(600, window.innerHeight - 24),
               overflowY: 'auto',
               pointerEvents: isPinned ? 'auto' : 'none',
               background: 'var(--bsp-surface, rgba(20, 20, 26, 0.98))',
@@ -2302,9 +2841,10 @@ export function BiblePanel() {
             zIndex: 9999,
             padding: 20,
           }}
-          onClick={() => setShowManageTranslations(false)}
+          onClick={closeManageTranslations}
         >
           <div
+            data-manage-versions-modal
             style={{
               background: 'var(--bg-secondary)',
               border: '1px solid var(--border-primary)',
@@ -2332,7 +2872,7 @@ export function BiblePanel() {
               </div>
               <button
                 type="button"
-                onClick={() => setShowManageTranslations(false)}
+                onClick={closeManageTranslations}
                 style={{
                   background: 'transparent',
                   border: 'none',
@@ -2348,13 +2888,14 @@ export function BiblePanel() {
             </div>
 
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-              View installed translations and remove any custom Bibles you have imported into the app:
+              Rename what a translation is called, and remove any custom Bibles you have imported into the app:
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', maxHeight: 360, paddingRight: 4 }}>
               {versions.map((ver) => (
                 <div
                   key={ver.id}
+                  data-version-row={ver.id}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -2366,66 +2907,143 @@ export function BiblePanel() {
                     gap: 12,
                   }}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
-                        {ver.name}
+                  {editingVersionId === ver.id ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input
+                          data-version-name-input
+                          value={editVersionName}
+                          onChange={(e) => setEditVersionName(e.target.value)}
+                          placeholder="Display name"
+                          maxLength={80}
+                          autoFocus
+                          style={styles.versionLabelInput}
+                        />
+                        <input
+                          data-version-abbrev-input
+                          value={editVersionAbbreviation}
+                          onChange={(e) => setEditVersionAbbreviation(e.target.value)}
+                          placeholder="Abbrev."
+                          maxLength={24}
+                          style={{ ...styles.versionLabelInput, flex: '0 0 92px', textTransform: 'uppercase' }}
+                        />
+                      </div>
+                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                        Saved scenes keep resolving through {ver.id}; only the name on screen changes.
                       </span>
-                      <span style={{ fontSize: 11, color: 'var(--text-dim)', background: 'rgba(255, 255, 255, 0.06)', padding: '1px 6px', borderRadius: 4 }}>
-                        {ver.id}
-                      </span>
-                      {ver.isUser ? (
-                        <span style={{ fontSize: 10, color: '#3b82f6', background: 'rgba(59, 130, 246, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>
-                          Imported
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--text-primary)' }}>
+                          {ver.name}
                         </span>
-                      ) : ver.hasUserCopy ? (
-                        <span
-                          title="Your imported file shares this built-in translation's id, so the built-in text is the one in use."
-                          style={{ fontSize: 10, color: '#d97706', background: 'rgba(217, 119, 6, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}
-                        >
-                          Imported copy hidden
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
+                          {ver.id}
                         </span>
-                      ) : (
-                        <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'rgba(255, 255, 255, 0.04)', padding: '1px 6px', borderRadius: 4 }}>
-                          Standard
+                        {ver.isRenamed && (
+                          <span
+                            title="Renamed by the operator. Saved scenes still resolve through this translation's own id."
+                            style={{ fontSize: 10, color: '#FF5500', background: 'rgba(255, 85, 0, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}
+                          >
+                            Renamed
+                          </span>
+                        )}
+                        {ver.isUser ? (
+                          <span style={{ fontSize: 10, color: '#3b82f6', background: 'rgba(59, 130, 246, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}>
+                            Imported
+                          </span>
+                        ) : ver.hasUserCopy ? (
+                          <span
+                            title="Your imported file shares this built-in translation's id, so the built-in text is the one in use."
+                            style={{ fontSize: 10, color: '#d97706', background: 'rgba(217, 119, 6, 0.15)', padding: '1px 6px', borderRadius: 4, fontWeight: 600 }}
+                          >
+                            Imported copy hidden
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 10, color: 'var(--text-dim)', background: 'var(--bg-elevated)', padding: '1px 6px', borderRadius: 4 }}>
+                            Standard
+                          </span>
+                        )}
+                      </div>
+                      {ver.language && (
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+                          Language: {ver.language}
                         </span>
                       )}
                     </div>
-                    {ver.language && (
-                      <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                        Language: {ver.language}
-                      </span>
-                    )}
-                  </div>
+                  )}
 
-                  {ver.isUser || ver.hasUserCopy ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const verb = ver.isUser ? 'delete' : "remove your imported copy of";
-                        if (window.confirm(`Are you sure you want to ${verb} the translation "${ver.name}" (${ver.id})?`)) {
-                          void handleDeleteVersion(ver.id);
-                        }
-                      }}
-                      style={{
-                        padding: '5px 12px',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: '#ff4d4f',
-                        background: 'rgba(255, 77, 79, 0.1)',
-                        border: '1px solid rgba(255, 77, 79, 0.3)',
-                        borderRadius: 6,
-                        cursor: 'pointer',
-                        whiteSpace: 'nowrap',
-                        transition: 'all 0.15s ease',
-                      }}
-                    >
-                      {ver.isUser ? 'Delete' : 'Remove copy'}
-                    </button>
+                  {editingVersionId === ver.id ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        data-version-save
+                        onClick={() => void handleSaveVersionLabel(ver)}
+                        disabled={savingVersionLabel}
+                        style={{ ...styles.versionRowButton, color: '#FF5500', borderColor: 'rgba(255, 85, 0, 0.4)' }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        data-version-reset
+                        onClick={() => void handleSaveVersionLabel(ver, true)}
+                        disabled={savingVersionLabel}
+                        style={styles.versionRowButton}
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        data-version-cancel
+                        onClick={() => setEditingVersionId(null)}
+                        style={styles.versionRowButton}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : (
-                    <span style={{ fontSize: 11, color: 'var(--text-dim)', fontStyle: 'italic', paddingRight: 4 }}>
-                      Built-in
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        data-rename-version={ver.id}
+                        onClick={() => beginEditVersion(ver)}
+                        title="Rename what this translation is called on screen"
+                        style={styles.versionRowButton}
+                      >
+                        Rename
+                      </button>
+                      {ver.isUser || ver.hasUserCopy ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const verb = ver.isUser ? 'delete' : "remove your imported copy of";
+                            if (window.confirm(`Are you sure you want to ${verb} the translation "${ver.name}" (${ver.id})?`)) {
+                              void handleDeleteVersion(ver.id);
+                            }
+                          }}
+                          style={{
+                            padding: '5px 12px',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#ff4d4f',
+                            background: 'rgba(255, 77, 79, 0.1)',
+                            border: '1px solid rgba(255, 77, 79, 0.3)',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            whiteSpace: 'nowrap',
+                            transition: 'all 0.15s ease',
+                          }}
+                        >
+                          {ver.isUser ? 'Delete' : 'Remove copy'}
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 11, color: 'var(--text-dim)', fontStyle: 'italic', paddingRight: 4 }}>
+                          Built-in
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}
@@ -2434,7 +3052,7 @@ export function BiblePanel() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--border-primary)' }}>
               <button
                 className="btn btn-secondary"
-                onClick={() => setShowManageTranslations(false)}
+                onClick={closeManageTranslations}
                 style={{ padding: '8px 18px', fontSize: 13, borderRadius: 6, cursor: 'pointer' }}
               >
                 Close
@@ -2447,8 +3065,251 @@ export function BiblePanel() {
   );
 }
 
+const PIN_POPOVER_WIDTH = 340;
+
+interface VersionPinsPopoverProps {
+  isOpen: boolean;
+  onClose: () => void;
+  anchorRef: React.RefObject<HTMLButtonElement | null>;
+  versions: BibleVersion[];
+  pinned: BibleVersion[];
+  onPin: (id: string) => void;
+  onUnpin: (id: string) => void;
+  onMove: (index: number, delta: number) => void;
+}
+
+/**
+ * Fills the five slots of the fast-version bar. The rows are the bar's own
+ * order, so a move here is a move on the bar — the bar itself never grows, and
+ * swapping a translation out is how a slot is reused.
+ */
+function VersionPinsPopover({
+  isOpen,
+  onClose,
+  anchorRef,
+  versions,
+  pinned,
+  onPin,
+  onUnpin,
+  onMove,
+}: VersionPinsPopoverProps) {
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
+
+  /* Measured, not guessed: the rows grow with the pins, so a fixed estimate
+     put the last row — and the add-translation select — past the bottom of the
+     window on a full bar. */
+  const measure = useCallback(() => {
+    if (!anchorRef.current) return;
+    const anchor = anchorRef.current.getBoundingClientRect();
+    const margin = 12;
+    const maxHeight = Math.min(520, window.innerHeight - margin * 2);
+    const h = Math.min(popoverRef.current?.offsetHeight || maxHeight, maxHeight);
+    const left = Math.max(margin, Math.min(anchor.right - PIN_POPOVER_WIDTH, window.innerWidth - PIN_POPOVER_WIDTH - margin));
+    const spaceBelow = window.innerHeight - anchor.bottom - margin;
+    const top = spaceBelow >= h
+      ? Math.min(anchor.bottom + 8, window.innerHeight - h - margin)
+      : Math.max(margin, anchor.top - h - 8);
+    setPos((prev) => (prev && prev.top === top && prev.left === left && prev.maxHeight === maxHeight
+      ? prev
+      : { top, left, maxHeight }));
+  }, [anchorRef]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [isOpen, measure]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('mousedown', onClickOutside, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, onClose, anchorRef]);
+
+  if (!isOpen) return null;
+  /* First paint is a hidden pass below the anchor; the layout effect measures
+     it and hands back the placed position. */
+  const placement = pos ?? { top: 0, left: 0, maxHeight: Math.min(520, window.innerHeight - 24) };
+
+  const available = versions.filter((version) => !pinned.some((chosen) => chosen.id === version.id));
+  const slotButton = (label: string, glyph: string, disabled: boolean, onClick: () => void) => (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      style={{
+        width: 24,
+        height: 24,
+        padding: 0,
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'transparent',
+        border: '1px solid var(--border-primary)',
+        borderRadius: 5,
+        color: 'var(--text-secondary)',
+        fontSize: 12,
+        lineHeight: 1,
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.3 : 1,
+        flexShrink: 0,
+      }}
+    >
+      {glyph}
+    </button>
+  );
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      role="dialog"
+      aria-label="Fast versions"
+      style={{
+        position: 'fixed',
+        top: placement.top,
+        left: placement.left,
+        visibility: pos ? 'visible' : 'hidden',
+        width: PIN_POPOVER_WIDTH,
+        maxHeight: placement.maxHeight,
+        overflowY: 'auto',
+        zIndex: 100006,
+        background: 'var(--bsp-surface, var(--bg-elevated))',
+        border: '1px solid var(--border-primary)',
+        borderRadius: 10,
+        boxShadow: '0 18px 40px rgba(0, 0, 0, 0.5)',
+        padding: 12,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 750, color: 'var(--text-primary)' }}>Fast versions</span>
+        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>{pinned.length} of {PIN_SLOTS}</span>
+      </div>
+
+      {pinned.length === 0 && (
+        <span style={{ fontSize: 11.5, color: 'var(--text-dim)' }}>
+          The bar is empty. Add up to {PIN_SLOTS} translations below.
+        </span>
+      )}
+
+      {pinned.map((version, index) => (
+        <div
+          key={version.id}
+          data-pin-row={index}
+          data-pin-version={version.id}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 6px',
+            background: 'var(--chrome-control)',
+            border: '1px solid var(--border-primary)',
+            borderRadius: 7,
+          }}
+        >
+          <span style={{ width: 14, fontSize: 11, color: 'var(--text-dim)', flexShrink: 0 }}>{index + 1}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>{version.abbreviation}</div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {version.name}
+            </div>
+          </div>
+          {slotButton('Move up', '\u2191', index === 0, () => onMove(index, -1))}
+          {slotButton('Move down', '\u2193', index === pinned.length - 1, () => onMove(index, 1))}
+          {slotButton('Remove from the bar', '\u2715', false, () => onUnpin(version.id))}
+        </div>
+      ))}
+
+      {pinned.length < PIN_SLOTS && available.length > 0 && (
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>Add a translation</span>
+          <select
+            data-pin-add
+            value=""
+            onChange={(event) => {
+              if (event.target.value) onPin(event.target.value);
+            }}
+            style={{
+              height: 32,
+              padding: '0 8px',
+              background: 'var(--chrome-control)',
+              border: '1px solid var(--border-primary)',
+              borderRadius: 6,
+              color: 'var(--text-primary)',
+              fontFamily: 'var(--font-ui)',
+              fontSize: 12,
+              outline: 'none',
+            }}
+          >
+            <option value="">Choose…</option>
+            {available.map((version) => (
+              <option key={version.id} value={version.id}>
+                {version.abbreviation} — {version.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {pinned.length >= PIN_SLOTS && (
+        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+          All {PIN_SLOTS} slots are in use. Remove one to swap in another.
+        </span>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
 const styles: Record<string, React.CSSProperties> = {
   panel: { height: '100%', minHeight: 0 },
+  versionLabelInput: {
+    flex: 1,
+    minWidth: 0,
+    height: 30,
+    padding: '0 9px',
+    background: 'var(--bg-elevated)',
+    border: '1px solid var(--border-primary)',
+    borderRadius: 6,
+    color: 'var(--text-primary)',
+    fontFamily: 'var(--font-ui)',
+    fontSize: 12.5,
+    outline: 'none',
+  },
+  versionRowButton: {
+    padding: '5px 11px',
+    fontSize: 12,
+    fontWeight: 600,
+    color: 'var(--text-secondary)',
+    background: 'var(--chrome-control)',
+    border: '1px solid var(--border-primary)',
+    borderRadius: 6,
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    transition: 'all 0.15s ease',
+  },
   header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   h2: { ...type.title },
   segmented: { display: 'flex', gap: 6 },
@@ -2488,10 +3349,69 @@ const styles: Record<string, React.CSSProperties> = {
     transition: 'all 0.15s ease',
     fontFamily: 'var(--font-ui)',
   },
+  searchField: {
+    position: 'relative',
+    display: 'flex',
+    flex: 1,
+    minWidth: 140,
+    height: 38,
+  },
+  /* Sits over the input, sharing its font and padding, so the typed text and
+     the faint completion read as one line. */
+  searchGhost: {
+    position: 'absolute',
+    inset: 0,
+    display: 'flex',
+    alignItems: 'center',
+    padding: '0 15px',
+    pointerEvents: 'none',
+    fontFamily: 'var(--font-ui)',
+    fontSize: 13,
+    whiteSpace: 'pre',
+    overflow: 'hidden',
+    color: 'var(--text-dim)',
+    opacity: 0.7,
+  },
+  bookPickList: {
+    position: 'fixed',
+    zIndex: 4200,
+    minWidth: 200,
+    padding: 4,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 2,
+    background: 'var(--bg-elevated)',
+    border: '1px solid var(--border-primary)',
+    borderRadius: 8,
+    boxShadow: '0 14px 34px rgba(0, 0, 0, 0.5)',
+    boxSizing: 'border-box',
+  },
+  bookPickRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    padding: '6px 9px',
+    border: 'none',
+    borderRadius: 5,
+    background: 'transparent',
+    color: 'var(--text-primary)',
+    fontFamily: 'var(--font-ui)',
+    fontSize: 12.5,
+    textAlign: 'left',
+    cursor: 'pointer',
+  },
+  bookPickRowActive: {
+    background: 'rgba(56, 189, 248, 0.16)',
+    color: '#38bdf8',
+  },
+  bookPickMeta: {
+    fontSize: 10.5,
+    color: 'var(--text-dim)',
+  },
   searchInput: {
     flex: 1,
     height: 38,
-    minWidth: 140,
     padding: '0 14px',
     background: 'var(--chrome-control)',
     border: '1px solid var(--border-primary)',

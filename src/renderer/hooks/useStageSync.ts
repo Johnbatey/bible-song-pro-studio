@@ -15,6 +15,7 @@ import { useEffect, useRef } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { publishStage } from '../services/stage-bus';
 import type { Scene } from '../types';
+import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE } from '../utils/fxDefaults';
 
 /** Song scenes are named "<title> - <section>"; the credit carries the title
     on its own when the song has one. Anything else has no cue. */
@@ -52,9 +53,12 @@ export function useStageSync(): void {
             body: currentScene.content?.text || '',
             bodyHtml: currentScene.content?.html || '',
             slide: currentScene.content?.slide,
+            /* Read from the active surface's settings, and taking the shipped
+               look if there are none: a stage message that carried a fade here
+               would put back the look the defaults were moved off. */
             transition: currentScene.transition || {
-              type: activeFx?.transitionType || 'fade',
-              duration: activeFx?.duration || 0.4,
+              type: activeFx?.transitionType || SHIPPED_FX_TYPE,
+              duration: activeFx?.duration || SHIPPED_FADE_DURATIONS.verse,
               animateBackground: activeFx?.animateBackground,
             },
           }
@@ -62,8 +66,8 @@ export function useStageSync(): void {
       songTitle,
       songSubtitle,
       fxAnimation: {
-        transitionType: activeFx?.transitionType || 'fade',
-        duration: activeFx?.duration || 0.4,
+        transitionType: activeFx?.transitionType || SHIPPED_FX_TYPE,
+        duration: activeFx?.duration || SHIPPED_FADE_DURATIONS.verse,
         animateBackground: activeFx?.animateBackground || false,
         stageDisplayFxEnabled,
       },

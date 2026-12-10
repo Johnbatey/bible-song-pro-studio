@@ -103,9 +103,11 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--text-secondary);
-  /* Two lines, then ellipsis. A notice that needs a paragraph is a dialog. */
+  /* Three lines, then ellipsis. A notice that has to name a real monitor
+     ("EPSON EB-PU2220B Crew Projector") and still say what happens next needs
+     the third; a notice that needs a paragraph is a dialog. */
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;

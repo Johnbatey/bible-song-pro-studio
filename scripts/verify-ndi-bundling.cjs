@@ -36,25 +36,40 @@ assert(loadedBundled, 'Failed to load bundled libndi.dylib via Koffi');
 console.log('✓ Direct Koffi load of bundled libndi.dylib succeeded');
 
 // 3. Test NDI Service lifecycle
-const ndiService = createNdiService();
-const initialStatus = ndiService.status();
-console.log('✓ Initial Status:', JSON.stringify(initialStatus));
-assert(initialStatus.ok, 'Initial status ok was false');
+async function runLifecycle() {
+  const ndiService = createNdiService();
+  const initialStatus = ndiService.status();
+  console.log('✓ Initial Status:', JSON.stringify(initialStatus));
+  assert(initialStatus.ok, 'Initial status ok was false');
 
-const startResult = ndiService.start('Bible Song Pro Studio - Test');
-console.log('✓ Start Result:', JSON.stringify(startResult));
-assert(startResult.ok, `Failed to start NDI service: ${startResult.error}`);
+  const startResult = ndiService.start('Bible Song Pro Studio - Test');
+  console.log('✓ Start Result:', JSON.stringify(startResult));
+  assert(startResult.ok, `Failed to start NDI service: ${startResult.error}`);
 
-const runningStatus = ndiService.status();
-assert(runningStatus.running, 'NDI service is not running');
-console.log(`✓ Running Status: Active=${runningStatus.instanceActive}, Running=${runningStatus.running}`);
+  const runningStatus = ndiService.status();
+  assert(runningStatus.running, 'NDI service is not running');
+  console.log(`✓ Running Status: Active=${runningStatus.instanceActive}, Running=${runningStatus.running}`);
 
-const stopResult = ndiService.stop();
-console.log('✓ Stop Result:', JSON.stringify(stopResult));
-assert(stopResult.ok, 'Failed to stop NDI service');
+  /* Stopping blanks the wire before it answers — a receiver that loses a sender
+     holds the last frame, which is how a verse outlived the feed. Against the
+     real library this is the only place the burst can be observed end to end. */
+  const stopAt = Date.now();
+  const stopResult = await ndiService.stop();
+  const stopMs = Date.now() - stopAt;
+  console.log('✓ Stop Result:', JSON.stringify(stopResult), `(${stopMs} ms including the blank flush)`);
+  assert(stopResult.ok, 'Failed to stop NDI service');
+  assert(stopMs >= 400, `stop() should blank the wire before answering, took only ${stopMs} ms`);
 
-const destroyResult = ndiService.destroy();
-console.log('✓ Destroy Result:', JSON.stringify(destroyResult));
-assert(destroyResult.ok, 'Failed to destroy NDI service');
+  const destroyResult = await ndiService.destroy();
+  console.log('✓ Destroy Result:', JSON.stringify(destroyResult));
+  assert(destroyResult.ok, 'Failed to destroy NDI service');
+}
 
-console.log('\n✅ All NDI Multi-OS Bundling and Resolution tests PASSED successfully!\n');
+runLifecycle()
+  .then(() => {
+    console.log('\n✅ All NDI Multi-OS Bundling and Resolution tests PASSED successfully!\n');
+  })
+  .catch((err) => {
+    console.error(`\n❌ NDI bundling check failed: ${err.message}\n`);
+    process.exit(1);
+  });

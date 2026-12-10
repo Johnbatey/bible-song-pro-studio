@@ -10,7 +10,7 @@ export interface CustomSlideTemplate {
     type: 'color' | 'gradient' | 'image' | 'video' | 'transparent';
     value: string;
     loop?: boolean;
-    fit?: 'cover' | 'contain';
+    fit?: 'cover' | 'contain' | 'fill';
   };
   elements: SlideElement[];
 }

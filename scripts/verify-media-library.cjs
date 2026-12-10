@@ -10,6 +10,11 @@
  * Plus the traversal defence, which changed shape when entries stopped living
  * in one folder: /media/<key> is matched against the index and never joined
  * onto a path.
+ *
+ * The library's folders are labels on entries, not directories on disk — the
+ * library still points at the operator's own files and never moves them. So a
+ * folder must file imports, refile entries, keep its id across a rename, and
+ * hand its media back to unfiled when it is removed, deleting nothing.
  */
 const fs = require('fs'), path = require('path'), os = require('os'), assert = require('assert/strict');
 const { createMediaService } = require(path.join(process.cwd(), 'src/electron/media-service.cjs'));
@@ -109,5 +114,62 @@ assert.equal(fs.existsSync(copyPath), false, 'removing an optimized entry delete
 assert.equal(fs.existsSync(photo), true, 'removing an optimized entry must not delete the original');
 console.log('10 ✓ optimized slide import writes a copy, original survives, remove cleans the copy');
 
+// 11. A folder files an import and moves nothing on disk.
+const sanctuary = svc.createFolder('Sanctuary');
+assert.equal(sanctuary.ok, true, `folder create should succeed: ${sanctuary.error}`);
+assert.equal(svc.createFolder('sanctuary').ok, false, 'a second folder with the same name is refused');
+assert.equal(svc.createFolder('   ').ok, false, 'a nameless folder is refused');
+const youth = svc.createFolder('Youth night');
+assert.equal(youth.ok, true, `second folder should succeed: ${youth.error}`);
+assert.equal(svc.list().folders.length, 2, 'list must carry the folders beside the items');
+const filed = path.join(vault, 'second.mp4');
+fs.writeFileSync(filed, Buffer.alloc(16, 2));
+const into = svc.importPaths([filed], sanctuary.folder.id);
+assert.equal(into.ok, true, `import into a folder should succeed: ${into.errors.join(', ')}`);
+const filedId = into.items[0].id;
+assert.equal(svc.list().items.find((i) => i.id === filedId).folderId, sanctuary.folder.id,
+  'an import lands in the folder that was open');
+assert.equal(fs.existsSync(filed), true, "filing must not move the operator's file");
+console.log('11 ✓ a folder files an import and never moves a file on disk');
+
+// 12. Entries refile between bins, and back to unfiled.
+assert.equal(svc.moveItem(filedId, youth.folder.id).ok, true);
+assert.equal(svc.list().items.find((i) => i.id === filedId).folderId, youth.folder.id, 'move must refile the entry');
+assert.equal(svc.moveItem(filedId, null).ok, true);
+assert.equal(svc.list().items.find((i) => i.id === filedId).folderId, undefined, 'null must return the entry to unfiled');
+assert.equal(svc.moveItem(filedId, 'no-such-folder').ok, false, 'moving into a folder that is gone is refused');
+const unfiled = path.join(vault, 'third.mp4');
+fs.writeFileSync(unfiled, Buffer.alloc(16, 4));
+assert.equal(svc.importPaths([unfiled], 'no-such-folder').items[0].folderId, undefined,
+  'an unknown folder id must not file the import anywhere');
+console.log('12 ✓ entries refile between bins and fall back to unfiled');
+
+// 13. Renaming keeps the id and refuses duplicates and overlong names.
+assert.equal(svc.renameFolder(sanctuary.folder.id, 'Main sanctuary').ok, true);
+assert.equal(svc.list().folders.find((f) => f.id === sanctuary.folder.id).name, 'Main sanctuary', 'rename must stick');
+assert.equal(svc.renameFolder(sanctuary.folder.id, 'Youth night').ok, false, 'renaming onto an existing name is refused');
+assert.equal(svc.renameFolder(sanctuary.folder.id, 'x'.repeat(61)).ok, false, 'an overlong name is refused');
+console.log('13 ✓ renaming keeps the folder id, refusing duplicates and overlong names');
+
+// 14. Removing a bin frees its media and deletes nothing.
+assert.equal(svc.moveItem(filedId, youth.folder.id).ok, true);
+const dropped = svc.deleteFolder(youth.folder.id);
+assert.equal(dropped.ok, true);
+assert.equal(dropped.freed, 1, 'the folder should report the item it released');
+const afterDrop = svc.list();
+assert.equal(afterDrop.folders.length, 1, 'the folder must be gone');
+assert.equal(afterDrop.items.find((i) => i.id === filedId).folderId, undefined,
+  'its media goes back to unfiled rather than with it');
+assert.equal(fs.existsSync(filed), true, 'removing a bin must never delete a file');
+console.log('14 ✓ removing a bin frees its media and deletes nothing');
+
+// 15. Folders persist across a restart.
+const restarted = createMediaService({ app: { getPath: () => userData } });
+const reloaded = restarted.list();
+assert.equal(reloaded.folders.length, 1, 'folders must persist');
+assert.equal(reloaded.folders[0].name, 'Main sanctuary', 'the folder name must persist');
+assert.equal(reloaded.items.find((i) => i.id === filedId).folderId, undefined, 'filing state must persist with the items');
+console.log('15 ✓ folders persist across a restart');
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log('\nAll 10 media-service checks passed.');
+console.log('\nAll 15 media-service checks passed.');

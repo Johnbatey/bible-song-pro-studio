@@ -7,6 +7,7 @@ import { resolveBgVideoLoop } from '../utils/background';
 import { ensureTheme } from '../utils/defaultTheme';
 import { resolveEffectiveOutputMode } from '../utils/outputMode';
 import { ProgramSurface } from './display/ProgramSurface';
+import { ReadabilityPill, useFitReport } from './display/ReadabilityPill';
 import { Block, BlockButton, BlockSegment } from './Block';
 import { type, fontWeight } from '../styles/type';
 
@@ -83,22 +84,52 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
      zoom or pan tick — those only move the wrapper's transform. */
   const previewTransport = useAppStore((s) =>
     s.display.videoTransport.target === 'preview' ? s.display.videoTransport : null);
+  /* The programme's transport, when a clip is on air. */
+  const programTransport = useAppStore((s) =>
+    s.display.videoTransport.target === 'program' ? s.display.videoTransport : null);
+  /* With the audience window open, that window is what the room hears. These
+     panes are then silent copies of it. */
+  const isExternalDisplayActive = useAppStore((s) => s.display.isExternalDisplayActive);
   /* Preview deliberately does NOT carry blackout: it shows what is cued, and
      blackout is a statement about what is on air. It does follow the standby
      preference, so the two panes agree about the idle card. */
   const showStandbyBrand = useAppStore((s) => s.showStandbyBrand);
   const standbyMedia = useAppStore((s) => s.standbyMedia);
+  /* One clip, one playhead. When the cued pane is showing the same clip that is
+     on air, it follows the programme's transport instead of starting a copy of
+     its own: scrubbing in the media dock then moves the picture in both panes,
+     rather than one pane seeking while the other carries on from its own
+     playhead. Two playheads over one clip is what reads as a "double video". */
+  /* Compared by the clip's own file name, not by the stored path: the same clip
+     can be written once with a pinned origin and once without, and two strings
+     that name one file must still count as one clip. */
+  const clipKey = (scene: Scene | null | undefined) => {
+    const bg = scene?.background;
+    if (!bg || bg.type !== 'video' || !bg.mediaUrl) return null;
+    return bg.mediaUrl.split('/').pop() || null;
+  };
+  const previewClipUrl = clipKey(previewScene);
+  const programClipUrl = clipKey(currentScene);
+  const sharedClipTransport =
+    programTransport && programClipUrl && previewClipUrl === programClipUrl ? programTransport : null;
+
   const previewSurfaceState = useMemo(
     () => ({
-      scene: previewScene, outputMode, theme: activeTheme, videoTransport: previewTransport,
+      scene: previewScene, outputMode, theme: activeTheme,
+      videoTransport: previewTransport ?? sharedClipTransport,
       showStandbyBrand, standbyMedia,
       bgVideoLoop: resolveBgVideoLoop(previewScene?.background, activeTheme),
     }),
-    [previewScene, outputMode, activeTheme, previewTransport, showStandbyBrand, standbyMedia],
+    [previewScene, outputMode, activeTheme, previewTransport, sharedClipTransport, showStandbyBrand, standbyMedia],
   );
   /* Shared with the stage display's program pane — both are claims about what
      the congregation is seeing, so neither derives it privately. */
   const programSurfaceState = useProgramSurfaceState();
+  /* What auto-fit applied to the live surface, as the surface measured it.
+     1920×1080 is scaled into a pane a few hundred pixels wide, so a verse too
+     small to read on the wall is indistinguishable here from a short one: the
+     dock cannot judge that by looking, so it is told the number instead. */
+  const [programFit, reportProgramFit] = useFitReport();
   /* These panes are always mounted, so they are the clock the transport reads:
      the audience window may not be open, and the browser and NDI clients are
      not ours to ask. Only the pane the transport is pointed at reports. */
@@ -116,6 +147,8 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
   const outputScale = stageSize.itemWidth / 1920;
 
   const activeCategoryScene = previewScene || currentScene;
+
+
   const activeEffectiveMode = useMemo(
     () => resolveEffectiveOutputMode(activeCategoryScene, { outputMode, bibleOutputMode, songOutputMode }),
     [activeCategoryScene, outputMode, bibleOutputMode, songOutputMode],
@@ -423,6 +456,7 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
             <div style={styles.label}>
               <span style={{ ...styles.dot, background: 'var(--tally-program)' }} />
               <span>Program{!isStudio ? ' · live' : ''}</span>
+              <ReadabilityPill fit={programFit} />
               {currentScene && (
                 <span
                   className="pv-hud-pill-live"
@@ -447,7 +481,11 @@ export function PreviewProgramView({ onPanelChange }: PreviewProgramViewProps = 
                 <ProgramSurface
                   className="program-pane-surface"
                   preview={false}
+                  /* Exactly one owner: the audience window when it is open,
+                     otherwise this pane. */
+                  audioOwner={!isExternalDisplayActive}
                   state={programSurfaceState}
+                  onFitApplied={reportProgramFit}
                   assetBaseUrl={assetBaseUrl}
                   onVideoClock={videoTarget === 'program' ? reportVideoClock : undefined}
                   onVideoPlayState={videoTarget === 'program' ? setVideoPlaying : undefined}
@@ -555,6 +593,14 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: 6,
     ...type.label,
+    /* These words are the frame's name, not its content: in a narrow dock the
+       scene-name pill beside them ellipsises, but "Program · live" folding onto
+       two lines would shove the output box down for a label that is still
+       readable on one. */
+    whiteSpace: 'nowrap',
+    /* Past the point where even the scene pill is gone, the row trims at the
+       pane's edge instead of drawing over the pane beside it. */
+    overflow: 'hidden',
     color: 'var(--text-secondary)',
     marginBottom: 6,
   },

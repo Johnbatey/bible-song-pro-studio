@@ -19,6 +19,8 @@ import type { StageLayout, StageZone } from './layouts';
 import { resolveColor, type StageTheme } from './theme';
 import { formatTime, timerSeconds, type StageContent, type StageMessage, type StageTimer } from './stage-state';
 import { SlideStage } from '../renderer/components/display/SlideStage';
+import { resolveFxTransition } from '../renderer/utils/fxTransition';
+import { SHIPPED_FX_TYPE } from '../renderer/utils/fxDefaults';
 import {
   resolveFxAnimation,
   TypedWordText,
@@ -205,8 +207,12 @@ export function StageZones({
   const px = (size: number) => `${Math.round(size * scale)}px`;
 
   const fxEnabled = stageDisplayFxEnabled !== false && fxAnimation?.stageDisplayFxEnabled !== false;
-  const rawTrans = current?.transition || (fxAnimation ? { type: fxAnimation.transitionType, duration: fxAnimation.duration, animateBackground: fxAnimation.animateBackground } : { type: 'fade', duration: 0.4 });
-  const activeTransition = fxEnabled ? rawTrans : { type: 'cut', duration: 0 };
+  /* Holding neither a scene transition nor settings, the stage takes the shipped
+     look, so this path cannot put a dissolve back on a zone. */
+  const rawTrans = current?.transition || (fxAnimation ? { type: fxAnimation.transitionType, duration: fxAnimation.duration, animateBackground: fxAnimation.animateBackground } : { type: SHIPPED_FX_TYPE, duration: 0 });
+  /* One reading for every surface, so a Cut chosen in settings cuts here too
+     instead of fading for the duration slider's time. */
+  const activeTransition = fxEnabled ? resolveFxTransition(rawTrans) : { type: SHIPPED_FX_TYPE, duration: 0 };
   const fxAnim = resolveFxAnimation(activeTransition);
 
   return (

@@ -10,8 +10,8 @@
 <title>BSP Remote</title>
 <style>
 /* Same two faces the console uses, served from the same origin. */
-@font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url('/fonts/InterVariable.woff2') format('woff2')}
-@font-face{font-family:'Geist Mono';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/GeistMono-latin-400.woff2') format('woff2')}
+@font-face{font-family:'Inter';font-style:normal;font-weight:100 900;font-display:swap;src:url('./fonts/InterVariable.woff2') format('woff2')}
+@font-face{font-family:'Geist Mono';font-style:normal;font-weight:400;font-display:swap;src:url('./fonts/GeistMono-latin-400.woff2') format('woff2')}
 
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 
@@ -277,17 +277,245 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 .seek input{flex:1;min-width:0;padding:10px 12px;background:var(--raised);border:1px solid var(--edge);color:var(--screen);transition:border-color var(--d-state) var(--ease),box-shadow var(--d-state) var(--ease)}
 .seek input:focus{border-color:var(--signal);box-shadow:0 0 0 3px var(--signal-wash)}
 .seek input::placeholder{color:var(--mute)}
+/* The rest of a book name the box would complete, drawn faintly after the
+   typed letters — the desk's own preview. A hint only: never submitted and
+   never in the value. The padding is the input's own 12px plus its 1px
+   border, so the preview starts exactly where the typed text ends. */
+.qfield{position:relative;display:flex;flex:1;min-width:0}
+.qghost{
+  position:absolute;inset:0;display:flex;align-items:center;
+  padding:0 13px;pointer-events:none;
+  font-family:inherit;font-size:16px;white-space:pre;
+  overflow:hidden;color:var(--mute);
+}
+.qghost[hidden]{display:none}
+/* The typed text, measured but not drawn: the input above already shows it. */
+.qghost .typed{visibility:hidden}
 .seek button{padding:0 15px;background:var(--signal);color:var(--ink);font-weight:600;border:none;border-radius:var(--r)}
 .seek button:active{background:var(--signal-lift)}
+/* The books a part-typed name could still become, above the search row so the
+   thumb reaches them without covering the keyboard. */
+.booksug{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.booksug[hidden]{display:none}
+.booksug::-webkit-scrollbar{display:none}
+.booksug__chip{
+  flex:0 0 auto;padding:8px 13px;border-radius:999px;background:var(--raised);border:1px solid var(--edge);
+  color:var(--soft);font-size:14px;font-weight:500;font-family:inherit;
+}
+.booksug__chip:active{border-color:var(--signal);background:var(--signal-wash);color:var(--screen)}
 .transport{display:flex;gap:7px}
 .transport button{flex:1;padding:11px 6px;font-size:12px;font-weight:600}
 .transport .step{background:var(--raised);color:var(--soft);border:1px solid var(--edge)}
 .transport .ghost{background:var(--raised);color:var(--dim);border:1px solid var(--edge)}
 .transport .ghost.warn{color:var(--soft);border-color:rgba(110,105,104,.75);background:var(--active)}
 
+/* ── 5. crew messages ──────────────────────────────────────────────────────
+   A private line to the desk, not a control. It floats over the panels so a
+   note is one tap away from wherever the operator is standing, and it opens
+   as a sheet rather than a tab because reading a note should not cost the
+   verse list its place. */
+.fab{
+  position:fixed;right:14px;bottom:calc(170px + env(safe-area-inset-bottom));z-index:30;
+  width:46px;height:46px;border-radius:var(--dot);
+  display:flex;align-items:center;justify-content:center;
+  background:var(--raised);border:1px solid var(--edge);color:var(--screen);
+  box-shadow:0 10px 26px rgba(0,0,0,.5);
+}
+.fab:active{background:var(--active)}
+.fab svg{width:21px;height:21px}
+.fab .badge{
+  position:absolute;top:-4px;right:-4px;min-width:17px;height:17px;padding:0 4px;
+  border-radius:var(--dot);background:var(--signal);color:var(--ink);
+  font-family:var(--mono);font-size:9.5px;font-weight:600;
+  display:flex;align-items:center;justify-content:center;
+}
+.fab .badge[hidden]{display:none}
+
+/* A floating conversation card, the shape a support widget uses: it sits above
+   the transport bar instead of replacing the screen, so the verse list stays
+   where the operator left it and the card reads as a thing laid over the desk
+   rather than another mode of it. */
+/* Full screen. It began as a floating card, but on a phone the card was the
+   thing being clipped — the keyboard and the transport bar each ate into it.
+   A conversation is a place you go on a handset, not a popup you squint at. */
+.sheet{position:fixed;inset:0;z-index:60;display:flex;background:var(--ground)}
+.sheet[hidden]{display:none}
+.chatcard{
+  width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--ground);
+  padding-top:env(safe-area-inset-top);
+  padding-bottom:env(safe-area-inset-bottom);
+}
+.chatcard__head{display:flex;align-items:center;gap:11px;padding:12px 12px 11px 14px;border-bottom:1px solid var(--edge)}
+.chatcard__avatar{
+  width:40px;height:40px;flex:0 0 auto;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 32% 26%, #FFC38F 0%, var(--signal) 48%, #A5340F 100%);
+  color:#2A1207;
+}
+.chatcard__avatar svg{width:20px;height:20px}
+.chatcard__title{flex:1;min-width:0}
+.chatcard__name{display:block;font-size:17px;font-weight:600;color:var(--screen);line-height:1.25;letter-spacing:-.01em}
+.chatcard__status{display:flex;align-items:baseline;gap:4px;margin-top:2px;font-size:13px;color:var(--dim);white-space:nowrap}
+.chatcard__you{
+  width:96px;min-width:0;padding:0 0 1px;background:transparent;border:none;border-bottom:1px dashed var(--edge);
+  color:var(--soft);font-family:inherit;font-size:13px;text-overflow:ellipsis;
+}
+.chatcard__you::placeholder{color:var(--mute)}
+.chatcard__you:focus{outline:none;border-bottom-color:var(--signal);color:var(--screen)}
+.chatcard__close{width:32px;height:32px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:transparent;border:none;color:var(--dim);font-size:15px;border-radius:50%}
+.chatcard__close:active{background:var(--raised)}
+.chatcard__body{flex:1;min-height:0;display:flex;flex-direction:column}
+.chatpane{flex:1;min-height:0;display:none;flex-direction:column}
+.chatpane.on{display:flex}
+.chatcomposer{padding:9px 12px 11px;border-top:1px solid var(--edge)}
+.threadintro{margin:0;padding:12px 14px 2px;text-align:center;font-size:12.5px;color:var(--mute)}
+.sheet__thread{flex:1;min-height:90px;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:8px;padding:8px 12px 10px}
+.fab[hidden]{display:none}
+/* The bubbles are the whole point of the reference: filled, rounded, no
+   borders, no name row — who is speaking is told by side and colour alone.
+   Scoped to the thread: .note is also used by the plain text lines in the
+   program blocks, which must stay text. */
+/* The file's mark sits beside the bubble; the picture itself is the message. */
+.msgline{position:relative;display:flex;align-items:flex-end;gap:8px;touch-action:pan-y}
+.msgline.mine{flex-direction:row-reverse}
+/* Pull a message right to answer it, hold it to act on it — the two gestures a
+   chat app offers instead of a button row under every bubble. */
+.msgline .note{transition:transform 170ms var(--ease, ease)}
+.msgline.swiping .note{transition:none}
+.msgline .swipehint{position:absolute;left:0;top:50%;width:28px;height:28px;margin-top:-14px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--raised);color:var(--signal-lift);opacity:0;pointer-events:none}
+.msgline .swipehint svg{width:14px;height:14px}
+/* A voice note is played in the bubble, the way a chat app plays one. */
+/* Wide enough for the reserved clock column and a bar the thumb can actually
+   scrub: the row grows, so the bar keeps the width it had before the clock
+   stopped changing size. */
+#crewThread .note .voice{display:flex;align-items:center;gap:9px;margin:2px 0 4px;min-width:226px}
+#crewThread .note .voice__btn{width:34px;height:34px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:50%;background:rgba(0,0,0,.22);color:inherit}
+#crewThread .note.mine .voice__btn{background:rgba(0,0,0,.16)}
+#crewThread .note .voice__btn svg{width:14px;height:14px}
+#crewThread .note .voice__track{position:relative;flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.2);cursor:pointer;touch-action:none}
+/* Four pixels of colour is a bar to read; the thumb that scrubs it needs a
+   taller target than that. */
+#crewThread .note .voice__track::before{content:'';position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+#crewThread .note.mine .voice__track{background:rgba(0,0,0,.18)}
+#crewThread .note .voice__fill{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:currentColor;opacity:.8}
+/* Wide enough for "0:00 / 0:00" from the start: a clock that grows when the
+   bar is first touched would shrink the bar out from under the finger. */
+#crewThread .note .voice__time{flex:0 0 auto;min-width:11ch;text-align:right;font-family:var(--mono);font-size:10px;opacity:.82;font-variant-numeric:tabular-nums}
+.filemark{width:28px;height:28px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--raised);color:var(--dim);text-decoration:none}
+.filemark svg{width:13px;height:13px}
+.filemark:active{color:var(--signal)}
+#crewThread .note{
+  position:relative;max-width:calc(100% - 36px);
+  padding:10px 14px 7px;border-radius:20px;
+  background:var(--raised);color:var(--soft);
+  font-size:15px;line-height:1.45;
+  cursor:pointer;-webkit-tap-highlight-color:transparent;
+}
+#crewThread .note.mine{background:var(--signal);color:var(--ink)}
+#crewThread .note .body{margin:0;white-space:pre-wrap;word-break:break-word}
+/* The file shows itself first: a photo is a picture, a clip is its first
+   frame under a play mark. Whatever was typed beside it goes underneath. */
+#crewThread .note .att{display:block;margin:0 0 7px;color:inherit;text-decoration:none}
+#crewThread .note .att__thumb{display:block;width:100%;max-width:232px;max-height:184px;object-fit:cover;border-radius:12px;background:var(--booth)}
+#crewThread .note .att__wrap{position:relative;display:block;max-width:232px}
+#crewThread .note .att__play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.75)}
+#crewThread .note .att__play svg{width:26px;height:26px}
+#crewThread .note .err{margin-top:5px;font-size:11.5px;color:#FFB4B4}
+/* The stamp is in the flow, not pinned to the corner: a two-word note is
+   narrower than its own time row, and an absolutely placed stamp spilt out
+   of the bubble and got clipped by the screen edge. */
+#crewThread .note .t{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:3px;font-size:10px;color:var(--mute)}
+#crewThread .note .edited{font-size:9.5px;opacity:.8}
+#crewThread .note.mine .t{color:rgba(28,14,6,.66)}
+#crewThread .note .t .r{display:inline-flex;align-items:center;justify-content:center;width:16px;height:12px;padding:0;background:transparent;border:none;color:inherit;opacity:.85}
+#crewThread .note .t .r svg{width:11px;height:11px}
+#crewThread .note.flash{outline:2px solid var(--signal);outline-offset:2px}
+/* The quoted line a reply answers. A snapshot, so it still reads after the
+   original was dismissed — which is the point of quoting at all. */
+#crewThread .quote{margin:0 0 7px;padding:6px 10px;background:rgba(0,0,0,.24);border-left:3px solid var(--signal-lift);border-radius:9px;overflow:hidden;cursor:pointer}
+#crewThread .note.mine .quote{background:rgba(0,0,0,.17);border-left-color:rgba(30,14,6,.5)}
+#crewThread .quote b{display:block;font-size:11px;font-weight:600;color:var(--screen);margin-bottom:2px}
+#crewThread .note.mine .quote b{color:var(--ink)}
+#crewThread .quote span{display:block;font-size:12.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#crewThread .note.mine .quote span{color:rgba(28,14,6,.76)}
+.replychip{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;background:var(--raised);border-left:3px solid var(--signal);border-radius:9px}
+.replychip[hidden]{display:none}
+.replychip__text{flex:1;min-width:0}
+.replychip__text b{display:block;font-size:11px;font-weight:600;color:var(--screen)}
+.replychip__text span{display:block;font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.replychip button{width:22px;height:22px;flex:0 0 auto;background:transparent;border:none;color:var(--dim);font-size:12px;border-radius:50%}
+
+/* The media the conversation has carried, apart from the words. Same files,
+   one grid: sorting through what the team sent should not mean scrolling
+   through every note that came with them. */
+.mediagrid{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:7px;padding:12px;-webkit-overflow-scrolling:touch}
+.mediatile{position:relative;aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;border-radius:12px;overflow:hidden;background:var(--raised);color:var(--mute);text-decoration:none}
+.mediatile img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--booth)}
+.mediatile > svg{width:22px;height:22px}
+.mediatile .label{position:absolute;left:0;right:0;bottom:0;padding:14px 6px 5px;font-family:var(--mono);font-size:8.5px;color:var(--soft);background:linear-gradient(180deg,transparent,rgba(0,0,0,.82));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mediatile .kind{position:absolute;top:4px;right:4px;padding:1px 4px;border-radius:2px;background:rgba(12,11,11,.75);font-family:var(--mono);font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:var(--soft)}
+.mediaempty{margin:auto;padding:18px 20px;text-align:center;color:var(--dim);font-size:12px;line-height:1.6}
+.mediaempty[hidden]{display:none}
+
+/* The card's own navigation, the way the reference widget carries Home, Help
+   and Messages: two places in this conversation, not two windows. */
+.chatnav{display:flex;border-top:1px solid var(--edge)}
+.chatnav button{flex:1;padding:9px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:4px;background:transparent;border:none;color:var(--mute);font-family:inherit;font-size:12px;font-weight:500}
+.chatnav button svg{width:19px;height:19px}
+.chatnav button.on{color:var(--signal-lift)}
+.chatnav button span{display:inline-flex;align-items:center;gap:5px}
+.chatnav button b{min-width:16px;padding:0 4px;border-radius:8px;background:var(--edge);color:var(--soft);font-size:10px;font-weight:600;line-height:15px}
+.chatnav button b:empty{display:none}
+.chatnav button.on b{background:var(--signal);color:var(--ink)}
+.sheet__empty{margin:auto;text-align:center;padding:18px 8px;color:var(--dim);font-size:12px;line-height:1.6}
+.crewfile{display:flex;align-items:center;gap:8px;margin-bottom:7px;padding:6px 8px;background:var(--raised);border:1px solid var(--edge);border-radius:var(--r);font-family:var(--mono);font-size:10.5px;color:var(--soft)}
+.crewfile[hidden]{display:none}
+.crewfile span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.crewfile button{padding:2px 7px;background:transparent;border:1px solid var(--edge);color:var(--dim);font-size:11px}
+.crewrow{display:flex;align-items:flex-end;gap:7px}
+.crewrow textarea{
+  flex:1;min-width:0;min-height:40px;max-height:110px;padding:9px 14px;
+  background:var(--raised);border:1px solid transparent;color:var(--screen);
+  font-family:inherit;font-size:15px;line-height:1.4;border-radius:20px;resize:none;outline:none;
+}
+.crewrow textarea:focus{border-color:var(--edge);box-shadow:none}
+.crewrow .attach{width:40px;height:40px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:var(--raised);border:none;border-radius:50%;color:var(--dim)}
+.crewrow .attach svg{width:18px;height:18px}
+.crewrow .attach.on{color:var(--signal);background:var(--signal-wash)}
+.crewrow .send{height:40px;padding:0 16px;flex:0 0 auto;background:var(--signal);color:var(--ink);font-weight:600;border:none;border-radius:20px}
+.crewrow .send:active{background:var(--signal-lift)}
+.crewrow .send[hidden],.crewrow .mic[hidden]{display:none}
+/* The mic sits where Send is, and Send takes its place the moment a character
+   is typed: the button says what pressing it would do. */
+.crewrow .mic{width:40px;height:40px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:0;background:var(--signal);color:var(--ink);border:none;border-radius:50%;touch-action:none}
+.crewrow .mic svg{width:20px;height:20px}
+.crewrow .mic.rec{background:#FF4D4D;color:#fff}
+/* Shown only where the browser has no microphone to give: a phone on the
+   plain http link. It is the way to the https twin of this same page. */
+.securetip{display:block;margin:0 0 8px;padding:8px 10px;border-radius:10px;background:rgba(255,197,66,.12);border:1px solid rgba(255,197,66,.34);color:#FFCF74;font-size:12px;font-weight:600;line-height:1.4;text-decoration:none}
+.securetip[hidden]{display:none}
+.recrec{display:none;align-items:center;gap:9px;margin-bottom:8px;padding:6px 10px;background:rgba(255,77,77,.1);border:1px solid rgba(255,77,77,.35);border-radius:var(--r)}
+.recrec.on{display:flex}
+.recrec .dot{width:8px;height:8px;flex:0 0 auto;border-radius:50%;background:#FF4D4D;animation:recpulse 1s infinite}
+@keyframes recpulse{0%,100%{opacity:1}50%{opacity:.2}}
+.recrec .time{flex:0 0 auto;font-family:var(--mono);font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
+.recrec .hint{flex:1;min-width:0;font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recrec button{padding:2px 6px;background:transparent;border:none;color:var(--dim);font-size:16px}
+/* Held on a message: what can be done with it, in the place a thumb reaches. */
+.sheetmenu{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.55)}
+.sheetmenu[hidden]{display:none}
+.sheetmenu__card{width:100%;max-width:430px;margin:0 10px calc(12px + env(safe-area-inset-bottom));background:var(--raised);border:1px solid var(--edge);border-radius:16px;overflow:hidden;box-shadow:0 18px 44px rgba(0,0,0,.5)}
+.sheetmenu__card header{padding:9px 14px;border-bottom:1px solid var(--edge);font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sheetmenu__card header:empty{display:none}
+.sheetmenu button{width:100%;display:flex;align-items:center;gap:12px;padding:13px 14px;background:transparent;border:none;border-top:1px solid var(--edge);color:var(--soft);font-family:inherit;font-size:14.5px;text-align:left}
+.sheetmenu button:first-of-type{border-top:none}
+.sheetmenu button svg{width:17px;height:17px;flex:0 0 auto;color:inherit}
+.sheetmenu button.danger{color:#FF8A8A}
+.sheetmenu button:active{background:var(--edge)}
+
 /* ── toast + banner ─────────────────────────────────────────────────────── */
 #toast{
-  position:fixed;left:50%;bottom:calc(168px + env(safe-area-inset-bottom));transform:translate(-50%,12px);
+  position:fixed;left:50%;bottom:calc(226px + env(safe-area-inset-bottom));transform:translate(-50%,12px);
   padding:9px 14px;border-radius:var(--r);font-size:12px;font-weight:500;
   background:var(--raised);color:var(--soft);border:1px solid var(--edge);
   opacity:0;pointer-events:none;transition:opacity 180ms var(--ease),transform 180ms var(--ease);
@@ -448,11 +676,15 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
       <button type="button" data-mode="lowerThird" aria-pressed="false" title="Lower third">LT</button>
     </div>
   </div>
+  <div class="booksug" id="bookSug" role="group" aria-label="Matching books" hidden></div>
   <div class="seek">
     <label class="version">
       <select id="version" aria-label="Bible translation"></select>
     </label>
-    <input id="q" type="search" placeholder="John 3:16 or a phrase…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <span class="qfield">
+      <input id="q" type="search" placeholder="John 3:16 or a phrase…" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+      <span class="qghost" id="qGhost" aria-hidden="true" hidden><span class="typed"></span><span class="rest"></span></span>
+    </span>
     <button id="go">Search</button>
   </div>
   <div class="transport">
@@ -460,6 +692,115 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     <button class="step" id="next">Next</button>
     <button class="ghost" id="blackout">Blackout</button>
     <button class="ghost" id="clear">Clear</button>
+  </div>
+</div>
+
+<!-- 5. crew messages: a private line to the desk, never to the screen -->
+<button type="button" class="fab" id="crewFab" aria-label="Messages to the control desk" title="Messages">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+    <line x1="8" y1="11" x2="16" y2="11" />
+    <line x1="8" y1="14.5" x2="13" y2="14.5" />
+  </svg>
+  <span class="badge" id="crewBadge" hidden></span>
+</button>
+
+<div class="sheet" id="crewSheet" hidden>
+  <div class="chatcard" role="dialog" aria-modal="true" aria-label="Messages and media">
+    <div class="chatcard__head">
+      <span class="chatcard__avatar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+      </span>
+      <div class="chatcard__title">
+        <span class="chatcard__name">Messages</span>
+        <span class="chatcard__status">Sending as
+          <input class="chatcard__you" id="crewName" type="text" maxlength="24" placeholder="your name" aria-label="Your name" autocomplete="off" autocapitalize="words" />
+        </span>
+      </div>
+      <button type="button" class="chatcard__close" id="crewClose" aria-label="Close messages">✕</button>
+    </div>
+
+    <div class="chatcard__body">
+      <section class="chatpane on" id="crewPaneMessages">
+        <p class="threadintro">Only the control desk sees these</p>
+        <div class="sheet__thread" id="crewThread"></div>
+        <form class="chatcomposer" id="crewForm">
+          <div class="replychip" id="crewEditChip" hidden>
+            <div class="replychip__text">
+              <b>Editing your message</b>
+              <span>Change the words and save</span>
+            </div>
+            <button type="button" id="crewEditCancel" aria-label="Cancel edit">✕</button>
+          </div>
+          <div class="replychip" id="crewReplyChip" hidden>
+            <div class="replychip__text">
+              <b id="crewReplyWho"></b>
+              <span id="crewReplyText"></span>
+            </div>
+            <button type="button" id="crewReplyClear" aria-label="Cancel reply">✕</button>
+          </div>
+          <div class="crewfile" id="crewFileChip" hidden>
+            <span id="crewFileName"></span>
+            <button type="button" id="crewFileClear" aria-label="Remove file">✕</button>
+          </div>
+          <div class="recrec" id="crewRec">
+            <span class="dot"></span>
+            <span class="time" id="crewRecTime">0:00</span>
+            <span class="hint" id="crewRecHint">Recording — release to send</span>
+            <button type="button" id="crewRecCancel" aria-label="Cancel recording" title="Cancel">✕</button>
+          </div>
+          <a class="securetip" id="crewSecureLink" href="#" hidden>Voice notes need the secure link — tap to open it</a>
+          <div class="crewrow">
+            <label class="attach" id="crewAttach" for="crewFileInput" title="Attach a photo or video">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
+            </label>
+            <input id="crewFileInput" type="file" accept="image/*,video/*" hidden />
+            <textarea id="crewText" rows="1" placeholder="Message the desk…" maxlength="2000"></textarea>
+            <button type="button" class="mic" id="crewMic" aria-label="Record a voice note" title="Hold to record a voice note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+                <line x1="12" y1="18" x2="12" y2="22" />
+              </svg>
+            </button>
+            <button type="submit" class="send" id="crewSend">Send</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="chatpane" id="crewPaneMedia">
+        <div class="mediagrid" id="crewMedia"></div>
+        <div class="mediaempty" id="crewMediaEmpty">Photos and videos sent in this chat appear here.</div>
+      </section>
+    </div>
+
+    <nav class="chatnav" id="crewTabs" aria-label="Messages and media">
+      <button type="button" data-crewtab="media" aria-selected="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <polyline points="21 15 16 10 5 21" />
+        </svg>
+        <span>Media <b id="crewMediaCount"></b></span>
+      </button>
+      <button type="button" data-crewtab="messages" class="on" aria-selected="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+        </svg>
+        <span>Messages</span>
+      </button>
+    </nav>
+  </div>
+</div>
+
+<div class="sheetmenu" id="crewMenu" hidden>
+  <div class="sheetmenu__card" role="menu" aria-label="Message actions">
+    <header id="crewMenuQuote"></header>
+    <div id="crewMenuItems"></div>
   </div>
 </div>
 
@@ -475,6 +816,28 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
      the WebSocket, which cannot carry a custom header. The HttpOnly cookie
      the server set covers both if this is ever absent. */
   const TOKEN = new URLSearchParams(location.search).get('token') || '';
+  /* The barcode carries an invite, not the app's own launch key: a relaunch on
+     the desk would unpair the whole team, and a photograph of the code would
+     pair a phone until that same relaunch. The invite is exchanged once for a
+     credential this phone keeps, and after that the REST header, the socket
+     and a later page load all present it — so a restart leaves the team
+     connected, and a revoked phone stops answering. */
+  const CREW_TOKEN = 'bsp.remote.crew.token';
+  function storedCrewToken() {
+    try { return localStorage.getItem(CREW_TOKEN) || ''; } catch { return ''; }
+  }
+  function saveCrewToken(value) {
+    try { localStorage.setItem(CREW_TOKEN, value); } catch { /* storage off */ }
+  }
+  /* What this page presents. A token in the link is the newest thing the
+     operator has — a code just scanned, or the desk's own launch link — so it
+     is what this load presents; the credential kept from an earlier pairing
+     answers only a load that arrived without one. The other way round, a phone
+     whose credential the desk has revoked kept presenting that dead key and
+     every request answered 401, so a freshly scanned code could not get it
+     back: the page stayed locked with no way forward but clearing site data.
+     The cookie the server set covers the page either way. */
+  let CREDENTIAL = TOKEN || storedCrewToken();
   const API_BASE = window.location.origin;
 
   const $ = (id) => document.getElementById(id);
@@ -482,6 +845,10 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   const dotsEl = $('dots');
   const resultsEl = $('results');
   const qEl = $('q');
+  const bookSugEl = $('bookSug');
+  const qGhostEl = $('qGhost');
+  const qGhostTyped = qGhostEl.firstElementChild; // the typed text, measured
+  const qGhostRest = qGhostEl.lastElementChild;   // the completion, drawn
   const prevBtn = $('prev');
   const nextBtn = $('next');
   const blackoutBtn = $('blackout');
@@ -768,7 +1135,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   async function api(method, path, body) {
     try {
       const opts = { method, headers: {} };
-      if (TOKEN) opts.headers['x-bsp-token'] = TOKEN;
+      if (CREDENTIAL) opts.headers['x-bsp-token'] = CREDENTIAL;
       if (body) {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(body);
@@ -776,7 +1143,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
       const res = await fetch(API_BASE + path, opts);
       if (res.status === 401 || res.status === 403) {
         unauthorized = true;
-        banner('This link has expired', 'The app restarted since this page was opened, so its key no longer works. Rescan the QR code in Settings → Output.');
+        banner('This phone is not paired any more', 'The desk revoked its access, or the code it was paired from has expired. Scan the code the app is showing now — the rest of the team is unaffected.');
         return { ok: false };
       }
       if (unauthorized) { unauthorized = false; banner(null); }
@@ -834,6 +1201,11 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     /* Strong's numbers are worded per translation and the book names change
        with it, so nothing cached from the old one can be reused. */
     strongsCache.clear();
+    /* The chips on screen are named in the translation just left, and the shelf
+       is kept per translation, so they are asked for again here. Only a row
+       that is already showing is repainted: changing translation is not a
+       reason to open one. */
+    if (!bookSugEl.hidden && qEl.value.trim()) void refreshBookChoices({ keepRow: true });
     if (opts.dual && opts.dualVersion === currentVersion()) {
       const other = versions.find((version) => version.id !== currentVersion());
       if (other) opts.dualVersion = other.id;
@@ -1286,6 +1658,110 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     }
   }
 
+  /* ── book completion in the search box ────────────────── */
+
+  /* The desk's book list for the translation on screen, fetched once per
+     translation rather than with every keystroke. */
+  let bookShelf = null;
+  let bookShelfVersion = null;
+
+  function foldName(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+  }
+
+  /* Names, not abbreviations: the standard ones the phone is given ("ecc",
+     "1 the", "rev", "ps") are beginnings of the name itself, and the desk
+     resolves whatever leaves here anyway. A chapter number means the operator
+     has moved on to the reference, so nothing is suggested then. */
+  function bookChoicesFor(value, books) {
+    const typed = foldName(value);
+    if (!typed || !/^[1-3]?[a-z]*$/.test(typed)) return [];
+    /* A name already there in full is nothing to suggest: it is what the box
+       holds after a chip or a space, and coming back to the box should not
+       offer what the operator has just accepted. */
+    if (books.some((book) => foldName(book.name) === typed)) return [];
+    return books.filter((book) => foldName(book.name).startsWith(typed)).slice(0, 8);
+  }
+
+  /* The one book the box can be completed to, if any. The desk waits for
+     three letters before it names a book — "am", "he" and "is" are words as
+     often as they are books — and this box searches the text too, so it waits
+     the same way. An optional book number, then letters: a chapter number has
+     already ended the name. */
+  function bookCompletionFor(value, books) {
+    if (!/^[1-3]?[a-z]{3,}$/.test(foldName(value))) return null;
+    const choices = bookChoicesFor(value, books);
+    return choices.length === 1 ? String(choices[0].name || '') : null;
+  }
+
+  /* The desk's faint preview of the letters the box would add after the caret.
+     Shown only when those letters are already the name's own beginning, so a
+     space that has ended the word, or a spelling the fold smoothed over,
+     previews nothing rather than reading as a rewrite of what was typed. */
+  function paintBookGhost() {
+    const typed = qEl.value;
+    const name = bookCompletionFor(typed, bookShelf || []);
+    const rest = name && name.slice(0, typed.length).toLowerCase() === typed.toLowerCase()
+      ? name.slice(typed.length)
+      : '';
+    qGhostTyped.textContent = typed;
+    qGhostRest.textContent = rest;
+    qGhostEl.hidden = !rest;
+  }
+
+  function takeBookName(name) {
+    qEl.value = name + ' ';
+    qEl.focus();
+    qEl.setSelectionRange(qEl.value.length, qEl.value.length);
+    bookSugEl.hidden = true;
+    paintBookGhost();
+  }
+
+  /* Chips for whatever is in the box, loading the book list on first use.
+     `keepRow` is the translation change: the row is on screen, but the box is
+     not focused (the select is), and it has to be repainted in the names of the
+     translation just chosen rather than left naming books in the old one until
+     the next keystroke. */
+  async function refreshBookChoices(options) {
+    const keepRow = Boolean(options && options.keepRow);
+    const version = currentVersion();
+    if (!bookShelf || bookShelfVersion !== version) {
+      const data = await api('GET', '/api/bible/books?versionId=' + encodeURIComponent(version));
+      if (!data || !data.ok || !Array.isArray(data.books)) return;
+      bookShelf = data.books;
+      bookShelfVersion = version;
+    }
+    /* A list that arrives after another translation was chosen names its books
+       in the language just left, and that switch has a call of its own. */
+    if (bookShelfVersion !== currentVersion()) return;
+    /* The operator may have typed on, or left the box, while the list loaded;
+       a translation change repaints a row that is already showing. */
+    if (!keepRow && document.activeElement !== qEl) return;
+    const choices = bookChoicesFor(qEl.value, bookShelf);
+    /* More than one book left is the row's job. One book left is the ghost's:
+       the box already previews its name and Space takes it, so a lone chip
+       would only repeat what the preview is saying. */
+    bookSugEl.replaceChildren(...(choices.length > 1 ? choices.map((book) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'booksug__chip';
+      chip.dataset.book = book.name;
+      chip.textContent = book.name;
+      /* Keeps the box focused through the press: on a phone the keyboard must
+         not close and reopen, and a row rebuilt between press and release
+         would swallow the tap. */
+      chip.addEventListener('pointerdown', (event) => event.preventDefault());
+      chip.addEventListener('click', () => takeBookName(book.name));
+      return chip;
+    }) : []));
+    bookSugEl.hidden = choices.length <= 1;
+    paintBookGhost();
+  }
+
   /* ── book navigator ───────────────────────────────────── */
 
   async function openBrowser() {
@@ -1512,10 +1988,16 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
      list agrees with the strip straight after a tap, without another search. */
   /** The translation of what is actually on screen, upper-cased for a label.
    *  Read from the live scene rather than from the picker: after a translation
-   *  change the old text is still up until the next verse goes out. */
+   *  change the old text is still up until the next verse goes out. The label
+   *  comes from the reference the scene prints, "John 3:16 (KJV)", because the
+   *  version field carries the id — KJV_EWB for an imported copy of the same
+   *  text — and the phone has to say what the room is reading. */
   function liveVersion() {
     const content = live && live.scene && live.scene.content;
-    return content && content.version ? String(content.version).toUpperCase() : '';
+    if (!content) return '';
+    const tagged = /\(([^)]+)\)\s*$/.exec(String(content.reference || ''));
+    if (tagged) return tagged[1].toUpperCase();
+    return content.version ? String(content.version).toUpperCase() : '';
   }
 
   function syncTagged() {
@@ -1556,6 +2038,7 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 
   async function search(query) {
     const term = String(query || '').trim();
+    bookSugEl.hidden = true;
     if (!term || searching) return;
     /* A search is a fresh start; leave the book shelf if it was open. */
     if (booksOpen) {
@@ -1903,12 +2386,1041 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
     else toast('Could not stop NDI', true);
   }
 
+  /* ── crew messages ────────────────────────────────────── */
+
+  /* The device key is what makes this phone one correspondent rather than an
+     anonymous socket: the desk can answer it by name, and a reload mid-service
+     picks the same thread back up. It is not a credential — the session token
+     still gates every request — so it can live in the phone's own storage. */
+  const CREW_KEY = 'bsp.remote.crew.key';
+  const CREW_NAME = 'bsp.remote.crew.name';
+  const CREW_THREAD = 'bsp.remote.crew.thread';
+  /* The same ceiling the app enforces: a bigger file is refused here, before
+     it is read, so a long video in a pocket cannot stall the phone or the
+     console. */
+  const CREW_MAX_BYTES = 24 * 1024 * 1024;
+
+  let crewName = storedCrewName();
+  let crewKey = storedCrewKey();
+  let crewMessages = readCrewThread();
+  let crewUnread = 0;
+  let crewPending = null;   // a file read and waiting to be sent
+  let crewSending = false;
+  let crewTab = 'messages'; // which half of the card is showing
+  let crewReply = null;     // the message the next send answers, if any
+  let crewEditing = null;   // the message being rewritten, if any
+  let crewRec = null;       // the live recording: { recorder, stream, chunks, startedAt, timer, handsFree, canceled }
+  let crewMicHeld = 0;      // when the mic went down, to tell a hold from a tap
+
+  const VOICE_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+  const VOICE_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>';
+  const MENU_ICON = {
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    reply: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 19v-3a4 4 0 0 0-4-4H4"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+    save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
+  };
+  /* One element for the whole thread: a chat plays one voice note at a time. */
+  const crewVoice = { el: null, id: '', box: null, seek: 0 };
+
+  function storedCrewKey() {
+    let key = '';
+    try { key = localStorage.getItem(CREW_KEY) || ''; } catch { /* storage off */ }
+    if (!key) {
+      key = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : 'phone-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      try { localStorage.setItem(CREW_KEY, key); } catch { /* storage off */ }
+    }
+    return key;
+  }
+
+  function storedCrewName() {
+    try { return localStorage.getItem(CREW_NAME) || ''; } catch { return ''; }
+  }
+
+  /**
+   * The one exchange this page makes from the barcode: the invite in, a
+   * credential of its own out. It then leaves the address bar, so a
+   * photograph of this phone's own screen cannot pair another one.
+   *
+   * A page opened without an invite — the https twin, a reload — has nothing
+   * to exchange and simply presents the credential (or its cookie) it already
+   * has. */
+  async function pairThisPhone() {
+    if (!TOKEN || storedCrewToken()) return;
+    try {
+      const res = await fetch(API_BASE + '/api/crew/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-bsp-token': TOKEN },
+        body: JSON.stringify({ invite: TOKEN, key: crewKey, name: crewDisplayName() }),
+      });
+      const data = await res.json();
+      if (!data || !data.ok || !data.token) return;
+      saveCrewToken(data.token);
+      CREDENTIAL = data.token;
+      history.replaceState(null, '', location.pathname);
+    } catch {
+      /* The invite still covers this page until its own window ends. */
+    }
+  }
+
+  /** The name the desk sees. A blank field is not nothing to call them — but
+   *  it must not be the first four letters of the key's own prefix either. */
+  function crewDisplayName() {
+    if (crewName) return crewName;
+    const tail = String(crewKey).replace(/^phone-/, '').replace(/[^a-z0-9]/gi, '').slice(0, 4).toUpperCase();
+    return 'Phone ' + (tail || 'crew');
+  }
+
+  function readCrewThread() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(CREW_THREAD) || '[]');
+      return Array.isArray(raw) ? raw.filter((message) => message && message.id) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /* Kept on the phone as well as in the app: a dropped socket should not blank
+     the thread the operator was reading, and the app's copy is the truth the
+     next fetch restores. */
+  function storeCrewThread(messages) {
+    crewMessages = messages.slice(-80);
+    try { localStorage.setItem(CREW_THREAD, JSON.stringify(crewMessages)); } catch { /* storage off */ }
+    paintCrewThread();
+    paintCrewBadge();
+    paintCrewMediaCount();
+    if (crewTab === 'media') paintCrewMedia();
+  }
+
+  function crewVisible(message) {
+    if (!message) return false;
+    if (message.direction === 'out') {
+      if (message.to === 'all' || message.toKey === crewKey) return true;
+      /* A reply the desk addressed to several phones, this one among them. */
+      return message.to === 'selected' && Array.isArray(message.toKeys) && message.toKeys.includes(crewKey);
+    }
+    return message.fromKey === crewKey;
+  }
+
+  function crewReceive(msg) {
+    if (msg.type === 'crew:history' && Array.isArray(msg.messages)) {
+      storeCrewThread(msg.messages);
+      return;
+    }
+    /* An edited message keeps its place: only the words changed. */
+    if (msg.type === 'crew:edited' && msg.message) {
+      storeCrewThread(crewMessages.map((item) => (item.id === msg.message.id ? msg.message : item)));
+      return;
+    }
+    /* Unsent: the bubble goes away now, rather than on the next reload. */
+    if (msg.type === 'crew:removed' && msg.id) {
+      storeCrewThread(crewMessages.filter((item) => item.id !== msg.id));
+      return;
+    }
+    const message = msg.message;
+    if (!crewVisible(message)) return;
+    storeCrewThread(crewMessages.filter((item) => item.id !== message.id).concat(message));
+    if (message.direction === 'out' && $('crewSheet').hidden) {
+      crewUnread += 1;
+      paintCrewBadge();
+      toast('Desk: ' + ((message.text || 'a file').slice(0, 60)));
+    }
+  }
+
+  function paintCrewBadge() {
+    const badge = $('crewBadge');
+    badge.textContent = crewUnread > 9 ? '9+' : String(crewUnread);
+    badge.hidden = crewUnread === 0;
+  }
+
+  function paintCrewThread() {
+    const thread = $('crewThread');
+    /* Captured before the paint scrolls: a photo decodes after the bubble is
+       measured, so a thread that was at the bottom needs pinning again when
+       the picture finally has its height. Only if the reader was following. */
+    const wasAtBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+    const pin = () => { if (wasAtBottom) thread.scrollTop = thread.scrollHeight; };
+    thread.innerHTML = '';
+    if (!crewMessages.length) {
+      const empty = document.createElement('div');
+      empty.className = 'sheet__empty';
+      empty.textContent = 'Send a note, a quote or a file to the control desk. It stays in the app — nothing here goes on the screen by itself.';
+      thread.appendChild(empty);
+      return;
+    }
+
+    crewMessages.forEach((message) => {
+      /* Mine on the right, the desk on the left — the same reading order as a
+         conversation, and the direction is also in the label. */
+      const card = document.createElement('div');
+      card.className = 'note' + (message.direction === 'out' ? '' : ' mine');
+      card.dataset.id = message.id;
+      /* No name row and no header chrome: in the reference the side of the
+         bubble and its colour say who is talking. The time and the reply
+         affordance sit quietly inside the bubble's bottom edge, and tapping
+         the bubble itself answers it. */
+      card.addEventListener('click', () => startCrewReply(message));
+
+      const stamp = document.createElement('div');
+      stamp.className = 't';
+      const when = document.createElement('span');
+      when.textContent = new Date(message.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      stamp.appendChild(when);
+      if (message.editedAt) {
+        const edited = document.createElement('span');
+        edited.className = 'edited';
+        edited.textContent = 'edited';
+        stamp.appendChild(edited);
+      }
+
+      if (message.replyTo) {
+        const quote = document.createElement('div');
+        quote.className = 'quote';
+        const quoteName = document.createElement('b');
+        const fromName = message.replyTo.fromName;
+        quoteName.textContent = fromName && fromName === crewDisplayName() ? 'You' : fromName;
+        const quoteText = document.createElement('span');
+        quoteText.textContent = message.replyTo.text || message.replyTo.attachmentName;
+        quote.appendChild(quoteName);
+        quote.appendChild(quoteText);
+        quote.title = 'Jump to the message this answers';
+        quote.addEventListener('click', (event) => { event.stopPropagation(); crewScrollTo(message.replyTo.id); });
+        card.appendChild(quote);
+      }
+
+      /* A voice note is played where it sits, not opened somewhere else. */
+      if (message.attachment && message.attachment.type === 'audio' && message.attachment.url) {
+        card.appendChild(crewVoiceBubble(message));
+      } else if (message.attachment) {
+        const attachment = message.attachment;
+        const source = attachment.url ? API_BASE + attachment.url : '';
+        if (source) {
+          const att = document.createElement('a');
+          att.className = 'att';
+          att.href = source;
+          att.target = '_blank';
+          att.rel = 'noopener';
+          att.title = 'Open ' + (attachment.name || 'the file');
+
+          if (attachment.type === 'image') {
+            const img = document.createElement('img');
+            img.className = 'att__thumb';
+            img.src = source;
+            img.alt = attachment.name || '';
+            img.loading = 'lazy';
+            img.addEventListener('load', pin);
+            att.appendChild(img);
+          } else {
+            const wrap = document.createElement('span');
+            wrap.className = 'att__wrap';
+            const video = document.createElement('video');
+            video.className = 'att__thumb';
+            video.src = source;
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = 'metadata';
+            /* Chromium paints nothing for a bare video element until it has
+               decoded a frame; a nudge off zero gives the bubble its picture. */
+            video.addEventListener('loadeddata', () => { try { video.currentTime = 0.1; } catch { /* not seekable yet */ } pin(); }, { once: true });
+            wrap.appendChild(video);
+            const play = document.createElement('span');
+            play.className = 'att__play';
+            play.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>';
+            wrap.appendChild(play);
+            att.appendChild(wrap);
+          }
+
+          /* Opening the file must not also start a reply on the bubble. */
+          att.addEventListener('click', (event) => event.stopPropagation());
+          card.appendChild(att);
+        }
+      }
+
+      /* textContent throughout: this text came from another device and must not
+         be able to introduce markup into the page. */
+      if (message.text) {
+        const body = document.createElement('div');
+        body.className = 'body';
+        body.textContent = message.text;
+        card.appendChild(body);
+      }
+
+      if (message.attachmentError) {
+        const error = document.createElement('div');
+        error.className = 'err';
+        error.textContent = message.attachmentError;
+        card.appendChild(error);
+      }
+
+      card.appendChild(stamp);
+
+      /* The paperclip is not part of the message: it sits beside the bubble,
+         where a chat app puts a file's marker, and opens the file itself. */
+      const line = document.createElement('div');
+      line.className = 'msgline' + (message.direction === 'out' ? '' : ' mine');
+      line.dataset.id = message.id;
+      line.appendChild(card);
+      if (message.attachment) {
+        const mark = document.createElement('a');
+        mark.className = 'filemark';
+        const source = message.attachment.url ? API_BASE + message.attachment.url : '';
+        if (source) {
+          mark.href = source;
+          mark.target = '_blank';
+          mark.rel = 'noopener';
+        }
+        mark.title = message.attachment.name || 'File';
+        mark.setAttribute('aria-label', 'Open ' + (message.attachment.name || 'the file'));
+        mark.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
+        mark.addEventListener('click', (event) => event.stopPropagation());
+        line.appendChild(mark);
+      }
+      /* Pull to answer, hold to act. Both live on the row, so every bubble has
+         them without a button under each one. */
+      attachCrewGestures(line, card, message);
+      thread.appendChild(line);
+    });
+    thread.scrollTop = thread.scrollHeight;
+  }
+
+  /* ── the media half of the card ──────────────────────── */
+
+  /** Every file the conversation has carried, with the message it came on. */
+  function crewMediaItems() {
+    return crewMessages.filter((message) => message.attachment && message.attachment.url);
+  }
+
+  function paintCrewMediaCount() {
+    const count = crewMediaItems().length;
+    $('crewMediaCount').textContent = count ? String(count) : '';
+  }
+
+  /**
+   * One grid, newest first, separate from the words. Sorting through what the
+   * team sent should not mean scrolling past every note that came with it.
+   * Each tile opens the file itself — the media server's URL, so an image can
+   * be looked at full size and a clip played without leaving this page.
+   */
+  function paintCrewMedia() {
+    const grid = $('crewMedia');
+    const items = crewMediaItems().slice().reverse();
+    $('crewMediaEmpty').hidden = items.length > 0;
+    grid.innerHTML = '';
+
+    items.forEach((message) => {
+      const attachment = message.attachment;
+      const tile = document.createElement('a');
+      tile.className = 'mediatile';
+      tile.href = API_BASE + attachment.url;
+      tile.target = '_blank';
+      tile.rel = 'noopener';
+      const who = message.direction === 'out' ? 'from the desk' : 'sent by you';
+      tile.title = (attachment.name || 'File') + ' · ' + who;
+
+      if (attachment.type === 'image') {
+        const img = document.createElement('img');
+        img.src = API_BASE + attachment.url;
+        img.alt = attachment.name || '';
+        img.loading = 'lazy';
+        tile.appendChild(img);
+      } else if (attachment.type === 'audio') {
+        tile.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/></svg>';
+      } else {
+        tile.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>';
+      }
+
+      const kindLabel = attachment.type === 'audio' ? 'Voice' : attachment.type === 'video' ? 'Video' : 'Image';
+      const kind = document.createElement('span');
+      kind.className = 'kind';
+      kind.textContent = kindLabel;
+      tile.appendChild(kind);
+
+      const label = document.createElement('span');
+      label.className = 'label';
+      label.textContent = attachment.name || kindLabel;
+      tile.appendChild(label);
+
+      grid.appendChild(tile);
+    });
+  }
+
+  function setCrewTab(name) {
+    crewTab = name === 'media' ? 'media' : 'messages';
+    $('crewPaneMessages').classList.toggle('on', crewTab === 'messages');
+    $('crewPaneMedia').classList.toggle('on', crewTab === 'media');
+    Array.prototype.forEach.call($('crewTabs').children, (btn) => {
+      const on = btn.dataset.crewtab === crewTab;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (crewTab === 'media') paintCrewMedia();
+    else { paintCrewThread(); $('crewText').focus(); }
+  }
+
+  function startCrewReply(message) {
+    crewReply = message;
+    $('crewReplyWho').textContent = message.direction === 'out' ? 'Control desk' : 'You';
+    $('crewReplyText').textContent = message.text || (message.attachment ? message.attachment.name : '');
+    $('crewReplyChip').hidden = false;
+    $('crewText').focus();
+  }
+
+  function clearCrewReply() {
+    crewReply = null;
+    $('crewReplyChip').hidden = true;
+  }
+
+  /** Copies a note or its file name, on a page that is not a secure origin. */
+  function copyCrewMessage(message) {
+    const text = (message.text || (message.attachment && message.attachment.name) || '').trim();
+    if (!text) return;
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(() => toast('Copied')).catch(() => legacyCopy(text));
+      return;
+    }
+    /* Served over plain http on the church LAN, where the async clipboard API
+       is not available at all. The selection trick is the only way in. */
+    legacyCopy(text);
+  }
+
+  function legacyCopy(text) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.top = '-1000px';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { copied = false; }
+    document.body.removeChild(area);
+    toast(copied ? 'Copied' : 'Could not copy that', !copied);
+  }
+
+  /** Rewrites one of your own notes in place: same bubble, same place. */
+  function startCrewEdit(message) {
+    if (!message || message.direction !== 'in' || !message.text) return;
+    crewEditing = message;
+    crewReply = null;
+    $('crewReplyChip').hidden = true;
+    clearCrewFile();
+    $('crewEditChip').hidden = false;
+    $('crewText').value = message.text;
+    setCrewTab('messages');
+    paintCrewComposer();
+    $('crewText').focus();
+  }
+
+  function cancelCrewEdit() {
+    crewEditing = null;
+    $('crewEditChip').hidden = true;
+    $('crewText').value = '';
+    paintCrewComposer();
+  }
+
+  function crewScrollTo(id) {
+    if (!id) return;
+    const target = Array.prototype.find.call($('crewThread').children, (el) => el.dataset.id === id);
+    if (!target) return;
+    target.scrollIntoView({ block: 'center' });
+    target.classList.add('flash');
+    setTimeout(() => target.classList.remove('flash'), 1200);
+  }
+
+  function crewOpen() {
+    $('crewSheet').hidden = false;
+    $('crewFab').hidden = true;
+    if (crewEditing) cancelCrewEdit();
+    crewUnread = 0;
+    paintCrewBadge();
+    setCrewTab('messages');
+    paintCrewThread();
+    paintCrewMediaCount();
+    paintCrewComposer();
+    void crewLoad();
+    $('crewText').focus();
+  }
+
+  function crewClose() {
+    $('crewSheet').hidden = true;
+    $('crewFab').hidden = false;
+    clearCrewReply();
+    if (crewEditing) cancelCrewEdit();
+  }
+
+  async function crewLoad() {
+    const data = await api('GET', '/api/crew/messages?key=' + encodeURIComponent(crewKey));
+    if (data && data.ok && Array.isArray(data.messages)) storeCrewThread(data.messages);
+  }
+
+  /** Tell the desk which phone this is, so it can answer this one rather than
+   *  the room. Sent on every socket open, because a reconnect is a new socket. */
+  function crewIdentify() {
+    if (!ws || ws.readyState !== 1) return;
+    try { ws.send(JSON.stringify({ type: 'crew:identify', key: crewKey, name: crewDisplayName() })); } catch { /* closing */ }
+  }
+
+  function clearCrewFile() {
+    crewPending = null;
+    $('crewFileChip').hidden = true;
+    $('crewFileInput').value = '';
+    $('crewAttach').classList.remove('on');
+    paintCrewComposer();
+  }
+
+  function pickCrewFile() {
+    const file = $('crewFileInput').files && $('crewFileInput').files[0];
+    if (!file) return;
+    if (file.size > CREW_MAX_BYTES) {
+      toast('That file is over 24 MB — send a shorter clip', true);
+      $('crewFileInput').value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      crewPending = { name: file.name || 'file', mime: file.type || '', data: String(reader.result || '') };
+      const size = file.size >= 1024 * 1024
+        ? (file.size / 1024 / 1024).toFixed(1) + ' MB'
+        : Math.max(1, Math.round(file.size / 1024)) + ' KB';
+      $('crewFileName').textContent = (file.name || 'file') + ' · ' + size;
+      $('crewFileChip').hidden = false;
+      $('crewAttach').classList.add('on');
+      paintCrewComposer();
+    };
+    reader.onerror = () => toast('Could not read that file', true);
+    reader.readAsDataURL(file);
+  }
+
+  /** What goes on the wire for any send: a note, a file, or a voice note. */
+  function crewSendBody(text, attachment) {
+    return {
+      key: crewKey,
+      name: crewDisplayName(),
+      text: text || '',
+      attachment: attachment || null,
+      replyTo: crewReply ? {
+        id: crewReply.id,
+        fromName: crewReply.direction === 'out' ? 'Control desk' : crewDisplayName(),
+        text: crewReply.text,
+        attachmentName: crewReply.attachment ? crewReply.attachment.name : '',
+      } : null,
+    };
+  }
+
+  async function crewSend(event) {
+    if (event) event.preventDefault();
+    if (crewRec) { stopCrewRecording(false); return; }
+    if (crewSending) return;
+    const text = $('crewText').value.trim();
+
+    if (crewEditing) {
+      if (!text) { toast('A message cannot be empty', true); return; }
+      crewSending = true;
+      $('crewSend').disabled = true;
+      $('crewSend').textContent = 'Saving…';
+      const saved = await api('POST', '/api/crew/messages/edit', { key: crewKey, id: crewEditing.id, text });
+      crewSending = false;
+      $('crewSend').disabled = false;
+      if (!saved || !saved.ok) {
+        $('crewSend').textContent = 'Save';
+        toast((saved && saved.error) || 'Could not save that change', true);
+        return;
+      }
+      cancelCrewEdit();
+      if (Array.isArray(saved.messages)) storeCrewThread(saved.messages);
+      toast('Message updated');
+      return;
+    }
+
+    if (!text && !crewPending) { toast('Type a message first', true); return; }
+
+    crewSending = true;
+    $('crewSend').disabled = true;
+    $('crewSend').textContent = 'Sending…';
+    const data = await api('POST', '/api/crew/messages', crewSendBody(text, crewPending));
+    crewSending = false;
+    $('crewSend').disabled = false;
+
+    if (!data || !data.ok) {
+      paintCrewComposer();
+      toast((data && data.error) || 'Could not send that to the desk', true);
+      return;
+    }
+    $('crewText').value = '';
+    clearCrewFile();
+    clearCrewReply();
+    paintCrewComposer();
+    if (Array.isArray(data.messages)) storeCrewThread(data.messages);
+    toast(data.warning || (data.message && data.message.attachment ? 'Sent · file is in the media dock' : 'Sent to the desk'));
+  }
+
+  /* ── the gestures: pull to answer, hold to act ───────── */
+
+  /**
+   * WhatsApp's two shortcuts, in place of a button row under every bubble.
+   *
+   * A pull to the right arms the reply — the arrow grows out from the left as
+   * the bubble moves — and releasing past halfway puts that message in the
+   * reply strip above the composer. Holding still opens the action sheet.
+   * A vertical move hands the gesture back to the thread's own scrolling, which
+   * is why the axis is decided once, after a few pixels, and never re-decided.
+   */
+  function attachCrewGestures(line, card, message) {
+    let startX = 0, startY = 0, dx = 0, active = false, held = null, longPressed = false;
+
+    const hint = document.createElement('span');
+    hint.className = 'swipehint';
+    hint.setAttribute('aria-hidden', 'true');
+    hint.innerHTML = MENU_ICON.reply;
+    line.insertBefore(hint, line.firstChild);
+
+    const rest = () => {
+      line.classList.remove('swiping');
+      card.style.transform = '';
+      hint.style.opacity = '0';
+      dx = 0;
+      active = false;
+      if (held) { clearTimeout(held); held = null; }
+    };
+
+    line.addEventListener('pointerdown', (event) => {
+      if (event.button !== undefined && event.button > 0) return;
+      /* Links, buttons and the player have their own job: the file mark, the
+         play button, a bar being scrubbed. A scrub that also pulled the
+         bubble would answer the note it was only meant to rewind. */
+      if (event.target.closest('a, button, .voice')) return;
+      startX = event.clientX;
+      startY = event.clientY;
+      dx = 0;
+      active = true;
+      longPressed = false;
+      held = setTimeout(() => {
+        held = null;
+        if (!active) return;
+        longPressed = true;
+        rest();
+        openCrewMenu(message);
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch { /* no motor */ } }
+      }, 480);
+    });
+
+    line.addEventListener('pointermove', (event) => {
+      if (!active) return;
+      const moveX = event.clientX - startX;
+      const moveY = event.clientY - startY;
+      /* Scrolling wins the moment the finger goes more down than across. */
+      if (Math.abs(moveY) > Math.abs(moveX) && Math.abs(moveY) > 10) { rest(); return; }
+      if (moveX <= 4) return;
+      if (held) { clearTimeout(held); held = null; }
+      dx = Math.min(78, moveX * 0.6);
+      card.style.transform = 'translateX(' + dx + 'px)';
+      line.classList.add('swiping');
+      hint.style.opacity = String(Math.min(1, dx / 34));
+    });
+
+    line.addEventListener('pointerup', () => {
+      if (!active) return;
+      const swiped = dx >= 42;
+      const wasHeld = longPressed;
+      rest();
+      if (swiped && !wasHeld) startCrewReply(message);
+    });
+
+    line.addEventListener('pointercancel', rest);
+
+    /* The tap that follows a hold must not also open the reply: the menu is
+       already the answer to that press. */
+    line.addEventListener('click', (event) => {
+      if (!longPressed) return;
+      longPressed = false;
+      event.stopPropagation();
+      event.preventDefault();
+    }, true);
+  }
+
+  /* ── the message menu ────────────────────────────────── */
+
+  function openCrewMenu(message) {
+    const items = $('crewMenuItems');
+    $('crewMenuQuote').textContent = (message.text || (message.attachment ? message.attachment.name : '')).slice(0, 90);
+    items.innerHTML = '';
+
+    const add = (label, icon, action, danger) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = danger ? 'danger' : '';
+      btn.innerHTML = icon + '<span></span>';
+      btn.querySelector('span').textContent = label;
+      btn.addEventListener('click', () => { closeCrewMenu(); action(); });
+      items.appendChild(btn);
+    };
+
+    if (message.text) add('Copy', MENU_ICON.copy, () => copyCrewMessage(message));
+    add('Reply', MENU_ICON.reply, () => startCrewReply(message));
+    if (message.direction === 'in' && message.text) add('Edit', MENU_ICON.edit, () => startCrewEdit(message));
+    if (message.attachment && message.attachment.url) add('Save to this phone', MENU_ICON.save, () => saveCrewFile(message));
+    if (message.direction === 'in') add('Delete for both', MENU_ICON.trash, () => void deleteCrewMessage(message), true);
+
+    $('crewMenu').hidden = false;
+  }
+
+  function closeCrewMenu() {
+    $('crewMenu').hidden = true;
+    $('crewMenuItems').innerHTML = '';
+  }
+
+  /** The file as a download the browser knows how to keep. */
+  function saveCrewFile(message) {
+    const attachment = message.attachment;
+    if (!attachment || !attachment.url) return;
+    const name = (attachment.name || 'file').replace(/[\\/:*?"<>|]/g, '-');
+    const ext = String(attachment.url).split('.').pop().split('?')[0];
+    const link = document.createElement('a');
+    link.href = API_BASE + attachment.url;
+    link.download = ext && ext.length <= 5 ? name + '.' + ext : name;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast('Saving ' + name);
+  }
+
+  async function deleteCrewMessage(message) {
+    if (!window.confirm('Delete this message for you and the desk?')) return;
+    const data = await api('POST', '/api/crew/messages/remove', { key: crewKey, id: message.id });
+    if (!data || !data.ok) { toast((data && data.error) || 'Could not delete that', true); return; }
+    if (Array.isArray(data.messages)) storeCrewThread(data.messages);
+    toast('Message deleted');
+  }
+
+  /* ── voice notes ─────────────────────────────────────── */
+
+  function crewClock(seconds) {
+    const total = Math.max(0, Math.round(Number(seconds) || 0));
+    return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+  }
+
+  function crewVoiceElement() {
+    if (crewVoice.el) return crewVoice.el;
+    const el = new Audio();
+    el.preload = 'metadata';
+    el.addEventListener('timeupdate', () => {
+      const box = crewVoice.box;
+      if (!box) return;
+      const total = el.duration || 0;
+      const fill = box.querySelector('.voice__fill');
+      const time = box.querySelector('.voice__time');
+      if (fill) fill.style.width = total ? Math.min(100, (el.currentTime / total) * 100) + '%' : '0%';
+      if (time) time.textContent = crewClock(el.currentTime) + ' / ' + crewClock(total);
+    });
+    el.addEventListener('ended', () => {
+      const box = crewVoice.box;
+      if (box) {
+        const btn = box.querySelector('.voice__btn');
+        const fill = box.querySelector('.voice__fill');
+        if (btn) btn.innerHTML = VOICE_PLAY;
+        if (fill) fill.style.width = '0%';
+      }
+      crewVoice.id = '';
+      crewVoice.box = null;
+    });
+    crewVoice.el = el;
+    return el;
+  }
+
+  /* The note the shared player is holding, loaded but not started: playing
+     and scrubbing both come through here, so a bar pressed before its note has
+     ever played still lands on that note, and whichever note was playing puts
+     its own button back. */
+  function crewVoiceLoad(message, box) {
+    const el = crewVoiceElement();
+    if (crewVoice.box !== box) {
+      const previous = crewVoice.box;
+      if (previous) {
+        el.pause();
+        const previousBtn = previous.querySelector('.voice__btn');
+        const previousFill = previous.querySelector('.voice__fill');
+        if (previousBtn) previousBtn.innerHTML = VOICE_PLAY;
+        if (previousFill) previousFill.style.width = '0%';
+        /* The clock goes back to the clip's own length with the bar: a note
+           left behind was not paused at the time it was scrubbed to. */
+        const previousTime = previous.querySelector('.voice__time');
+        if (previousTime) previousTime.textContent = crewClock(Number(previous.dataset.duration) || 0);
+      }
+      crewVoice.id = message.id;
+      crewVoice.box = box;
+    }
+    const source = API_BASE + message.attachment.url;
+    if (el.getAttribute('src') !== source) el.src = source;
+    return el;
+  }
+
+  /* Scrubbing: a press on the bar lands the playhead there and a drag carries
+     it along. The fill and the clock follow the finger at once; the media
+     follows as soon as it has data to seek in. */
+  function crewVoiceSeek(message, box, clientX, rect) {
+    if (!rect.width) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const el = crewVoiceLoad(message, box);
+    const known = Number(message.attachment.duration) || 0;
+    /* Read the length where it is used, not before: a bar pressed on a note
+       that has never played has no length yet, and the seek it asks for would
+       otherwise be a seek to zero once the length arrives. */
+    const length = () => (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : known);
+    const fill = box.querySelector('.voice__fill');
+    const time = box.querySelector('.voice__time');
+    const paint = () => {
+      if (fill) fill.style.width = ratio * 100 + '%';
+      if (time) time.textContent = crewClock(ratio * length()) + ' / ' + crewClock(length());
+    };
+    /* A seek asked for before the note had data lands when it arrives — unless
+       the finger has moved on, and a later press has taken over. */
+    const serial = (crewVoice.seek += 1);
+    const land = () => {
+      if (serial !== crewVoice.seek) return;
+      try { el.currentTime = ratio * length(); } catch { /* not seekable yet */ }
+      paint();
+    };
+    /* The bar answers the finger at once, and the clock again when the length
+       it is counting along arrives. The seek waits for data, not for the
+       length: a note with a length and no data yet swallows the seek. */
+    if (el.readyState >= 2) land();
+    else { paint(); el.addEventListener('loadeddata', land, { once: true }); }
+  }
+
+  function crewVoiceBubble(message) {
+    const attachment = message.attachment;
+    const box = document.createElement('div');
+    box.className = 'voice';
+    box.dataset.id = message.id;
+    /* Its own length, for the clock to go back to when the player moves on. */
+    box.dataset.duration = String(attachment.duration || 0);
+    /* The bubble behind answers a tap with a reply: what belongs to the player
+       must not be read as a tap on the bubble. */
+    box.addEventListener('click', (event) => event.stopPropagation());
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'voice__btn';
+    btn.setAttribute('aria-label', 'Play voice note');
+    btn.innerHTML = VOICE_PLAY;
+
+    const track = document.createElement('div');
+    track.className = 'voice__track';
+    const fill = document.createElement('div');
+    fill.className = 'voice__fill';
+    track.appendChild(fill);
+
+    const time = document.createElement('span');
+    time.className = 'voice__time';
+    time.textContent = crewClock(attachment.duration);
+
+    /* The bar as it was when the press began, held for the whole drag and
+       null when there is none: the row repaints as it is scrubbed, so a bar
+       re-measured under the finger would carry the playhead along with it. */
+    let scrubRect = null;
+    track.addEventListener('pointerdown', (event) => {
+      event.preventDefault();
+      scrubRect = track.getBoundingClientRect();
+      try { track.setPointerCapture(event.pointerId); } catch { /* older WebKit */ }
+      crewVoiceSeek(message, box, event.clientX, scrubRect);
+    });
+    track.addEventListener('pointermove', (event) => {
+      if (scrubRect) crewVoiceSeek(message, box, event.clientX, scrubRect);
+    });
+    const endScrub = (event) => {
+      if (!scrubRect) return;
+      scrubRect = null;
+      try { track.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+    };
+    track.addEventListener('pointerup', endScrub);
+    track.addEventListener('pointercancel', endScrub);
+
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const el = crewVoiceElement();
+      if (crewVoice.id === message.id && crewVoice.box === box && !el.paused) {
+        el.pause();
+        btn.innerHTML = VOICE_PLAY;
+        return;
+      }
+      crewVoiceLoad(message, box);
+      el.play().then(() => { btn.innerHTML = VOICE_PAUSE; }).catch(() => toast('Could not play that note', true));
+    });
+
+    box.appendChild(btn);
+    box.appendChild(track);
+    box.appendChild(time);
+    return box;
+  }
+
+  /**
+   * The way to the secure address, where a phone has a microphone at all.
+   *
+   * Safari and Chrome only expose navigator.mediaDevices on a secure page, and
+   * a LAN address over http is not one — only https, localhost and 127.0.0.1
+   * are. The app runs an https twin of this same page for exactly this, and
+   * this is how a phone that was handed the http link finds it.
+   */
+  function paintCrewSecureTip() {
+    const link = $('crewSecureLink');
+    if (!link) return;
+    const securePort = Number(status && status.securePort) || 0;
+    const needed = !window.isSecureContext && securePort > 0;
+    link.hidden = !needed;
+    if (!needed) return;
+    /* Same page, same credential. The cookie ignores the port, so a phone
+       that paired here is already authorized on the https twin; the query
+       string is what covers the load before that cookie is there. */
+    link.href = 'https://' + location.hostname + ':' + securePort + '/remote.html'
+      + (CREDENTIAL ? '?token=' + encodeURIComponent(CREDENTIAL) : '');
+  }
+
+  /** Mic while the composer is empty, Send once there are words in it. */
+  function paintCrewComposer() {
+    const recording = Boolean(crewRec);
+    const hasText = $('crewText').value.trim().length > 0;
+    $('crewMic').hidden = recording || hasText || Boolean(crewEditing);
+    $('crewSend').hidden = !(recording || hasText || Boolean(crewPending) || Boolean(crewEditing));
+    $('crewSend').textContent = crewEditing ? 'Save' : 'Send';
+    $('crewSend').disabled = crewSending;
+  }
+
+  function crewAudioMime() {
+    const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    if (!window.MediaRecorder) return '';
+    for (const type of options) {
+      try { if (MediaRecorder.isTypeSupported(type)) return type; } catch { /* keep looking */ }
+    }
+    return '';
+  }
+
+  function paintCrewRecording() {
+    if (!crewRec) return;
+    const seconds = Math.floor((Date.now() - crewRec.startedAt) / 1000);
+    $('crewRecTime').textContent = crewClock(seconds);
+    /* Ten minutes is a long note already, and the file limit has to hold. */
+    if (seconds >= 600) stopCrewRecording(false);
+  }
+
+  async function startCrewRecording() {
+    if (crewRec || crewSending) return;
+    /* Said before anything else, because on an iPhone over the http link this
+       is the whole problem: there is no navigator.mediaDevices to ask. */
+    if (!window.isSecureContext) {
+      paintCrewSecureTip();
+      toast('Voice notes need the secure link — open it under the message box', true);
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      toast('This phone cannot record audio', true);
+      return;
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      const name = error && error.name;
+      toast(name === 'NotAllowedError'
+        ? 'Allow the microphone for this site, then hold the mic again'
+        : name === 'NotFoundError'
+          ? 'This phone has no microphone to record with'
+          : 'The microphone could not be started', true);
+      return;
+    }
+    const mime = crewAudioMime();
+    let recorder;
+    try {
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    } catch {
+      try { recorder = new MediaRecorder(stream); } catch {
+        stream.getTracks().forEach((track) => track.stop());
+        toast('This phone cannot record audio', true);
+        return;
+      }
+    }
+
+    crewRec = { recorder, stream, chunks: [], startedAt: Date.now(), timer: 0, handsFree: false, canceled: false };
+    recorder.ondataavailable = (event) => { if (event.data && event.data.size) crewRec.chunks.push(event.data); };
+    recorder.onstop = () => { void finishCrewRecording(); };
+    /* A timeslice, not one blob at the end: iOS keeps far less of a recording
+       in memory than that and has been known to hand back an empty stop. */
+    try { recorder.start(1000); } catch {
+      try { recorder.start(); } catch {
+        stream.getTracks().forEach((track) => track.stop());
+        crewRec = null;
+        toast('This phone cannot record audio', true);
+        return;
+      }
+    }
+
+    $('crewRec').classList.add('on');
+    $('crewMic').classList.add('rec');
+    $('crewRecHint').textContent = 'Recording — release to send';
+    crewRec.timer = setInterval(paintCrewRecording, 200);
+    paintCrewRecording();
+    paintCrewComposer();
+  }
+
+  function stopCrewRecording(cancel) {
+    if (!crewRec) return;
+    crewRec.canceled = Boolean(cancel);
+    if (crewRec.timer) clearInterval(crewRec.timer);
+    try { if (crewRec.recorder.state !== 'inactive') crewRec.recorder.stop(); } catch { /* already stopped */ }
+  }
+
+  async function finishCrewRecording() {
+    const rec = crewRec;
+    crewRec = null;
+    if (!rec) return;
+    rec.stream.getTracks().forEach((track) => track.stop());
+    $('crewRec').classList.remove('on');
+    $('crewMic').classList.remove('rec');
+    const seconds = (Date.now() - rec.startedAt) / 1000;
+    paintCrewComposer();
+
+    if (rec.canceled) return;
+    if (seconds < 0.6 || !rec.chunks.length) { toast('Hold the mic a moment longer', true); return; }
+
+    const mime = String(rec.recorder.mimeType || 'audio/webm').split(';')[0];
+    const blob = new Blob(rec.chunks, { type: mime });
+    if (blob.size > CREW_MAX_BYTES) { toast('That recording is too long to send', true); return; }
+
+    const data = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(blob);
+    });
+    if (!data) { toast('Could not read that recording', true); return; }
+
+    crewSending = true;
+    paintCrewComposer();
+    const sent = await api('POST', '/api/crew/messages', crewSendBody('', {
+      name: 'Voice note',
+      mime,
+      data,
+      duration: Math.round(seconds),
+    }));
+    crewSending = false;
+    paintCrewComposer();
+    if (!sent || !sent.ok) { toast((sent && sent.error) || 'Could not send that voice note', true); return; }
+    clearCrewReply();
+    if (Array.isArray(sent.messages)) storeCrewThread(sent.messages);
+    toast('Voice note sent');
+  }
+
   /* ── status + live state ──────────────────────────────── */
 
   async function loadStatus() {
     const data = await api('GET', '/api/status');
     if (!data || !data.ok) { renderScreens(); return; }
     status = data;
+    paintCrewSecureTip();
     if (data.displayState) live = data.displayState;
     renderScreens();
     renderSessionStatus();
@@ -1928,11 +3440,11 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(proto + '//' + location.host + (TOKEN ? '/?token=' + encodeURIComponent(TOKEN) : '/'));
+    ws = new WebSocket(proto + '//' + location.host + (CREDENTIAL ? '/?token=' + encodeURIComponent(CREDENTIAL) : '/'));
 
     /* Versions are re-read on every open, not only at load: a translation
        imported in the app while this page sat in a pocket should appear. */
-    ws.onopen = () => { retry = 0; setConnected(true); loadStatus(); loadStage(); loadVersions(); };
+    ws.onopen = () => { retry = 0; setConnected(true); loadStatus(); loadStage(); loadVersions(); crewIdentify(); };
 
     ws.onmessage = (event) => {
       let msg;
@@ -1941,6 +3453,19 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
          branch, whose "looks like state" test a stage summary would fail. */
       /* The armed End window is shared with the desk, so both buttons agree. */
       if (msg && msg.type === 'endArm') { paintEndArm(Boolean(msg.armed)); return; }
+      /* Crew traffic before the display branch: a message envelope has no
+         display state and must not be mistaken for one. */
+      if (msg && (msg.type === 'crew:message' || msg.type === 'crew:history' || msg.type === 'crew:edited' || msg.type === 'crew:removed')) { crewReceive(msg); return; }
+      if (msg && msg.type === 'crew:identity') { return; }
+      /* The desk revoked this phone, or locked the crew link. The credential
+         in its storage is dead, so it is dropped rather than sent again on
+         every reconnect. */
+      if (msg && msg.type === 'crew:revoked') {
+        try { localStorage.removeItem(CREW_TOKEN); } catch { /* storage off */ }
+        CREDENTIAL = '';
+        banner('This phone was removed from the crew', 'The desk revoked its access, or locked the crew link. Scan the code the app is showing now to pair again.');
+        return;
+      }
       if (msg && msg.type === 'stage:update') {
         if (msg.state) { stage = msg.state; stageAt = Date.now(); renderScreens(); }
         return;
@@ -1964,7 +3489,18 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   /* ── wiring ───────────────────────────────────────────── */
 
   $('go').addEventListener('click', () => { setTab('bible'); search(qEl.value); });
+  qEl.addEventListener('input', () => { paintBookGhost(); void refreshBookChoices(); });
   qEl.addEventListener('keydown', (e) => {
+    /* Space finishes a book only the letters can mean, the way the desk does;
+       the chips are for the prefixes that fit several. */
+    if (e.key === ' ') {
+      const name = bookCompletionFor(qEl.value, bookShelf || []);
+      if (name) {
+        e.preventDefault();
+        takeBookName(name);
+        return;
+      }
+    }
     if (e.key !== 'Enter') return;
     e.preventDefault();
     qEl.blur();
@@ -2050,12 +3586,76 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   $('ndiStart').addEventListener('click', startNdi);
   $('ndiStop').addEventListener('click', stopNdi);
 
+  /* The crew sheet. Tapping the backdrop or the ✕ closes it; the message in
+     the box survives a close, because a note half-typed mid-service should not
+     be lost to a thumb. */
+  $('crewFab').addEventListener('click', crewOpen);
+  $('crewClose').addEventListener('click', crewClose);
+  $('crewSheet').addEventListener('click', (event) => { if (event.target === $('crewSheet')) crewClose(); });
+  $('crewForm').addEventListener('submit', crewSend);
+  $('crewReplyClear').addEventListener('click', clearCrewReply);
+  $('crewEditCancel').addEventListener('click', cancelCrewEdit);
+  Array.prototype.forEach.call($('crewTabs').children, (btn) => {
+    btn.addEventListener('click', () => setCrewTab(btn.dataset.crewtab));
+  });
+  $('crewFileInput').addEventListener('change', pickCrewFile);
+  $('crewFileClear').addEventListener('click', clearCrewFile);
+  /* The mic and the send button are one control that says what it would do:
+     an empty composer records, a typed one sends. */
+  $('crewText').addEventListener('input', paintCrewComposer);
+  $('crewMic').addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    crewMicHeld = Date.now();
+    void startCrewRecording();
+  });
+  $('crewMic').addEventListener('pointerup', () => {
+    const held = crewMicHeld ? Date.now() - crewMicHeld : 0;
+    crewMicHeld = 0;
+    if (!crewRec) return;
+    if (held < 600) {
+      /* A tap, not a hold: keep recording and let Send finish it, so a hand
+         that wants to talk for longer does not have to hold the button. */
+      crewRec.handsFree = true;
+      $('crewRecHint').textContent = 'Recording — tap Send to finish';
+      paintCrewComposer();
+      return;
+    }
+    if (!crewRec.handsFree) stopCrewRecording(false);
+  });
+  $('crewMic').addEventListener('pointercancel', () => {
+    /* iOS cancels the pointer when it decides the touch became a scroll. The
+       recording is already running, so it is kept and handed to Send rather
+       than cut off mid-sentence. */
+    crewMicHeld = 0;
+    if (!crewRec) return;
+    crewRec.handsFree = true;
+    $('crewRecHint').textContent = 'Recording — tap Send to finish';
+    paintCrewComposer();
+  });
+  $('crewRecCancel').addEventListener('click', () => stopCrewRecording(true));
+  $('crewMenu').addEventListener('click', (event) => { if (event.target === $('crewMenu')) closeCrewMenu(); });
+  $('crewName').addEventListener('change', () => {
+    crewName = $('crewName').value.trim().slice(0, 24);
+    try { localStorage.setItem(CREW_NAME, crewName); } catch { /* storage off */ }
+    crewIdentify();
+  });
+  $('crewText').addEventListener('keydown', (event) => {
+    /* Enter sends, Shift+Enter is a new line: a quote is often two lines, and
+       the desk should get it without a trip to the Send button. */
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    event.preventDefault();
+    crewSend(event);
+  });
+
   Array.prototype.forEach.call($('tabs').children, (btn) => {
     btn.addEventListener('click', () => setTab(btn.dataset.tab));
   });
 
   paintRecents();
   paintStudied();
+  $('crewName').value = crewName;
+  paintCrewThread();
+  paintCrewBadge();
   loadVersions();
 
   if (!TOKEN) {
@@ -2068,7 +3668,9 @@ input{font-family:inherit;font-size:16px;border:none;outline:none;border-radius:
   paintTools();
   paintToolOptions();
   setConnected(false);
-  connect();
+  /* Paired first, so the socket and every fetch that follows present this
+     phone's own credential rather than the invite it was opened with. */
+  pairThisPhone().finally(() => connect());
 
   /* NDI consumers and session state change without a display update, so poll
      while the page is on screen — never in the background. Stage is not polled:

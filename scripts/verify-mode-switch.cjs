@@ -1,4 +1,5 @@
 const { app, BrowserWindow } = require('electron');
+const { startFromDefaultLayout } = require('./lib/dock-layout.cjs');
 
 const targetUrl = process.argv[2] || 'http://127.0.0.1:5173/';
 
@@ -28,7 +29,9 @@ async function main() {
     pageErrors.push(`render-process-gone: ${details.reason}`);
   });
 
-  await win.loadURL(targetUrl);
+  // Start from the shipped arrangement rather than whatever bsp_dockLayout this
+  // profile carries: the Program dock has to exist before the switch is measured.
+  await startFromDefaultLayout(win, targetUrl);
   await wait(900);
 
   const result = await win.webContents.executeJavaScript(`(async () => {
@@ -165,7 +168,7 @@ async function main() {
 
 main().catch((error) => {
   console.error(error);
-  process.exitCode = 1;
-  app.quit();
-  setTimeout(() => process.exit(1), 500);
+  /* app.exit, not quit + a deferred process.exit: quit can tear the process
+     down first, which is how a failed check once reported success. */
+  app.exit(1);
 });

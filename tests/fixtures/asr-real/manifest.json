@@ -1,0 +1,305 @@
+{
+  "note": "Three unedited takes of one fixed script, read aloud with the room noise left in. The audio is not in this repo: point --audio-dir at the folder. The verses below are King James and are read in this order; the spoken lead-ins between them are not verses and must not be detected.",
+  "sampleRate": 16000,
+  "checkIn": {
+    "file": "psalm-46-1-take-a.wav",
+    "fromTake": "Take 1_Mac Microphone.mp3",
+    "clipSeconds": 168.0,
+    "seconds": 12.0,
+    "bytes": 384078,
+    "covers": "the spoken reference and Psalm 46:1 read out, room noise left in, cut at 168.0 s of Take A",
+    "note": "384 KB of 16 kHz mono PCM, so the real-speech check runs without the full takes. scripts/verify-real-speech.cjs replays it through the live path."
+  },
+  "script": {
+    "opening": "Take one. Bible Song Pro Studio test recording.",
+    "leadInNote": "Each verse is read after a spoken lead-in such as \"Turn with me to Isaiah chapter forty-one\". The lead-ins are in the audio and have no written reference here."
+  },
+  "parserCases": {
+    "note": "Sentences that were answered wrongly on the real takes, plus near misses, replayed as text. tests/unit/scripture-parser.test.ts asserts every one, so a parser change cannot bring them back without a red test. `chapter` with no `verse` means the number names a chapter and nothing is projected from it. The numbers are counted the way speech says them: one number is a chapter, two are a chapter and a verse, three joined by \"and\"/\"to\" are a chapter and a verse range, and three without a joining word are a chapter only.",
+    "versionId": "KJV",
+    "cases": [
+      {
+        "spoken": "Psalm forty six",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The chapter was read as 40 and the 6 as a verse: the wall showed Psalms 40:6."
+      },
+      {
+        "spoken": "Psalm twenty three verse one",
+        "book": "Psalms",
+        "chapter": 23,
+        "verse": "1",
+        "rule": "chapter and verse",
+        "why": "A verse marker was spoken, so the second number is a verse."
+      },
+      {
+        "spoken": "Psalm twenty three one",
+        "book": "Psalms",
+        "chapter": 23,
+        "verse": "1",
+        "rule": "chapter and verse",
+        "why": "Two numbers: \"twenty three\" is one of them, 23, and \"one\" is the second, so it is 23:1."
+      },
+      {
+        "spoken": "Psalm twenty three",
+        "book": "Psalms",
+        "chapter": 23,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "One number, 23, is the chapter."
+      },
+      {
+        "spoken": "Psalm one hundred and nineteen",
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "\"one hundred and nineteen\" is one number, 119, and must not become 1:19."
+      },
+      {
+        "spoken": "Psalm a hundred and nineteen",
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The \"a hundred\" form means one hundred, not an unknown word."
+      },
+      {
+        "spoken": "Psalm one hundred and twenty one",
+        "book": "Psalms",
+        "chapter": 121,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "119 and 121 are the near misses: neither may become 1:19 or 1:21."
+      },
+      {
+        "spoken": "Psalm a hundred and twenty one",
+        "book": "Psalms",
+        "chapter": 121,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "Same number, spelled the way a reader may say it."
+      },
+      {
+        "spoken": "Psalm forty-six",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The hyphen is how a text writes 46; it is still one number."
+      },
+      {
+        "spoken": "Psalm 46",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "The same address in digits, so the typed and the spoken path agree."
+      },
+      {
+        "spoken": "Psalm 119",
+        "book": "Psalms",
+        "chapter": 119,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "Digits are one number whatever their length."
+      },
+      {
+        "spoken": "Proverbs three five and six",
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": "5-6",
+        "rule": "chapter and verse",
+        "why": "Two verse numbers joined by \"and\" are a verse range."
+      },
+      {
+        "spoken": "Proverbs three five six",
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": null,
+        "rule": "chapter only",
+        "why": "No joining word, so it is chapter 3. The phonetic guess named Esther 5:6 here."
+      },
+      {
+        "spoken": "Proverbs chapter three verse Vas is five and six",
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": "5-6",
+        "rule": "literal book, chapter and verse",
+        "why": "A literal book was found, so no second book may be guessed; \"Vas is\" is noise. This was Isaiah 5:6."
+      },
+      {
+        "spoken": "Colossians chapter three verse Vas is twenty three",
+        "book": "Colossians",
+        "chapter": 3,
+        "verse": "23",
+        "rule": "literal book, chapter and verse",
+        "why": "The guess took the tail for Isaiah 20:3."
+      },
+      {
+        "spoken": "James chapter one verse is two and three",
+        "book": "James",
+        "chapter": 1,
+        "verse": "2-3",
+        "rule": "literal book, chapter and verse",
+        "why": "The guess took the tail for Isaiah 2:3."
+      },
+      {
+        "spoken": "Psalm chapter twenty three verse is one and two",
+        "book": "Psalms",
+        "chapter": 23,
+        "verse": "1-2",
+        "rule": "literal book, chapter and verse",
+        "why": "The guess took the tail for Isaiah 1:2."
+      },
+      {
+        "spoken": "Psalm forty six verse one",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": "1",
+        "rule": "chapter and verse",
+        "why": "Near miss: this one worked before and must keep working."
+      },
+      {
+        "spoken": "Proverbs three verse five to six",
+        "book": "Proverbs",
+        "chapter": 3,
+        "verse": "5-6",
+        "rule": "chapter and verse",
+        "why": "A range read aloud, with the marker and the joining word."
+      },
+      {
+        "spoken": "Psalm forty six one",
+        "book": "Psalms",
+        "chapter": 46,
+        "verse": "1",
+        "rule": "chapter and verse",
+        "why": "Two numbers again: 46 is the chapter and 1 the verse."
+      },
+      {
+        "spoken": "John three sixteen",
+        "book": "John",
+        "chapter": 3,
+        "verse": "16",
+        "rule": "chapter and verse",
+        "why": "A person who says this means John 3:16, and the panel must open on the verse."
+      },
+      {
+        "spoken": "Romans eight twenty eight",
+        "book": "Romans",
+        "chapter": 8,
+        "verse": "28",
+        "rule": "chapter and verse",
+        "why": "Two numbers, 8 and 28. \"eight twenty eight\" is not 28 followed by 8."
+      }
+    ]
+  },
+  "takes": [
+    {
+      "file": "Take 1_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "microphoneGuess": true,
+      "microphoneNote": "The file name says so. Nothing in the recording itself confirms it."
+    },
+    {
+      "file": "Take 2_Mac Microphone.mp3",
+      "microphone": "Mac microphone",
+      "microphoneGuess": true,
+      "microphoneNote": "The file name says so. Nothing in the recording itself confirms it."
+    },
+    {
+      "file": "Take 3_Rode Microphone.mp3",
+      "microphone": "Rode microphone",
+      "microphoneGuess": true,
+      "microphoneNote": "The file name says so. Nothing in the recording itself confirms it."
+    }
+  ],
+  "verses": [
+    {
+      "index": 0,
+      "book": "Psalms",
+      "chapter": 23,
+      "verse": "1",
+      "text": "The LORD is my shepherd; I shall not want."
+    },
+    {
+      "index": 1,
+      "book": "Psalms",
+      "chapter": 23,
+      "verse": "2-3",
+      "text": "He maketh me to lie down in green pastures: he leadeth me beside the still waters. He restoreth my soul: he leadeth me in the paths of righteousness for his name's sake."
+    },
+    {
+      "index": 2,
+      "book": "Psalms",
+      "chapter": 23,
+      "verse": "4",
+      "text": "Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me."
+    },
+    {
+      "index": 3,
+      "book": "Isaiah",
+      "chapter": 41,
+      "verse": "10",
+      "text": "Fear thou not; for I am with thee: be not dismayed; for I am thy God: I will strengthen thee; yea, I will help thee."
+    },
+    {
+      "index": 4,
+      "book": "John",
+      "chapter": 3,
+      "verse": "16",
+      "text": "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life."
+    },
+    {
+      "index": 5,
+      "book": "John",
+      "chapter": 3,
+      "verse": "17",
+      "text": "For God sent not his Son into the world to condemn the world; but that the world through him might be saved."
+    },
+    {
+      "index": 6,
+      "book": "Romans",
+      "chapter": 8,
+      "verse": "28",
+      "text": "And we know that all things work together for good to them that love God, to them who are the called according to his purpose."
+    },
+    {
+      "index": 7,
+      "book": "Philippians",
+      "chapter": 4,
+      "verse": "6-7",
+      "text": "Be careful for nothing; but in every thing by prayer and supplication with thanksgiving let your requests be made known unto God. And the peace of God, which passeth all understanding, shall keep your hearts and minds through Christ Jesus."
+    },
+    {
+      "index": 8,
+      "book": "Matthew",
+      "chapter": 11,
+      "verse": "28",
+      "text": "Come unto me, all ye that labour and are heavy laden, and I will give you rest."
+    },
+    {
+      "index": 9,
+      "book": "Proverbs",
+      "chapter": 3,
+      "verse": "5-6",
+      "text": "Trust in the LORD with all thine heart; and lean not unto thine own understanding. In all thy ways acknowledge him, and he shall direct thy paths."
+    },
+    {
+      "index": 10,
+      "book": "2 Timothy",
+      "chapter": 1,
+      "verse": "7",
+      "text": "For God hath not given us the spirit of fear; but of power, and of love, and of a sound mind."
+    },
+    {
+      "index": 11,
+      "book": "Psalms",
+      "chapter": 46,
+      "verse": "1",
+      "text": "God is our refuge and strength, a very present help in trouble."
+    }
+  ]
+}

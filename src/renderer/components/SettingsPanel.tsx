@@ -4,6 +4,7 @@ import type { AppSettings, AppSettingsPatch, ObsStatus, DisplayTarget } from '..
 import { ensureTheme } from '../utils/defaultTheme';
 import { type, fontWeight } from '../styles/type';
 import { Block, BlockButton, BlockSegment } from './Block';
+import { useSpeechModels } from '../hooks/useSpeechModels';
 import { AppleToggle } from './AppleToggle';
 
 type Tab = 'output' | 'fullscreen' | 'lowerthird' | 'songs' | 'bible' | 'background' | 'fx' | 'audio' | 'ai' | 'streaming';
@@ -40,6 +41,12 @@ export function SettingsPanel() {
   const [activeTab, setActiveTab] = useState<Tab>('output');
   const [displayUrl, setDisplayUrl] = useState('');
   const [aiStatus, setAiStatus] = useState<any>(null);
+  /* Every recogniser, including Parakeet: this pane offered only the
+     transformer catalogue, so the engine that measures best on real speech
+     could not be chosen here at all. */
+  const speech = useSpeechModels();
+  const refreshSpeech = speech.refresh;
+  const parakeetModel = speech.models.find((model) => model.engine === 'parakeet');
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [deepgramKeyDraft, setDeepgramKeyDraft] = useState('');
   const [obsPasswordDraft, setObsPasswordDraft] = useState('');
@@ -110,7 +117,7 @@ export function SettingsPanel() {
     if (status) setOutputStatus(status);
     const s = await window.BSP?.ai?.status().catch(() => null);
     setAiStatus(s);
-    if (s) setLive({ mlxStatus: s.engines?.mlx });
+    await refreshSpeech();
   }
 
   async function downloadLocalModel() {
@@ -243,7 +250,6 @@ export function SettingsPanel() {
                 <ColorField label="Font Color" value={activeTheme?.fullScreen.fontColor || '#ffffff'} onChange={(v) => patchTheme('fullScreen', { fontColor: v })} />
                 <SelectField label="Text Align" value={activeTheme?.fullScreen.textAlign || 'center'} options={['left', 'center']} onChange={(v) => patchTheme('fullScreen', { textAlign: v })} />
                 <SelectField label="Y Align" value={activeTheme?.fullScreen.verticalAlign || 'middle'} options={['top', 'middle', 'bottom']} onChange={(v) => patchTheme('fullScreen', { verticalAlign: v })} />
-                <SelectField label="Auto Resize" value={activeTheme?.fullScreen.autoResize || 'shrink'} options={['none', 'shrink', 'grow']} onChange={(v) => patchTheme('fullScreen', { autoResize: v })} />
               </ControlGrid>
             </Section>
           )}
@@ -320,7 +326,7 @@ export function SettingsPanel() {
 
           {activeTab === 'ai' && (
             <Section title="AI Settings">
-              <div style={{ paddingBottom: 12, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ paddingBottom: 12, borderBottom: '1px solid var(--border-primary)' }}>
                 <div style={{ ...type.heading, marginBottom: 8 }}>Transcription</div>
 
                 <div style={styles.row}>
@@ -384,7 +390,7 @@ export function SettingsPanel() {
                 </div>
               </div>
 
-              <div style={{ padding: '12px 0', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ padding: '12px 0', borderTop: '1px solid var(--border-primary)' }}>
                 <div style={{ ...type.heading, marginBottom: 8 }}>Local Engines</div>
 
                 <div style={styles.row}>
@@ -409,26 +415,67 @@ export function SettingsPanel() {
                     : `Required for offline Live Scripture. Download size: ${aiStatus?.engines?.onnx?.approxSize || '~145 MB'}. Downloaded once and cached.`}
                 </div>
 
-                {aiStatus?.platform?.isAppleSilicon && (
-                  <div style={styles.row}>
-                    <span style={{ ...type.secondary, color: 'var(--text-secondary)' }}>MLX Whisper (Apple Silicon)</span>
-                    <span style={{ ...type.caption, color: aiStatus?.engines?.mlx?.ready ? '#4caf50' : 'var(--text-dim)' }}>
-                      {aiStatus?.engines?.mlx?.warmupState || 'unavailable'}
-                    </span>
-                    {aiStatus?.engines?.mlx?.available && (
-                      <>
-                        <button className="btn btn-sm" onClick={async () => setAiStatus(await window.BSP?.ai?.warmup({ engine: 'mlx' }).catch((e) => ({ ok: false, error: String(e) })))}>Warm</button>
-                        <button className="btn btn-sm" onClick={async () => setAiStatus(await window.BSP?.ai?.dispose({ engine: 'mlx' }).catch((e) => ({ ok: false, error: String(e) })))}>Dispose</button>
-                      </>
-                    )}
-                  </div>
+                {/* Parakeet is a second runtime, so it is a row of its own as
+                    well as a menu entry: its state, its 640 MB and the button
+                    that fetches it are all here. */}
+                <div style={styles.row}>
+                  <span style={{ ...type.secondary, color: 'var(--text-secondary)' }}>Parakeet (NeMo)</span>
+                  <span style={{ ...type.caption, color: speech.status?.engines?.parakeet?.ready ? '#4caf50' : 'var(--text-dim)' }}>
+                    {speech.status?.engines?.parakeet?.ready
+                      ? `Ready · ${speech.status?.engines?.parakeet?.modelType || 'nemo_transducer'}`
+                      : parakeetModel?.downloaded ? 'On this computer' : `Not downloaded · ${parakeetModel?.approxSize || '640 MB'}`}
+                  </span>
+                  {speech.busyKey === parakeetModel?.key ? (
+                    <>
+                      <span style={{ ...type.caption, color: 'var(--text-dim)' }}>
+                        {speech.download.phase === 'unpacking' ? 'Unpacking…' : `${speech.progressPct}%`}
+                      </span>
+                      <button className="btn btn-sm" onClick={() => { void speech.cancelDownload(); }}>Cancel</button>
+                    </>
+                  ) : (
+                    <button
+                      className="btn btn-sm btn-primary"
+                      disabled={!parakeetModel}
+                      onClick={async () => {
+                        if (!parakeetModel) return;
+                        await speech.downloadModel(parakeetModel);
+                        await refreshStatus();
+                      }}
+                    >
+                      {speech.status?.engines?.parakeet?.ready
+                        ? 'Loaded'
+                        : parakeetModel?.downloaded ? 'Load model' : `Download (~${parakeetModel?.approxSize || '640 MB'})`}
+                    </button>
+                  )}
+                </div>
+                {speech.notice && (
+                  <div style={{ ...type.caption, color: 'var(--tally-fault)', marginBottom: 8 }}>{speech.notice}</div>
                 )}
 
                 <div style={styles.row}>
                   <span style={{ ...type.secondary, color: 'var(--text-secondary)' }}>Active Engine</span>
-                  <select className="input" style={{ width: 140 }} value={aiStatus?.activeEngine || 'onnx'} onChange={(e) => window.BSP?.ai?.setEngine(e.target.value).then(refreshStatus)}>
-                    <option value="onnx">ONNX (cross-platform)</option>
-                    {aiStatus?.platform?.isAppleSilicon && <option value="mlx">MLX (Apple Silicon)</option>}
+                  <select
+                    className="input"
+                    style={{ width: 240 }}
+                    value={speech.status?.activeEngine || 'onnx'}
+                    onChange={async (e) => {
+                      const value = e.target.value;
+                      const model = value === 'parakeet'
+                        ? parakeetModel
+                        : speech.models.find((entry) => entry.engine !== 'parakeet'
+                          && entry.key === (speech.status?.engines?.onnx?.modelKey || entry.key));
+                      if (model) await speech.selectModel(model);
+                      await refreshStatus();
+                    }}
+                  >
+                    <option value="onnx">
+                      {`Transformers · ${speech.status?.engines?.onnx?.modelLabel || 'Moonshine'}`}
+                    </option>
+                    {parakeetModel && (
+                      <option value="parakeet">
+                        {`Parakeet TDT 0.6B v3${parakeetModel.downloaded ? '' : ' (needs download)'}`}
+                      </option>
+                    )}
                   </select>
                 </div>
               </div>
@@ -498,7 +545,7 @@ export function SettingsPanel() {
 
               {obsStatus?.identified && (
                 <>
-                  <div style={{ padding: '10px 0', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                  <div style={{ padding: '10px 0', borderTop: '1px solid var(--border-primary)' }}>
                     <div style={{ ...type.heading, marginBottom: 8 }}>Scenes</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {obsStatus.scenes.map((scene) => (
@@ -579,7 +626,7 @@ const styles: Record<string, React.CSSProperties> = {
   controlGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 },
   field: { display: 'flex', flexDirection: 'column', gap: 4, ...type.caption, color: 'var(--text-dim)' },
   check: { display: 'flex', alignItems: 'center', gap: 8, ...type.body, color: 'var(--text-secondary)' },
-  meter: { height: 12, borderRadius: 999, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' },
+  meter: { height: 12, borderRadius: 999, background: 'var(--bg-elevated)', overflow: 'hidden' },
   meterFill: { height: '100%', background: 'linear-gradient(90deg,var(--tally-preview),var(--tally-preview),var(--tally-fault))' },
   providerRow: { display: 'grid', gridTemplateColumns: '220px minmax(0,1fr)', gap: 10, alignItems: 'center' },
   providerLabel: { display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', ...type.body },

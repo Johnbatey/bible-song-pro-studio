@@ -1103,6 +1103,7 @@ export function SlideEditorLeftRail({
                         elements={slideElementsFor(slide)}
                         background={slide.background}
                         width={214}
+                        videoBackground="still"
                       />
                     )}
                   </div>

@@ -36,3 +36,6 @@ npm-debug.log*
 /settings.json
 .opencode
 coverage/
+
+# Scratch: the throwaway logs, probes and captures used while verifying a build
+.tmp/

@@ -5,6 +5,26 @@
 # here honestly, so it stays on the machine with a screen. What runs here is
 # everything that needs nothing but Node, which is most of the guards.
 #
+# The checks whose verdict depends on a real window are the ones that need a
+# desktop: verify:app-exit (launches the app, asserts its window opened and
+# closed) and verify:audience-close (window visible, then full screen) stay on
+# the machine with a screen. The rest build their own show: false window and read
+# DOM or pixels, so a desktop adds nothing to them.
+#
+# Three boot main.cjs and wait for its operator window — verify:bible-version-pins,
+# verify:bible-autocomplete and verify:deck-ipc — and those do run here, in one
+# step that puts up its own X server with xvfb-run and fetches the Electron binary
+# this job otherwise skips. They are not skipped for want of a desktop: the step
+# is where the display comes from, so if there is none, that is a broken job and
+# fails loudly.
+#
+# Every verify step runs through scripts/ci-verify.cjs, which fails the job if the
+# step reports that it skipped. A skip is written for a machine where a check
+# cannot apply (no desktop, no .bib libraries) and stays honest there; on this
+# runner it means the job is missing something the check needs — the committed
+# deck fixture, the display the window step supplies — and that has to fail
+# rather than read as a pass.
+#
 # The point is not redundancy with local runs. It is that the Bible licensing
 # check is currently a pre-commit hook, and a hook only protects the machine
 # that installed it — clone this repo somewhere else, skip install-hooks.cjs,
@@ -46,43 +66,123 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # Every verify step below runs through scripts/ci-verify.cjs, so its own
+      # failure modes are checked before anything relies on it: a step that
+      # reports a skip in its output or only in its job summary, a command that
+      # never launched, a child killed by a signal. Those cases cannot be
+      # produced by a healthy job, so the guard's self-test produces them
+      # against the wrapper under this node.
+      - name: CI verify guard self-test
+        run: node scripts/ci-verify.cjs npm run verify:ci-guard
+
+      # deck-service.readDeck is the one place a renderer-supplied path reaches
+      # the filesystem, and the channel names are invisible to tsc across the
+      # contextBridge, so a rename only fails at runtime in Electron. Pure Node:
+      # no window, no display. The real-package read falls back to the committed
+      # scripts/fixtures/deck-sample.pptx, so it runs on a fresh clone (where
+      # public/__parity/ is not staged) instead of standing down.
+      - name: Deck reader and IPC wiring
+        run: node scripts/ci-verify.cjs npm run verify:deck-read
+
       - name: Bible canon and licensing
-        run: npm run verify:bibles
+        run: node scripts/ci-verify.cjs npm run verify:bibles
 
       # The XML, JSON and SQLite importers and the book numbers they store,
       # including the Zefania n="1 Samuel" case that used to become book 1.
       - name: Bible import and book mapping
-        run: npm run verify:bible-import
+        run: node scripts/ci-verify.cjs npm run verify:bible-import
 
       # Byte-level only. Whether the faces actually render is verify:fonts-render,
       # which needs a window and stays local.
       - name: Bundled fonts are fonts
-        run: npm run verify:fonts
+        run: node scripts/ci-verify.cjs npm run verify:fonts
+
+      # The pages and stylesheets that skip Vite and open off disk must reach
+      # their faces relatively; a root-absolute /fonts/ becomes file:///fonts/.
+      - name: Font URLs survive file://
+        run: node scripts/ci-verify.cjs npm run verify:font-urls
 
       - name: Media library
-        run: npm run verify:media
+        run: node scripts/ci-verify.cjs npm run verify:media
 
       - name: Slide element parity
-        run: npm run verify:slide-parity
+        run: node scripts/ci-verify.cjs npm run verify:slide-parity
 
       - name: Song arrangement
-        run: npm run verify:song-arrange
+        run: node scripts/ci-verify.cjs npm run verify:song-arrange
 
       - name: Live scripture parser
-        run: npm run test:live-scripture
+        run: node scripts/ci-verify.cjs npm run test:live-scripture
 
       # Boots the real main process with `electron` stubbed, so no window and no
       # display are needed: it asks the running server whether the API, the
       # projector pages and the WebSocket handshake actually refuse a client
       # that was never handed the session token.
       - name: Remote auth gate
-        run: npm run verify:remote-auth
+        run: node scripts/ci-verify.cjs npm run verify:remote-auth
+
+      # The link a phone opens: the LAN address ranking, the barcode's capacity at
+      # the panel size, and that Settings and the crew chat card both draw the
+      # one session link. Pure Node, no display, no server.
+      - name: Phone pairing link and barcode
+        run: node scripts/ci-verify.cjs npm run verify:phone-pairing
 
       # Also stubs `electron` and boots main.cjs: it closes the main window after
       # opening and hiding a stage designer, and asserts that the app quits, that
       # the hidden prewarmed designer is closed, and that no window survives.
       - name: Shutdown closes every window (#24)
-        run: npm run verify:shutdown
+        run: node scripts/ci-verify.cjs npm run verify:shutdown
+
+      # The release workflow's guard is what decides whether a tag may publish,
+      # and it runs on Windows and Linux runners that a pull request never
+      # touches. Its Windows path once demanded a size that an NSIS latest.yml
+      # does not contain, which would have blocked every tag; these fixtures pin
+      # the verdicts without needing a build.
+      - name: Updater metadata guard
+        run: node scripts/ci-verify.cjs npm run verify:release-guard
 
       - name: Renderer build
         run: npm run build:renderer
+
+      # The fast-version pins and rename dialog, the reference box's completion,
+      # the deck:read bridge and the chat card's QR tab all boot main.cjs and
+      # wait for its operator window, and the first two also type into the real
+      # Bible panel: React and preload code in a real renderer, so they need a
+      # window. The QR check also reads the version Settings shows. Xvfb is that
+      # window's display, and the renderer is the one the step above built. The
+      # job deliberately installs without the Electron binary (that install is
+      # what proves a fresh Linux clone works), so the binary is fetched here for
+      # these checks alone, with the skip variable unset — electron's installer
+      # reads any value, '0' included, as "skip". The runner's chrome-sandbox is
+      # not setuid root and the sandbox aborts before any app code runs, so
+      # --no-sandbox goes on the command line rather than into a harness. Each
+      # check runs under ci-verify, so a harness that stands down instead of
+      # driving the window fails this step rather than passing it.
+      - name: Window checks on a virtual display
+        run: |
+          set -euo pipefail
+          unset ELECTRON_SKIP_BINARY_DOWNLOAD
+          node node_modules/electron/install.js
+          run_window_check() {
+            xvfb-run -a -s "-screen 0 1920x1080x24" \
+              node scripts/ci-verify.cjs \
+              ./node_modules/.bin/electron --no-sandbox --disable-gpu "$@"
+          }
+          run_window_check scripts/verify-bible-version-pins.cjs
+          run_window_check scripts/verify-bible-autocomplete.cjs
+          run_window_check scripts/verify-deck-ipc.cjs
+          run_window_check scripts/verify-crew-qr-tab.cjs
+          run_window_check scripts/verify-crew-fab.cjs
+          # Emits the display-added/display-removed events the app listens for,
+          # so the projector's cable coming out and going back in is the same
+          # code path on Xvfb as on a desk.
+          run_window_check scripts/verify-audience-replug.cjs
+          run_window_check scripts/verify-stage-replug.cjs
+          run_window_check scripts/verify-settings-renew.cjs
+          run_window_check scripts/verify-media-latency.cjs
+          run_window_check scripts/verify-text-latency.cjs
+          run_window_check scripts/verify-slide-stage-latency.cjs
+          run_window_check scripts/verify-bible-search.cjs
+          run_window_check scripts/verify-dock-follow.cjs
+          run_window_check scripts/verify-fx-migration.cjs
+          run_window_check scripts/verify-fx-panel.cjs

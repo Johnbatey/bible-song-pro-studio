@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { startAudioCapture, toPcm16Buffer, STT_SAMPLE_RATE, type AudioCaptureHandle, type AudioDspOptions } from '../services/audio-capture';
+import { createLiveAudioPump } from '../services/live-audio-pump';
+import { passOutcome } from '../services/live-pass';
+import { createDetectionGate } from '../services/detection-gate';
+import { closeMatchColumnCount, handoffOnReplacement, rememberCloseMatch, type BestSlot, type CloseMatch } from '../services/close-match-history';
 import type { AudioInputDevice, BibleSearchResult, Scene, SttState, SttStatus, VerseDetection, WordStudyEntry, LocalModelStatus, LocalModelChoice } from '../types';
+import { useSpeechModels } from '../hooks/useSpeechModels';
+import { requestBibleSync } from '../utils/bible-sync';
 import { WordStudyCard } from './WordStudyCard';
 import { type, fontWeight, numeric } from '../styles/type';
 import { Block } from './Block';
@@ -10,6 +16,8 @@ import { CustomDropdown } from './CustomDropdown';
 import { AppleToggle } from './AppleToggle';
 import { PanelSplitter } from './PanelSplitter';
 import { SongDeck } from './song/SongDeck';
+import { CloseMatchHistory } from './CloseMatchHistory';
+import { MatchRow } from './MatchRow';
 import { AudioDspPopover } from './AudioDspPopover';
 import { useBarPosition, MoveBarButton } from '../hooks/useBarPosition';
 import { detectSongs, type SongDetection } from '../utils/song-detection';
@@ -47,13 +55,19 @@ export function LiveScripturePanel() {
   const [engine, setEngine] = useState<'local' | 'deepgram'>('local');
   const engineRef = useRef<'local' | 'deepgram'>('local');
   const [aiStatus, setAiStatus] = useState<LocalModelStatus | null>(null);
+  /* The recognisers an operator can pick, with the one download flow: this is
+     where Parakeet appears in the engine row, and where its 640 MB fetch is
+     started, watched and cancelled. */
+  const speech = useSpeechModels();
+  const refreshSpeech = speech.refresh;
   const [sttStatus, setSttStatus] = useState<SttStatus | null>(null);
   const [keyConfigured, setKeyConfigured] = useState(false);
 
   const refreshAiStatus = useCallback(async () => {
     const status = await window.BSP?.ai?.status?.().catch(() => null);
     if (status?.engines?.onnx) setAiStatus(status.engines.onnx as LocalModelStatus);
-  }, []);
+    await refreshSpeech();
+  }, [refreshSpeech]);
 
   useEffect(() => {
     refreshAiStatus();
@@ -64,8 +78,17 @@ export function LiveScripturePanel() {
   const [notice, setNotice] = useState<{ text: string; tone: 'fault' | 'info' }>({ text: '', tone: 'info' });
   const reportFault = (text: string) => setNotice({ text, tone: 'fault' });
   const reportInfo = (text: string) => setNotice({ text, tone: 'info' });
-  const [rankedDetections, setRankedDetections] = useState<VerseDetection[]>([]);
-  const [detectionIsFinal, setDetectionIsFinal] = useState(false);
+  /* The ranked detections live in the shared slice, with the rest of what the
+     card shows: the confidence, the match tier and the two projection switches
+     under Best Match all read them, and a popped-out Live dock used to have
+     none of it until a detection happened in that window. */
+  const rankedDetections: VerseDetection[] = live.detections || [];
+  /* Verses that were best match and then were replaced. Panel history only:
+     it is never cleared by a window, a new best match or a wall change, and
+     only the cap pushes a row out. See services/close-match-history. */
+  const [closeMatches, setCloseMatches] = useState<CloseMatch[]>([]);
+  const lastBestSlotRef = useRef<BestSlot | null>(null);
+  const detectionIsFinal = Boolean(live.detectionsAreFinal);
   const [detectionLatencyMs, setDetectionLatencyMs] = useState(0);
   const [songMatches, setSongMatches] = useState<SongDetection[]>([]);
   const [pickedSongId, setPickedSongId] = useState<string | null>(null);
@@ -80,6 +103,14 @@ export function LiveScripturePanel() {
     setPrimaryWidth(next);
     localStorage.setItem('bsp_livePrimaryWidth', String(next));
   };
+
+  /** Loads the chosen on-device recogniser now; resolves when it is in memory.
+   *  Parakeet is a second runtime, so the engine name travels with the ask. */
+  const chosenEngineRef = useRef<'onnx' | 'parakeet'>('onnx');
+  const warmLocalModel = useCallback(
+    () => window.BSP?.ai?.warmup({ engine: chosenEngineRef.current }).catch(() => null) ?? Promise.resolve(null),
+    [],
+  );
 
   const [audioDsp, setAudioDsp] = useState<AudioDspOptions>(() => {
     try {
@@ -117,13 +148,16 @@ export function LiveScripturePanel() {
     retainedDetections: [],
     retainedAt: 0,
   });
-  const localBufferRef = useRef<Float32Array[]>([]);
-  const localSamplesRef = useRef(0);
-  const localBusyRef = useRef(false);
   const finalTranscriptRef = useRef('');
   const interimTranscriptRef = useRef('');
   const detectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detectSequenceRef = useRef(0);
+  /* Which run of listening the panel is in. Stop ends the run, so a pass or a
+     detection that comes back afterwards belongs to words nobody is listening
+     for any more and must not reach the panel: a verse from before the Stop
+     used to land in the slot right after the next Play, and be read as the
+     restart's own first verse. */
+  const sessionRef = useRef(0);
   const lastDetectionTextRef = useRef('');
   const lastProjectedRef = useRef({ key: '', at: 0 });
   const lastSyncedRef = useRef({ key: '', at: 0 });
@@ -133,6 +167,45 @@ export function LiveScripturePanel() {
   const sermonLanguageRef = useRef<string>('auto');
   const startLiveRef = useRef<(dspOverride?: AudioDspOptions) => Promise<void>>(() => Promise.resolve());
   const stopLiveRef = useRef<() => void>(() => {});
+  /* Play now waits for the speech model, so a second click while that wait runs
+     must not open a second microphone. */
+  const startingRef = useRef(false);
+  /* The pump and the gate are built once, outside the render, and reach the
+     component's own functions through refs: they outlive every render and must
+     not be re-created on one. */
+  const handleTranscriptRef = useRef<(text: string, isFinal: boolean) => void>(() => {});
+  const detectFromTextRef = useRef<(text: string, isFinal: boolean) => Promise<void>>(async () => {});
+  const pumpRef = useRef<ReturnType<typeof createLiveAudioPump> | null>(null);
+  if (!pumpRef.current) {
+    pumpRef.current = createLiveAudioPump({
+      sampleRate: STT_SAMPLE_RATE,
+      chunkSeconds: LOCAL_CHUNK_SECONDS,
+      run: async (audio) => {
+        try {
+          const session = sessionRef.current;
+          const result = await window.BSP?.ai?.transcribe({
+            audioData: audio,
+            language: sermonLanguageRef.current,
+          });
+          if (session !== sessionRef.current) return;
+          /* A pass with no words changes nothing: the verse on screen is the
+             last one that was heard, and a silent two seconds must not blank
+             it. See services/live-pass.ts. */
+          const outcome = passOutcome(result);
+          if (outcome.kind === 'text') handleTranscriptRef.current(outcome.text, true);
+          else if (outcome.kind === 'fault') reportFault(outcome.error);
+        } catch (err) {
+          reportFault(err instanceof Error ? err.message : String(err));
+        }
+      },
+    });
+  }
+  const detectionGateRef = useRef<ReturnType<typeof createDetectionGate> | null>(null);
+  if (!detectionGateRef.current) {
+    detectionGateRef.current = createDetectionGate({
+      run: (text, isFinal) => detectFromTextRef.current(text, isFinal),
+    });
+  }
 
   useEffect(() => {
     refreshInputs();
@@ -218,13 +291,45 @@ export function LiveScripturePanel() {
       window.removeEventListener('bsp:live-transcription-stop', stopFromTranscriptPanel);
       window.removeEventListener('bsp:settings-updated', onSettingsCustomEvent);
       window.removeEventListener('focus', refreshSettings);
+      /* A closed dock must not keep listening. Closing the panel — or popping
+         it out, which closes it here — used to leave the microphone, the audio
+         pump and the pending detection running from an instance nobody can
+         see, and it went on projecting verses. Only the instance that opened
+         the microphone speaks for the session, so only it reports the stop. */
+      const ownedCapture = Boolean(captureRef.current);
+      teardownCapture();
+      if (detectTimerRef.current) {
+        clearTimeout(detectTimerRef.current);
+        detectTimerRef.current = null;
+      }
+      if (ownedCapture) setLive({ isActive: false });
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* Opening the panel opens the speech model.
+   *
+   * Play used to start the microphone and the model load together, so the first
+   * pass was a pass that carried a load: it could not answer inside the audio it
+   * was given, and the opening seconds of speech were what the bounded pump
+   * dropped to stay bounded. A load that happens here is a load that is over
+   * before anyone speaks. */
+  const localModelOnDisk = Boolean(speech.models.find((model) => model.key === speech.activeKey)?.downloaded);
+  chosenEngineRef.current = speech.status?.activeEngine === 'parakeet' ? 'parakeet' : 'onnx';
+  useEffect(() => {
+    /* Only a model already on disk. Fetching 145 MB — or Parakeet's 640 MB — is
+       the operator's call, and Play still starts that when they ask for it. */
+    if (engine !== 'local' || !localModelOnDisk) return;
+    warmLocalModel();
+  }, [engine, localModelOnDisk, warmLocalModel]);
+
   async function refreshInputs() {
+    /* The device labels need one open capture to be readable, and that capture
+       was never released: every mount of this dock held a live microphone on
+       until the window closed, with the recording indicator lit. */
+    let probe: MediaStream | null = null;
     try {
-      await navigator.mediaDevices?.getUserMedia({ audio: true });
+      probe = (await navigator.mediaDevices?.getUserMedia({ audio: true })) || null;
       const all = await navigator.mediaDevices.enumerateDevices();
       const inputs = all
         .filter((device) => device.kind === 'audioinput')
@@ -235,6 +340,8 @@ export function LiveScripturePanel() {
     } catch {
       setDevices([]);
       reportFault('Microphone access was denied. Grant it in System Settings → Privacy → Microphone.');
+    } finally {
+      probe?.getTracks().forEach((track) => track.stop());
     }
   }
 
@@ -270,6 +377,7 @@ export function LiveScripturePanel() {
       : `${finalTranscriptRef.current.split(/\s+/).slice(-6).join(' ')} ${interimTranscriptRef.current}`.trim();
     scheduleDetection(activeUtterance, isFinal);
   }
+  handleTranscriptRef.current = handleTranscript;
 
   function scheduleDetection(activeText: string, isFinal: boolean) {
     if (detectTimerRef.current) clearTimeout(detectTimerRef.current);
@@ -279,7 +387,10 @@ export function LiveScripturePanel() {
     const rollingText = words.slice(-DETECT_WINDOW_WORDS).join(' ');
     if (!rollingText || (!isFinal && rollingText.split(/\s+/).length < 2)) return;
     // Direct references in interim streams are evaluated with minimal delay (60ms)
-    detectTimerRef.current = setTimeout(() => detectFromText(rollingText, isFinal), isFinal ? 0 : DETECT_DEBOUNCE_MS);
+    detectTimerRef.current = setTimeout(
+      () => detectionGateRef.current?.request(rollingText, isFinal),
+      isFinal ? 0 : DETECT_DEBOUNCE_MS,
+    );
   }
 
   async function detectFromText(text: string, isFinal: boolean) {
@@ -288,6 +399,7 @@ export function LiveScripturePanel() {
     const transcriptKey = `${isFinal ? 'final' : 'interim'}|${cleaned}`;
     if (transcriptKey === lastDetectionTextRef.current) return;
     const sequence = ++detectSequenceRef.current;
+    const session = sessionRef.current;
     const detectionStartedAt = performance.now();
     const prefsBeforeDetection = useAppStore.getState().liveScripture;
 
@@ -335,7 +447,7 @@ export function LiveScripturePanel() {
         isFinal,
       },
     }).catch(() => null);
-    if (sequence !== detectSequenceRef.current) return;
+    if (sequence !== detectSequenceRef.current || session !== sessionRef.current) return;
     const detections = result?.detections || [];
     const suggestions: BibleSearchResult[] = detections.map((d) => ({
       reference: d.displayRef,
@@ -423,10 +535,34 @@ export function LiveScripturePanel() {
     }
 
     lastDetectionTextRef.current = transcriptKey;
-    setRankedDetections(effectiveDetections);
-    setDetectionIsFinal(isFinal);
     setDetectionLatencyMs(Math.max(0, Math.round(performance.now() - detectionStartedAt)));
-    setLive({ bestHit: topHit, suggestions: effectiveSuggestions });
+
+    /* A new best match takes the slot, so the verse that just lost it moves
+       into Close Match with the score it held and the time it was there. The
+       same verse again is not a replacement, and a window with no detection
+       leaves the slot — and so the list — exactly as it was. */
+    const handoff = handoffOnReplacement(lastBestSlotRef.current, topHit?.reference ?? null);
+    if (handoff) setCloseMatches((prev) => rememberCloseMatch(prev, handoff));
+    if (topHit) {
+      lastBestSlotRef.current = {
+        reference: topHit.reference,
+        book: topHit.book,
+        chapter: topHit.chapter,
+        verse: topHit.verse,
+        text: topHit.text,
+        version: topHit.version,
+        score: effectiveDetections[0]?.confidence ?? null,
+        mode: String(effectiveDetections[0]?.mode ?? '') || null,
+        at: now,
+      };
+    }
+
+    setLive({
+      bestHit: topHit,
+      suggestions: effectiveSuggestions,
+      detections: effectiveDetections,
+      detectionsAreFinal: isFinal,
+    });
     if (useAppStore.getState().syncTranscriptWithLive) {
       setTranscription({ isActive: true, confidence: effectiveDetections[0]?.confidence ?? (topHit ? 0.65 : 0.45) });
     }
@@ -446,48 +582,28 @@ export function LiveScripturePanel() {
       const shouldProject = (matchClass === 'direct' && prefs.autoProject && effectiveDetections[0].confidence >= 0.90) ||
                             (matchClass === 'quoted' && prefs.autoProjectQuoted && isFinal && effectiveDetections[0].confidence >= 0.85);
 
+      /* Bible-dock focus stays the operator's call unless they opt in: with this
+         off, a paraphrase or a quoted match leaves the dock on the verse already
+         in focus, and only a spoken reference moves it. The display is untouched
+         — autoProject / autoProjectQuoted above still govern that. */
+      const followBible = prefs.bibleFollowsDetection === true || matchClass === 'direct';
+
       const key = `${detectionVersion}|${topHit.reference}`;
       if (shouldProject && (lastProjectedRef.current.key !== key || now - lastProjectedRef.current.at > 3500)) {
         lastProjectedRef.current = { key, at: now };
-        sendHit(topHit, { goLive: true, confidence: effectiveDetections[0].confidence, sourceMode: mode });
-      } else if (prefs.syncBibleOnDetection !== false && effectiveDetections[0].confidence >= 0.80) {
+        sendHit(topHit, { goLive: true, confidence: effectiveDetections[0].confidence, sourceMode: mode, followBible });
+      } else if (followBible && effectiveDetections[0].confidence >= 0.80) {
         syncToBiblePanel(topHit, false);
       }
     }
   }
 
-  /** Local engine: batch ~1.5s of audio, then run one Whisper/Moonshine pass over it. */
-  async function flushLocalBuffer() {
-    if (localBusyRef.current || localBufferRef.current.length === 0) return;
-    localBusyRef.current = true;
-    const chunks = localBufferRef.current;
-    const total = localSamplesRef.current;
-    localBufferRef.current = [];
-    localSamplesRef.current = 0;
-
-    const merged = new Float32Array(total);
-    let offset = 0;
-    chunks.forEach((chunk) => { merged.set(chunk, offset); offset += chunk.length; });
-
-    try {
-      const result = await window.BSP?.ai?.transcribe({
-        audioData: merged,
-        language: sermonLanguageRef.current,
-      });
-      if (result?.ok && result.text?.trim()) handleTranscript(result.text.trim(), true);
-      else if (result && !result.ok) reportFault(result.error || 'Local transcription failed');
-    } catch (err) {
-      reportFault(err instanceof Error ? err.message : String(err));
-    } finally {
-      localBusyRef.current = false;
-    }
-  }
+  detectFromTextRef.current = detectFromText;
 
   function teardownCapture() {
     captureRef.current?.stop();
     captureRef.current = null;
-    localBufferRef.current = [];
-    localSamplesRef.current = 0;
+    pumpRef.current?.reset();
     setLive({
       meter: {
         level: 0,
@@ -501,7 +617,19 @@ export function LiveScripturePanel() {
     });
   }
 
+  /** Play. Guarded, because it waits for the model before the microphone opens. */
   async function startLive(dspOverride?: AudioDspOptions) {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    try {
+      await startLiveBody(dspOverride);
+    } finally {
+      startingRef.current = false;
+    }
+  }
+
+  async function startLiveBody(dspOverride?: AudioDspOptions) {
+    sessionRef.current += 1;
     try {
       const res = await window.BSP?.settings?.get().catch(() => null);
       if (res?.ok && res.settings) {
@@ -533,6 +661,9 @@ export function LiveScripturePanel() {
     };
     if (detectTimerRef.current) clearTimeout(detectTimerRef.current);
     detectTimerRef.current = null;
+    /* A new session starts with no ranked detections: the card's numbers belong
+       to the words just heard, and the previous session's are not those. */
+    setLive({ detections: [], detectionsAreFinal: false });
 
     if (currentEngine === 'deepgram') {
       const started = await window.BSP?.stt?.start({});
@@ -543,8 +674,19 @@ export function LiveScripturePanel() {
       }
       setSttStatus(started.status);
     } else {
-      // Warm the local model up front so the first utterance isn't swallowed by a download
-      window.BSP?.ai?.warmup({ engine: 'onnx' }).catch(() => {});
+      /* The microphone opens only once the recogniser is in memory. A pass that
+         has to load the model first cannot answer inside the audio it is given,
+         and the speech of the opening seconds is the thing lost when it tries. */
+      const status = await window.BSP?.ai?.status?.().catch(() => null);
+      const running = status?.activeEngine === 'parakeet' ? 'parakeet' : 'onnx';
+      const ready = Boolean(status?.engines?.[running]?.ready);
+      if (!ready) reportInfo('Loading the speech model — Live Scripture starts as soon as it is ready.');
+      const warmed = await warmLocalModel();
+      if (!ready) setNotice({ text: '', tone: 'info' });
+      if (warmed && warmed.ok === false) {
+        reportFault(warmed.error || 'The speech model could not be loaded.');
+        return;
+      }
     }
 
     try {
@@ -575,9 +717,7 @@ export function LiveScripturePanel() {
           if (engineRef.current === 'deepgram') {
             window.BSP?.stt?.sendAudio(toPcm16Buffer(frames));
           } else {
-            localBufferRef.current.push(frames);
-            localSamplesRef.current += frames.length;
-            if (localSamplesRef.current >= STT_SAMPLE_RATE * LOCAL_CHUNK_SECONDS) flushLocalBuffer();
+            pumpRef.current?.push(frames);
           }
         },
         onError: (err) => reportFault(err.message),
@@ -617,6 +757,7 @@ export function LiveScripturePanel() {
   };
 
   function stopLive() {
+    sessionRef.current += 1;
     teardownCapture();
     if (engineRef.current === 'deepgram') {
       window.BSP?.stt?.stop()
@@ -632,7 +773,7 @@ export function LiveScripturePanel() {
   startLiveRef.current = startLive;
   stopLiveRef.current = stopLive;
 
-  function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string } = {}) {
+  function sendHit(hit: BibleSearchResult, options: { goLive?: boolean; confidence?: number; sourceMode?: string; followBible?: boolean } = {}) {
     const scene: Scene = {
       id: `live-${Date.now()}`,
       name: `Live ${hit.reference}`,
@@ -658,7 +799,9 @@ export function LiveScripturePanel() {
     // Auto-project means Program/Audience, including in Studio mode. Without `direct`
     // the shared projector intentionally stages the scene in Preview only.
     projectScene(scene, { direct: options.goLive === true });
-    syncToBiblePanel(hit, true);
+    /* A click, a spoken command or a version switch always takes the dock with
+       it; an automatic detection only does when the operator opted in. */
+    if (options.followBible !== false) syncToBiblePanel(hit, true);
     window.BSP?.session?.addEntry({
       type: 'verse', reference: hit.reference, book: hit.book, chapter: hit.chapter, verse: hit.verse,
       text: hit.text, version: hit.version, mode: options.sourceMode || live.detectionMode, source: 'detection',
@@ -674,6 +817,16 @@ export function LiveScripturePanel() {
     }
   }
 
+  function setBibleFollowsDetection(enabled: boolean) {
+    setLive({ bibleFollowsDetection: enabled });
+    if (!enabled) {
+      reportInfo('Bible dock will stay put — click a detected verse to move it.');
+      return;
+    }
+    if (live.bestHit) syncToBiblePanel(live.bestHit, true);
+    reportInfo('Bible dock will now follow detected verses automatically.');
+  }
+
   function setQuotedAutoProject(enabled: boolean) {
     setLive({ autoProjectQuoted: enabled });
     const detection = rankedDetections[0];
@@ -683,8 +836,6 @@ export function LiveScripturePanel() {
   }
 
   function syncToBiblePanel(hit: { book?: string; chapter?: number; verse?: number; version?: string }, force = false) {
-    const prefs = useAppStore.getState().liveScripture;
-    if (prefs.syncBibleOnDetection === false) return;
     if (!hit?.book || !hit?.chapter) return;
     const key = `${hit.version || ''}|${hit.book}|${hit.chapter}|${hit.verse || ''}`;
     const now = performance.now();
@@ -692,16 +843,9 @@ export function LiveScripturePanel() {
       return;
     }
     lastSyncedRef.current = { key, at: now };
-    window.dispatchEvent(
-      new CustomEvent('bsp:sync-bible', {
-        detail: {
-          book: hit.book,
-          chapter: hit.chapter,
-          verse: hit.verse,
-          version: hit.version,
-        },
-      })
-    );
+    /* Through the shared request, so a dock in its own window still moves the
+       panel — the event alone stops at the window boundary. */
+    requestBibleSync({ book: hit.book, chapter: hit.chapter, verse: hit.verse, version: hit.version });
   }
 
   function extractVerses(res: unknown): Array<{ book: string; chapter: number; verse: number; text: string; version?: string; reference?: string }> {
@@ -1180,18 +1324,18 @@ export function LiveScripturePanel() {
             {/* Left Channel */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 4.5 }}>
               <span style={{ fontSize: 7.5, fontWeight: 700, color: 'var(--text-dim)', width: 6, lineHeight: 1, userSelect: 'none' }}>L</span>
-              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'rgba(255, 255, 255, 0.06)', borderRadius: 2, overflow: 'hidden' }}>
+              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'var(--bg-elevated)', borderRadius: 2, overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${Math.round((live.meter.levelL ?? live.meter.level) * 100)}%`, background: 'linear-gradient(90deg, #22c55e 0%, #eab308 75%, #ef4444 100%)', borderRadius: 2, transition: 'width 80ms linear' }} />
-                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakL ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: '#ffffff', transition: 'left 120ms ease-out' }} />
+                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakL ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: 'var(--text-primary)', transition: 'left 120ms ease-out' }} />
               </div>
             </div>
 
             {/* Right Channel */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 4.5 }}>
               <span style={{ fontSize: 7.5, fontWeight: 700, color: 'var(--text-dim)', width: 6, lineHeight: 1, userSelect: 'none' }}>R</span>
-              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'rgba(255, 255, 255, 0.06)', borderRadius: 2, overflow: 'hidden' }}>
+              <div style={{ position: 'relative', flex: 1, height: '100%', background: 'var(--bg-elevated)', borderRadius: 2, overflow: 'hidden' }}>
                 <div style={{ height: '100%', width: `${Math.round((live.meter.levelR ?? live.meter.level) * 100)}%`, background: 'linear-gradient(90deg, #22c55e 0%, #eab308 75%, #ef4444 100%)', borderRadius: 2, transition: 'width 80ms linear' }} />
-                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakR ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: '#ffffff', transition: 'left 120ms ease-out' }} />
+                <div style={{ position: 'absolute', top: 0, left: `${Math.round((live.meter.peakR ?? live.meter.peak) * 100)}%`, width: 1.5, height: '100%', background: 'var(--text-primary)', transition: 'left 120ms ease-out' }} />
               </div>
             </div>
           </div>
@@ -1360,7 +1504,7 @@ export function LiveScripturePanel() {
                     Hardware device used for speech transcription
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 1, minWidth: 0 }}>
                   <CustomDropdown
                     value={live.selectedInputId}
                     onChange={async (val) => {
@@ -1374,7 +1518,7 @@ export function LiveScripturePanel() {
                         ? [{ value: '', label: t('live.noMic') }]
                         : devices.map((d) => ({ value: d.deviceId, label: d.label }))
                     }
-                    buttonStyle={{ width: 220, justifyContent: 'space-between' }}
+                    buttonStyle={{ width: 220, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between' }}
                     title={t('live.selectMic')}
                   />
                   <button
@@ -1401,17 +1545,13 @@ export function LiveScripturePanel() {
 
               {/* Row 2: AI Speech Model Engine */}
               {(() => {
-                const localModels: LocalModelChoice[] = aiStatus?.models?.length
-                  ? aiStatus.models
-                  : [
-                      { key: 'moonshine-base', id: 'onnx-community/moonshine-base-ONNX', label: 'Moonshine Base', approxSize: '145 MB', note: 'Recommended default. Built for live speech.', family: 'moonshine', multilingual: false, downloaded: false },
-                      { key: 'moonshine-tiny', id: 'onnx-community/moonshine-tiny-ONNX', label: 'Moonshine Tiny', approxSize: '75 MB', note: 'Ultra fast response • Lightweight', family: 'moonshine', multilingual: false, downloaded: false },
-                      { key: 'whisper-tiny-en', id: 'Xenova/whisper-tiny.en', label: 'Whisper Tiny (English)', approxSize: '75 MB', note: 'English only', family: 'whisper', multilingual: false, downloaded: false },
-                      { key: 'whisper-tiny-multi', id: 'Xenova/whisper-tiny', label: 'Whisper Tiny (multilingual)', approxSize: '75 MB', note: '90+ languages supported', family: 'whisper', multilingual: true, downloaded: false },
-                      { key: 'whisper-base-multi', id: 'Xenova/whisper-base', label: 'Whisper Base (multilingual)', approxSize: '145 MB', note: 'Best for non-English sermons', family: 'whisper', multilingual: true, downloaded: false },
-                    ];
+                /* Every recogniser the app has a runtime for: the transformer
+                   catalogue and Parakeet, which is a second runtime with its
+                   own larger download. The list comes from the service, so an
+                   engine that is implemented is an engine that is offered. */
+                const localModels: LocalModelChoice[] = speech.models;
 
-                const activeLocalModelKey = aiStatus?.modelKey || 'moonshine-base';
+                const activeLocalModelKey = speech.activeKey;
                 const currentLocalModel = localModels.find((m) => m.key === activeLocalModelKey) || localModels[0];
                 const isLocalModelDownloaded = Boolean(currentLocalModel?.downloaded);
 
@@ -1427,9 +1567,9 @@ export function LiveScripturePanel() {
                   },
                   ...localModels.map((m) => ({
                     value: `local:${m.key}`,
-                    label: m.label,
-                    sublabel: m.note || 'Runs locally on this computer',
-                    group: 'Local On-Device Models (ONNX)',
+                    label: `${m.label}${m.approxSize ? ` · ${m.approxSize}` : ''}`,
+                    sublabel: `${m.downloaded ? 'On this computer' : 'Needs a download'}${m.languages ? ` · ${m.languages}` : ''}`,
+                    group: 'On-device models (offline)',
                     statusDot: (m.downloaded ? 'green' : 'red') as 'green' | 'red',
                   })),
                 ];
@@ -1442,7 +1582,7 @@ export function LiveScripturePanel() {
                         <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2, lineHeight: 1.4 }}>
                           {engine === 'deepgram'
                             ? 'Cloud streaming via Deepgram Nova-2'
-                            : `Local on-device (${currentLocalModel?.label || 'Moonshine'}) • 100% offline`}
+                            : `On-device (${currentLocalModel?.label || 'Moonshine'}) • offline${speech.loaded?.engine === 'parakeet' ? ` • ${speech.loaded.modelType} loaded` : ''}`}
                         </div>
                       </div>
                       <CustomDropdown
@@ -1456,12 +1596,14 @@ export function LiveScripturePanel() {
                             await window.BSP?.ai?.setEngine?.('deepgram').catch(() => {});
                           } else if (val.startsWith('local:')) {
                             const modelKey = val.replace('local:', '');
+                            const model = localModels.find((m) => m.key === modelKey);
                             setEngine('local');
                             engineRef.current = 'local';
                             setLive({ provider: 'local' });
-                            await window.BSP?.settings?.set({ sttEngine: 'local', sttLocalModel: modelKey }).catch(() => {});
-                            await window.BSP?.ai?.setEngine?.('local').catch(() => {});
-                            await window.BSP?.ai?.setLocalModel?.(modelKey).catch(() => {});
+                            /* Through the engine itself: Parakeet is a different
+                               runtime, so saving its key as the transformer
+                               model would have transcribed with the wrong one. */
+                            if (model) await speech.selectModel(model);
                             await refreshAiStatus();
                           }
                           if (live.isActive) {
@@ -1470,59 +1612,92 @@ export function LiveScripturePanel() {
                           }
                         }}
                         options={modelOptions}
-                        buttonStyle={{ width: 260, justifyContent: 'space-between' }}
+                        buttonStyle={{ width: 260, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between' }}
                         title="Select AI Speech Model Engine"
                       />
                     </div>
 
-                    {/* Notice if local model needs download */}
-                    {engine === 'local' && !isLocalModelDownloaded && (
-                      <div
-                        style={{
-                          marginTop: 12,
-                          padding: '10px 14px',
-                          background: 'rgba(249, 115, 22, 0.12)',
-                          border: '1px solid rgba(249, 115, 22, 0.35)',
-                          borderRadius: 8,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 12,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                            <polyline points="7 10 12 15 17 10" />
-                            <line x1="12" y1="15" x2="12" y2="3" />
-                          </svg>
-                          <div style={{ fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.4 }}>
-                            <strong>{currentLocalModel?.label || 'Selected model'}</strong> is not yet downloaded on this computer.
+                    {/* The chosen model is not on this computer yet: say which
+                        one, how big it is, and fetch it here — with progress
+                        and a cancel — rather than sending the operator to
+                        another screen mid-setup. */}
+                    {engine === 'local' && (
+                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {/* A pick that could not run is reported in the
+                            service's own words, not swallowed. */}
+                        {speech.fallback && (
+                          <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--tally-fault)' }}>
+                            {`Parakeet was chosen but could not run, so ${speech.loaded?.label || 'the default model'} answers instead: ${speech.fallback.reason}`}
                           </div>
-                        </div>
-                        <button
-                          onClick={() => {
-                            setIsConfigOpen(false);
-                            useAppStore.getState().openSettings('audio');
-                          }}
-                          style={{
-                            background: 'var(--accent, #FF5500)',
-                            color: '#ffffff',
-                            border: 'none',
-                            borderRadius: 6,
-                            padding: '6px 12px',
-                            fontSize: 12,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                            flexShrink: 0,
-                            boxShadow: '0 2px 6px rgba(255, 85, 0, 0.3)',
-                            transition: 'all 0.15s ease',
-                          }}
-                          title="Open Settings → Audio Input to download this model"
-                        >
-                          Download in Settings →
-                        </button>
+                        )}
+                        {!isLocalModelDownloaded && currentLocalModel && (
+                          <div
+                            style={{
+                              padding: '10px 14px',
+                              background: 'rgba(249, 115, 22, 0.12)',
+                              border: '1px solid rgba(249, 115, 22, 0.35)',
+                              borderRadius: 8,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 12,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                <polyline points="7 10 12 15 17 10" />
+                                <line x1="12" y1="15" x2="12" y2="3" />
+                              </svg>
+                              <div style={{ fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                                <strong>{currentLocalModel.label}</strong>
+                                {` is not downloaded yet${currentLocalModel.approxSize ? ` (${currentLocalModel.approxSize} on disk)` : ''}.`}
+                                {currentLocalModel.engine === 'parakeet' ? ' Downloaded once, then it runs offline.' : ''}
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => { void speech.downloadModel(currentLocalModel); }}
+                              disabled={Boolean(speech.busyKey)}
+                              style={{
+                                background: 'var(--accent, #FF5500)',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: 6,
+                                padding: '6px 12px',
+                                fontSize: 12,
+                                fontWeight: 600,
+                                cursor: speech.busyKey ? 'default' : 'pointer',
+                                whiteSpace: 'nowrap',
+                                flexShrink: 0,
+                                opacity: speech.busyKey ? 0.6 : 1,
+                                boxShadow: '0 2px 6px rgba(255, 85, 0, 0.3)',
+                                transition: 'all 0.15s ease',
+                              }}
+                              title={`Download ${currentLocalModel.label}`}
+                            >
+                              {speech.busyKey ? 'Downloading…' : 'Download'}
+                            </button>
+                          </div>
+                        )}
+                        {speech.busyKey && currentLocalModel?.engine === 'parakeet' && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            <div style={{ flex: 1, height: 4, background: 'var(--border-primary)', borderRadius: 2, overflow: 'hidden' }}>
+                              <div style={{ width: `${speech.progressPct}%`, height: '100%', background: 'var(--accent, #FF5500)', transition: 'width 0.3s ease' }} />
+                            </div>
+                            <span style={{ fontSize: 11, color: 'var(--text-dim)', whiteSpace: 'nowrap' }}>
+                              {speech.download.phase === 'unpacking' ? 'Unpacking…' : `${speech.progressPct}% of ${Math.round((speech.download.total || 0) / (1024 * 1024))} MB`}
+                            </span>
+                            <button
+                              onClick={() => { void speech.cancelDownload(); }}
+                              style={{ background: 'transparent', color: 'var(--text-secondary)', border: '1px solid var(--border-primary)', borderRadius: 6, padding: '4px 10px', fontSize: 11, cursor: 'pointer' }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+                        {speech.notice && (
+                          <div style={{ fontSize: 11.5, lineHeight: 1.45, color: 'var(--tally-fault)' }}>{speech.notice}</div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1552,7 +1727,7 @@ export function LiveScripturePanel() {
                       label: `${v.abbreviation} - ${v.name}`,
                     })),
                   ]}
-                  buttonStyle={{ width: 220, justifyContent: 'space-between' }}
+                  buttonStyle={{ width: 220, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between' }}
                   title="Select Bible Version"
                 />
               </div>
@@ -1600,7 +1775,7 @@ export function LiveScripturePanel() {
               </div>
 
               {/* Row 7: Paraphrase & Semantic Matching */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 0', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 0', borderBottom: '1px solid var(--border-primary)', gap: 16 }}>
                 <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
                   <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>Paraphrase & Semantic Matching</div>
                   <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2, lineHeight: 1.4 }}>
@@ -1613,6 +1788,20 @@ export function LiveScripturePanel() {
                     setLive({ allowParaphrase: val });
                     reportInfo(val ? 'Paraphrase detection enabled.' : 'Paraphrase detection disabled (verbatim & citations only).');
                   }}
+                />
+              </div>
+
+              {/* Row 8: Follow detections in the Bible dock */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 0', gap: 16 }}>
+                <div style={{ flex: 1, minWidth: 0, paddingRight: 8 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>Follow detections in Bible dock</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 2, lineHeight: 1.4 }}>
+                    Move the Bible dock to each detected verse. Off keeps the dock where you put it — click a best or close match to jump there; spoken references still follow.
+                  </div>
+                </div>
+                <AppleToggle
+                  checked={live.bibleFollowsDetection === true}
+                  onChange={(val) => setBibleFollowsDetection(val)}
                 />
               </div>
             </div>
@@ -1764,43 +1953,45 @@ export function LiveScripturePanel() {
           />
 
           <Block
-            title={t('live.candidateIndex')}
+            title={t('live.closeMatch')}
             style={styles.indexColumn}
-            tools={<span style={styles.countBadge}>{Math.max(0, live.suggestions.length - 1)} matches</span>}
+            tools={<span style={styles.countBadge}>{closeMatchColumnCount(closeMatches.length, live.suggestions.length)} matches</span>}
             bodyStyle={{ display: 'flex', flexDirection: 'column' }}
           >
-            {live.suggestions.length > 1 ? (
-              <div style={styles.suggestions}>
-                {live.suggestions.slice(1).map((hit, index) => {
-                  const detection = rankedDetections[index + 1];
-                  const confidence = detection?.confidence;
-                  const effectiveDisplayVersion = (version === 'follow_bible' || !version) ? (currentBibleVersion?.abbreviation || 'KJV') : version;
-                  return (
-                    <button key={`${hit.reference}-${index}`} style={styles.suggestionCard} onClick={() => sendHit(hit, { goLive: true, confidence: detection?.confidence, sourceMode: detection?.mode })}>
-                      <div style={styles.candidateTopRow}>
-                        <span style={styles.rankBadge}>#{index + 2}</span>
-                        <strong style={styles.suggestionReference}>{hit.reference}</strong>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto', flexShrink: 0 }}>
-                          {confidence != null && <span style={styles.candidateConfidence}>{confidencePercent(confidence)}%</span>}
-                          <span style={styles.abbrevBadge}>{formatMatchModeAbbrev(detection?.mode || 'search')}</span>
-                          <span style={styles.candidateVersionBadge}>{hit.version || effectiveDisplayVersion}</span>
-                        </div>
-                      </div>
-                      <span style={styles.suggestionText}>
-                        {hit.text || detection?.text || 'Verse content is unavailable for this Bible version.'}
-                      </span>
-                      {confidence != null && (
-                        <span style={styles.confidenceTrack}>
-                          <span style={{ ...styles.confidenceFill, width: `${Math.max(4, Math.min(100, confidence * 100))}%` }} />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div style={styles.placeholder}>Close matches will be indexed here as words arrive.</div>
-            )}
+            {/* One list, one scroll: the rows seen earlier first, then the ones
+                this window ranks now, all the same width so the verse text is
+                read the same way in both. */}
+            <div style={styles.matchList} data-testid="close-match-list">
+              <CloseMatchHistory
+                rows={closeMatches}
+                onPick={(row) => sendHit(
+                  { reference: row.reference, text: row.text, book: row.book, chapter: row.chapter, verse: row.verse, version: row.version },
+                  { goLive: true, confidence: row.score ?? undefined, sourceMode: row.mode ?? undefined },
+                )}
+              />
+              {live.suggestions.length > 1 ? (
+                <>
+                  <div style={styles.heading}>Matching now</div>
+                  {live.suggestions.slice(1).map((hit, index) => {
+                    const detection = rankedDetections[index + 1];
+                    const effectiveDisplayVersion = (version === 'follow_bible' || !version) ? (currentBibleVersion?.abbreviation || 'KJV') : version;
+                    return (
+                      <MatchRow
+                        key={`${hit.reference}-${index}`}
+                        reference={hit.reference}
+                        text={hit.text || detection?.text || 'Verse content is unavailable for this Bible version.'}
+                        score={detection?.confidence ?? null}
+                        version={hit.version || effectiveDisplayVersion}
+                        onPick={() => sendHit(hit, { goLive: true, confidence: detection?.confidence, sourceMode: detection?.mode })}
+                        testId={`candidate-${hit.reference}`}
+                      />
+                    );
+                  })}
+                </>
+              ) : closeMatches.length === 0 ? (
+                <div style={styles.placeholder}>Close matches will be indexed here as words arrive.</div>
+              ) : null}
+            </div>
           </Block>
         </div>
       )}
@@ -1826,24 +2017,6 @@ function formatMatchMode(mode: string) {
     search: 'Text search',
   };
   return labels[mode] || mode.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function formatMatchModeAbbrev(mode: string) {
-  const abbrevs: Record<string, string> = {
-    direct: 'REF',
-    'direct-reference': 'REF',
-    'spoken-reference': 'REF',
-    'phonetic-reference': 'REF',
-    'context-verse-reference': 'CTX',
-    contextual: 'CTX',
-    verbatim: 'VQ',
-    'quoted-verse-exact': 'VQ',
-    'quoted-verse-interim': 'VQ',
-    'quoted-verse-bm25': 'KM',
-    semantic: 'SM',
-    search: 'KM',
-  };
-  return abbrevs[mode] || 'MATCH';
 }
 
 function classifyProjectionMode(mode: string): 'direct' | 'quoted' | 'semantic' | 'none' {
@@ -2002,17 +2175,8 @@ const styles: Record<string, React.CSSProperties> = {
   metricLabel: { color: 'var(--text-dim)', ...type.label, fontWeight: fontWeight.regular },
   metricValue: { color: 'var(--text-primary)', ...type.caption, ...numeric, fontWeight: fontWeight.semibold },
   placeholder: { color: 'var(--text-dim)', ...type.secondary, padding: 18, textAlign: 'center' },
-  suggestions: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', scrollbarGutter: 'stable', paddingRight: 4, alignContent: 'start', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 },
-  suggestionCard: { minWidth: 0, border: '1px solid var(--border-primary)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', borderRadius: 6, padding: '10px 11px', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 7, cursor: 'pointer', fontFamily: 'var(--font-ui)', overflow: 'hidden' },
-  candidateTopRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, width: '100%' },
-  rankBadge: { ...type.caption, ...numeric, color: 'var(--text-dim)' },
-  suggestionReference: { ...type.secondary, fontWeight: fontWeight.semibold, color: 'var(--accent)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  suggestionText: { ...type.secondary, color: 'var(--text-primary)', display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.4, fontSize: 12, marginTop: 2 },
-  candidateConfidence: { color: 'var(--green)', ...type.caption, ...numeric, fontWeight: fontWeight.bold },
-  abbrevBadge: { fontSize: 9, fontWeight: 700, color: 'var(--text-dim)', background: 'var(--chrome-control)', border: '1px solid var(--border-primary)', padding: '1px 4px', borderRadius: 3, letterSpacing: '0.04em' },
-  candidateVersionBadge: { fontSize: 9, fontWeight: 600, color: 'var(--text-secondary)', background: 'var(--chrome-control)', border: '1px solid var(--border-primary)', padding: '1px 4px', borderRadius: 3, letterSpacing: '0.04em' },
-  confidenceTrack: { display: 'block', height: 3, borderRadius: 999, background: 'rgba(255,255,255,.06)', overflow: 'hidden' },
-  confidenceFill: { display: 'block', height: '100%', borderRadius: 999, background: 'linear-gradient(90deg,var(--blue),var(--green))' },
+  matchList: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', scrollbarGutter: 'stable', paddingRight: 4, display: 'flex', flexDirection: 'column', gap: 6 },
+  heading: { fontSize: 10, fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'var(--text-dim)', padding: '2px 2px 0' },
   notice: { flex: '0 0 auto', ...type.caption, color: 'var(--text-dim)', background: 'var(--bsp-raised)', border: '1px solid var(--border-primary)', borderRadius: 'var(--block-radius)', padding: '8px 10px' },
   noticeFault: { flex: '0 0 auto', ...type.caption, color: 'var(--tally-fault)', background: 'rgba(239, 68, 68, 0.10)', border: '1px solid rgba(239, 68, 68, 0.28)', borderRadius: 'var(--block-radius)', padding: '8px 10px' },
 };

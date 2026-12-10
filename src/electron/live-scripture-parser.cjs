@@ -213,6 +213,19 @@ function expandHyphenatedNumber(token) {
   return out;
 }
 
+/**
+ * Which rule answered, at debug level only (`BSP_DEBUG_PARSER=1`).
+ *
+ * An operator never needs this. A person reading a wrong verse on the wall
+ * does: "chapter and verse, literal book" is a different fault from "chapter
+ * only" or from "a phonetic guess named the book".
+ */
+function debugRule(rule, detail) {
+  if (process.env.BSP_DEBUG_PARSER !== '1') return;
+  // eslint-disable-next-line no-console
+  console.debug(`[scripture-parser] ${rule} — ${detail}`);
+}
+
 function parseNumber(tokens) {
   const parts = (Array.isArray(tokens) ? tokens : String(tokens || '').split(/\s+/))
     .map(normalizeNumberToken)
@@ -244,6 +257,62 @@ function parseNumber(tokens) {
   }
   return current || null;
 }
+/**
+ * A spoken number as speech forms it: hundreds, one tens word, one unit.
+ *
+ * parseNumber adds whatever it is given, so "twenty three one" comes out as
+ * 24. Nobody says that, and reading it as one number is how "Psalm twenty
+ * three one" became 23:1 and "Psalm forty six" became 40:6 — the chapter was
+ * shorter than the phrase and the rest was taken as a verse.
+ *
+ * A phrase with two units, or a unit after a tens-and-unit pair, is not a
+ * number: it is a chapter followed by something else. That "something else"
+ * is only a verse when a verse marker or a joining word said so.
+ */
+function numberPhraseValue(tokens) {
+  const parts = (Array.isArray(tokens) ? tokens : String(tokens || '').split(/\s+/))
+    .map(normalizeNumberToken)
+    /* French writes its compounds with hyphens: "vingt-trois" is one token and
+       still means 23. */
+    .flatMap((token) => (token.includes('-') ? expandHyphenatedNumber(token) : [token]))
+    .filter((token) => token && token !== 'and')
+    /* "a hundred and nineteen" is 119: a person says it that way, and a reader
+       who writes "a hundred" means one hundred, not an unknown word. */
+    .map((token, index, all) => ((token === 'a' || token === 'an') ? (NUMBER_WORDS[all[index + 1]] === 100 ? 'one' : token) : token));
+  if (!parts.length) return null;
+  if (parts.length === 1 && /^\d+$/.test(parts[0])) {
+    const value = Number(parts[0]);
+    return value > 0 ? value : null;
+  }
+  let total = 0;
+  let tens = 0;
+  let unit = 0;
+  for (const token of parts) {
+    if (/^\d+$/.test(token)) return null;
+    const value = NUMBER_WORDS[token];
+    if (value === undefined) return null;
+    if (value === 100) {
+      /* "one hundred" is 100: a unit directly before it multiplies, and a
+         hundreds word on its own is one hundred. */
+      total += (unit || 1) * 100;
+      unit = 0;
+      continue;
+    }
+    if (value >= 20) {
+      /* A tens word after a unit is not one number: "eight twenty eight" is 8
+         and then 28, the way a person says Romans 8:28. "twenty and eight" is
+         28 because nothing came before the tens word. */
+      if (tens || unit) return null;
+      tens = value;
+      continue;
+    }
+    if (unit) return null;
+    unit = value;
+  }
+  const result = total + tens + unit;
+  return result > 0 ? result : null;
+}
+
 function levenshtein(left, right) {
   const row = Array.from({ length: right.length + 1 }, (_, i) => i);
   for (let i = 1; i <= left.length; i++) {
@@ -294,24 +363,98 @@ function createLiveScriptureParser({ verseIndex }) {
     const width = connector >= 0 ? rangeWidth(verseTokens, connector) : 0;
     const startTokens = connector > 0 ? verseTokens.slice(0, connector) : verseTokens;
     const endTokens = connector > 0 ? verseTokens.slice(connector + width) : [];
-    return normalizeRange(book, parseNumber(chapterTokens), parseNumber(startTokens), parseNumber(endTokens), versionId, reason);
+    const chapter = numberPhraseValue(chapterTokens);
+    const start = numberPhraseValue(startTokens);
+    if (!chapter || !start) return null;
+    return normalizeRange(book, chapter, start, connector > 0 ? numberPhraseValue(endTokens) : null, versionId, reason);
+  }
+  /** The tokens of an address that are numbers or a range word, in order. */
+  function numericTokens(tokens) {
+    return tokens.filter((token) => numberPhraseValue([token]) !== null || RANGE_CONNECTORS.has(normalize(token)));
+  }
+  /** A chapter the operator named and no verse: context for a following "verse one". */
+  function chapterOnly(book, chapter, versionId) {
+    if (!chapter || !getBible(versionId)[book]?.[String(chapter)]) return null;
+    referenceContext = { book, chapter, versionId, at: Date.now() };
+    return { book, chapter, versionId, contextOnly: true, reason: 'chapter-only' };
   }
   function resolveSpoken(book, rawTokens, versionId, reason = 'spoken-reference') {
     const tokens = rawTokens.filter((token) => token && !FILLERS.has(normalize(token)));
     const verseIndexAt = tokens.findIndex((token) => VERSE_MARKERS.has(normalize(token)));
     if (verseIndexAt > 0 && verseIndexAt < tokens.length - 1) {
-      return buildSpoken(book, tokens.slice(0, verseIndexAt).filter((token) => !CHAPTER_MARKERS.has(normalize(token))), tokens.slice(verseIndexAt + 1), versionId, reason);
+      const chapterTokens = tokens.slice(0, verseIndexAt).filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
+      const verseTokens = tokens.slice(verseIndexAt + 1);
+      const spoken = buildSpoken(book, chapterTokens, verseTokens, versionId, reason);
+      if (spoken) return spoken;
+      /* A word the recogniser wrote between "verse" and the numbers is not
+         part of the address: "verse Vas is five and six" is verses 5 and 6.
+         This is the only repair the numbers get; the book is not guessed
+         again (see parseDirect). */
+      const cleaned = numericTokens(verseTokens);
+      if (cleaned.length && cleaned.length < verseTokens.length) {
+        const tolerant = buildSpoken(book, chapterTokens, cleaned, versionId, reason);
+        if (tolerant) return tolerant;
+      }
+      return null;
     }
     if (verseIndexAt >= 0) return null;
     const withoutChapter = tokens.filter((token) => !CHAPTER_MARKERS.has(normalize(token)));
-    const candidates = [];
-    for (let split = 1; split < withoutChapter.length; split++) {
-      const candidate = buildSpoken(book, withoutChapter.slice(0, split), withoutChapter.slice(split), versionId, reason);
-      if (!candidate) continue;
-      const chapterWords = withoutChapter.slice(0, split).filter((token) => normalize(token) !== 'and').length;
-      candidates.push({ candidate, score: (chapterWords === 1 ? 3 : chapterWords === 2 ? 1 : 0) + (candidate.chapter <= 150 ? 1 : 0) });
+    return resolveNumberSequence(book, withoutChapter, versionId, reason);
+  }
+
+  /**
+   * The tokens after a book, split into the numbers speech actually says.
+   *
+   * The longest phrase that is a number wins, so "forty six" is one number, 46,
+   * and "twenty three one" is 23 and then 1. A joining word belongs to the
+   * number after it, never to the one before, so "five and six" is 5 and 6 but
+   * "one hundred and nineteen" is one number, 119.
+   */
+  function spokenNumbers(tokens) {
+    const groups = [];
+    let index = 0;
+    while (index < tokens.length) {
+      const key = normalize(tokens[index]);
+      if (groups.length && RANGE_CONNECTORS.has(key)) {
+        groups[groups.length - 1].connector = key;
+        index += 1;
+        continue;
+      }
+      let value = null;
+      let width = 0;
+      for (let take = tokens.length - index; take >= 1; take -= 1) {
+        /* A phrase that ends on a joining word is not a number: the word joins
+           the next number, as in "five and six". */
+        if (RANGE_CONNECTORS.has(normalize(tokens[index + take - 1]))) continue;
+        const candidate = numberPhraseValue(tokens.slice(index, index + take));
+        if (candidate !== null) { value = candidate; width = take; break; }
+      }
+      if (!width) return null;
+      groups.push({ value, connector: null });
+      index += width;
     }
-    return candidates.sort((a, b) => b.score - a.score)[0]?.candidate || null;
+    return groups;
+  }
+
+  /**
+   * One number is a chapter. Two are chapter and verse, because a person who
+   * says "John three sixteen" means John 3:16. Three with a joining word are a
+   * chapter and a verse range. Three without one are a chapter and nothing
+   * else: nothing said which two numbers were the chapter.
+   */
+  function resolveNumberSequence(book, tokens, versionId, reason) {
+    const groups = spokenNumbers(tokens);
+    if (!groups || !groups.length) return null;
+    const [first, second, third] = groups;
+    if (groups.length === 2) {
+      return normalizeRange(book, first.value, second.value, null, versionId, reason)
+        || chapterOnly(book, first.value, versionId);
+    }
+    if (groups.length === 3 && second.connector) {
+      const range = normalizeRange(book, first.value, second.value, third.value, versionId, reason);
+      if (range) return range;
+    }
+    return chapterOnly(book, first.value, versionId);
   }
   function findPhonetic(tokens) {
     const raw = tokens.join(' ');
@@ -349,26 +492,50 @@ function createLiveScriptureParser({ verseIndex }) {
       const match = buildSpoken(context.book, [String(context.chapter)], standalone[1].split(/\s+/), versionId, 'context-verse-reference');
       if (match) return { ...match, confidence: 1.02 };
     }
+    /* A literal book name outranks any sound-alike guess, and this is the
+       whole of the rule: once one has been matched, the guess may not change
+       the book or add a second one in the same utterance. It may only help
+       with the numbers, and the numbers of that book are what resolveSpoken
+       already tried.
+
+       Without this, "Proverbs chapter three verse Vas is five and six" came
+       back as Isaiah 5:6: the literal book could not parse "Vas is", the guess
+       took "is ... five and six" for Isaiah, and Isaiah won. */
+    let literalSeen = false;
     for (const [alias, book] of aliasEntries) {
       const match = input.match(new RegExp(`(?:^|\\s)${escapeRegex(alias)}(?:\\s+(.+))$`, 'u'));
       if (!match) continue;
+      literalSeen = true;
       const rest = match[1].split(/\s+/).filter(Boolean);
       const direct = resolveSpoken(book, rest, versionId);
-      if (direct) { setContext(direct); return { ...direct, confidence: 1 }; }
-      const chapterOnly = parseNumber(rest.filter((token) => !CHAPTER_MARKERS.has(normalize(token))));
-      if (chapterOnly && getBible(versionId)[book]?.[String(chapterOnly)]) {
-        referenceContext = { book, chapter: chapterOnly, versionId, at: Date.now() };
-        return { book, chapter: chapterOnly, versionId, contextOnly: true, reason: 'chapter-context', confidence: 0.8 };
+      if (direct && direct.contextOnly) {
+        /* Chapter only: one number was said, or the numbers did not say which
+           two of them were the chapter. */
+        debugRule('chapter only', `${book} ${direct.chapter} (from "${rest.join(' ')}")`);
+        return { ...direct, confidence: 0.8 };
+      }
+      if (direct) {
+        setContext(direct);
+        debugRule('chapter and verse', `${book} ${direct.chapter}:${direct.verseStart}${direct.verseEnd > direct.verseStart ? `-${direct.verseEnd}` : ''} (from "${rest.join(' ')}")`);
+        return { ...direct, confidence: 1 };
       }
     }
+    if (literalSeen) return null;
+
     const tokens = input.split(/\s+/);
     // The rolling transcript may contain lead-in sermon words. Try book starts near its tail.
     for (let start = Math.max(0, tokens.length - 12); start < tokens.length - 2; start++) {
       for (let count = 1; count <= Math.min(3, tokens.length - start - 2); count++) {
-        const book = findPhonetic(tokens.slice(start, start + count));
+        const heardAs = tokens.slice(start, start + count);
+        const book = findPhonetic(heardAs);
         if (!book) continue;
         const direct = resolveSpoken(book, tokens.slice(start + count), versionId, 'phonetic-reference');
-        if (direct) { setContext(direct); return { ...direct, confidence: 0.94 }; }
+        /* A guess is not enough to open a chapter: only a verse from a guessed
+           book is a detection, and it is still the weakest one. */
+        if (!direct || direct.contextOnly) continue;
+        setContext(direct);
+        debugRule('phonetic book', `${book} ${direct.chapter}:${direct.verseStart} (heard "${heardAs.join(' ')}")`);
+        return { ...direct, confidence: 0.94 };
       }
     }
     return null;
@@ -440,7 +607,7 @@ function createLiveScriptureParser({ verseIndex }) {
         confidence: Math.min(0.98, exact ? 0.98 : prefix ? 0.92 : maxContiguous >= 4 ? 0.88 : 0.50 + Math.min(0.38, score * 0.22)), excerpt: doc.text,
       }));
   }
-  return { parseDirect, quoteCandidates, normalize, parseNumber, aliases, cleanSermonUtterance, lemmatize };
+  return { parseDirect, quoteCandidates, normalize, parseNumber, numberPhraseValue, aliases, cleanSermonUtterance, lemmatize };
 }
 
 module.exports = { createLiveScriptureParser };

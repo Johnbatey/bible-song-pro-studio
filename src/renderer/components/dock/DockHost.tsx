@@ -177,6 +177,12 @@ function buildDefaultLayout(api: DockviewApi) {
   } catch {
     // If deserialization fails, fallback to fresh API clears
   }
+  /* A dock in a window of its own is not part of this layout. Rebuilding it
+     here put a second copy of the panel on screen — its own state beside the
+     popout's — and the operator had closed it in this window on purpose. */
+  for (const id of useAppStore.getState().poppedOutDockIds) {
+    api.getPanel(id)?.api.close();
+  }
 }
 
 export function DockHost() {
@@ -184,15 +190,25 @@ export function DockHost() {
   const setOpenDockIds = useAppStore((s) => s.setOpenDockIds);
   const setPoppedOutDockIds = useAppStore((s) => s.setPoppedOutDockIds);
   const openDockIds = useAppStore((s) => s.openDockIds);
+  const setVisibleDockIds = useAppStore((s) => s.setVisibleDockIds);
   const { locale } = useI18n();
 
   const syncOpenDocks = useCallback((api: DockviewApi) => {
     const ids = api.panels.map((p) => p.id);
     setOpenDockIds(ids);
+    /* Open and in front are not the same thing: a dock tabbed behind another
+       is in `panels` and nowhere in the operator's view. Anything that hides
+       itself rather than sit on top of a dock — the crew launcher, which would
+       land on the dock's reply composer — has to read what is in front. */
+    setVisibleDockIds(
+      api.groups
+        .map((group) => group.activePanel?.id)
+        .filter((id): id is string => Boolean(id)),
+    );
     // Keep the native Electron menu checkmarks in sync. Guarded so the
     // web-browser dev fallback (no BSP bridge) is a silent no-op.
     window.BSP?.dock?.syncMenu(ids);
-  }, [setOpenDockIds]);
+  }, [setOpenDockIds, setVisibleDockIds]);
 
   /* Re-apply localized titles when the operator changes UI language. */
   useEffect(() => {
@@ -227,6 +243,10 @@ export function DockHost() {
     // DockEmptyState welcome canvas and can choose "Start from default layout"
     // or open individual panels.
     // (Restoring previous user arrangement continues to work whenever saved layout exists).
+    // This is a decision, not an omission: verify-operator-layout asserts that a
+    // launch with no saved layout reaches the welcome canvas with zero dock tabs,
+    // that the canvas rebuilds the shipped arrangement, and that the next launch
+    // restores it. Building a layout here would fail that check by design.
 
     /* Titles come from DOCKS, not from the saved file.
      *
@@ -251,6 +271,10 @@ export function DockHost() {
         e.accept();
       }
     });
+
+    /* Bringing another tab in a group to the front leaves the panel list
+       unchanged, so the sync above is not listening to it yet. */
+    api.onDidActivePanelChange(() => syncOpenDocks(api));
 
     api.onDidDrop((event) => {
       const nativeEvent = event.nativeEvent as DragEvent;
@@ -329,31 +353,47 @@ export function DockHost() {
     const unsubReset = window.BSP?.dock?.onResetLayout(() => {
       resetDockLayout();
     });
+    /* A popped-out dock has no layout of its own, so a button there that opens
+       another dock asks this window to do it. */
+    const unsubReveal = window.BSP?.dock?.onReveal?.((id: string) => {
+      if (!DOCKS.some((d) => d.id === id)) return;
+      openDock(id as DockId);
+    });
     return () => {
       unsubToggle?.();
       unsubReset?.();
+      unsubReveal?.();
     };
   }, []);
 
+  /* Docks whose popout closed with Close Window, not Close: the panel is gone
+     on purpose, so docking it back here would undo the operator's click. Main
+     keeps the list, because the window that asked is the one that closed. */
+  const discardedPopoutsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    const apply = (ids: string[]) => {
+    const apply = (ids: string[], closed: string[] = []) => {
+      for (const id of closed) discardedPopoutsRef.current.add(id);
       const prev = useAppStore.getState().poppedOutDockIds;
       setPoppedOutDockIds(ids);
       const api = apiRef.current;
       if (!api) return;
       for (const id of ids) {
+        /* Popped out again, so the earlier Close Window no longer applies. */
+        discardedPopoutsRef.current.delete(id);
         const panel = api.getPanel(id);
         if (panel) panel.api.close();
       }
       for (const id of prev) {
-        if (!ids.includes(id)) openDock(id as DockId);
+        if (ids.includes(id) || discardedPopoutsRef.current.has(id)) continue;
+        openDock(id as DockId);
       }
     };
     void window.BSP?.dock?.listPopouts?.().then((ids) => {
       if (Array.isArray(ids)) apply(ids);
     });
-    return window.BSP?.dock?.onPopoutsChanged?.((ids) => {
-      apply(Array.isArray(ids) ? ids : []);
+    return window.BSP?.dock?.onPopoutsChanged?.((ids, closed) => {
+      apply(Array.isArray(ids) ? ids : [], Array.isArray(closed) ? closed : []);
     });
   }, [setPoppedOutDockIds]);
 

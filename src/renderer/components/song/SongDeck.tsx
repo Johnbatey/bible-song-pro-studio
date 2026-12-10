@@ -947,7 +947,7 @@ export function SongDeck({ song, title, emptyLabel, targetText, onUpdateSong }: 
                         {slide.label}
                       </span>
                       {lyricTab === 'translation' && (
-                        <span style={{ fontSize: 10, padding: '1px 4px', borderRadius: 3, background: 'rgba(255,255,255,0.08)', color: 'var(--text-dim)' }}>
+                        <span style={{ fontSize: 10, padding: '1px 4px', borderRadius: 3, background: 'var(--bg-elevated)', color: 'var(--text-dim)' }}>
                           {selectedLang.toUpperCase()}
                         </span>
                       )}
@@ -992,7 +992,7 @@ export function SongDeck({ song, title, emptyLabel, targetText, onUpdateSong }: 
                     {displayText}
                   </span>
                   {song.isBilingual && lyricTab === 'primary' && hasTranslation && (
-                    <span style={{ ...type.caption, color: 'var(--text-dim)', fontStyle: 'italic', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 4 }}>
+                    <span style={{ ...type.caption, color: 'var(--text-dim)', fontStyle: 'italic', borderTop: '1px solid var(--border-primary)', paddingTop: 4 }}>
                       {slide.translation}
                     </span>
                   )}
@@ -1013,7 +1013,7 @@ const deckStyles: Record<string, React.CSSProperties> = {
     gap: 8,
     flexWrap: 'wrap',
     padding: '8px 10px',
-    background: 'rgba(255,255,255,0.03)',
+    background: 'var(--bg-elevated)',
     borderRadius: 6,
     border: '1px solid var(--border-primary)',
   },

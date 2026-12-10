@@ -17,7 +17,7 @@
 
 @font-face {
   font-family: 'Source Serif 4';
-  src: url('/fonts/SourceSerif4-latin-var.woff2') format('woff2');
+  src: url('./SourceSerif4-latin-var.woff2') format('woff2');
   font-weight: 200 900;
   font-style: normal;
   font-display: swap;
@@ -25,7 +25,7 @@
 
 @font-face {
   font-family: 'Inter';
-  src: url('/fonts/InterVariable.woff2') format('woff2');
+  src: url('./InterVariable.woff2') format('woff2');
   font-weight: 100 900;
   font-style: normal;
   font-display: swap;
@@ -33,7 +33,7 @@
 
 @font-face {
   font-family: 'Geist Mono';
-  src: url('/fonts/GeistMono-latin-400.woff2') format('woff2');
+  src: url('./GeistMono-latin-400.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;

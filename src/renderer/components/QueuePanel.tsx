@@ -4,7 +4,11 @@ import { useAppStore } from '../stores/appStore';
 import { Block, BlockButton } from './Block';
 import { useI18n } from '../../i18n/useI18n';
 import type { QueueItem, Song, Scene } from '../types';
+import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE } from '../utils/fxDefaults';
 import { SetlistManagerModal, type SavedSetlist } from './setlist/SetlistManagerModal';
+import { requestBibleSync } from '../utils/bible-sync';
+import { requestSongSync } from '../utils/song-sync';
+import { requestMessageSync } from '../utils/message-sync';
 
 const STORAGE_KEY_SETLISTS = 'bsp_saved_setlists';
 
@@ -21,37 +25,29 @@ function syncQueueItemToPanel(item: QueueItem) {
       const chapter = parseInt(match[2], 10);
       const verse = parseInt(match[3], 10);
       const version = item.scene?.content?.version || (item.reference.match(/\(([A-Z0-9_-]+)\)/)?.[1]);
-      window.dispatchEvent(
-        new CustomEvent('bsp:sync-bible', {
-          detail: { book, chapter, verse, version },
-        })
-      );
+      requestBibleSync({ book, chapter, verse, version });
     }
   } else if (item.type === 'song' || item.scene?.type === 'song') {
     const rawSongId = item.songId || (item.scene?.id?.startsWith('song-') ? item.scene.id.split('-')[1] : undefined);
     const songTitle = item.scene?.name?.split(' - ')[0] || item.reference?.split(' · ')[0] || '';
-    window.dispatchEvent(
-      new CustomEvent('bsp:sync-song', {
-        detail: {
-          songId: rawSongId,
-          slideId: item.slideId,
-          linesPerSlide: item.linesPerSlide,
-          songTitle,
-          text: item.text,
-        },
-      })
-    );
+    /* Through the shared request, so a Queue or Songs dock in a window of its
+       own still moves the panel — the event alone stops at the boundary. */
+    requestSongSync({
+      songId: rawSongId,
+      slideId: item.slideId,
+      linesPerSlide: item.linesPerSlide,
+      songTitle,
+      text: item.text,
+    });
   } else if (item.type === 'ticker' || item.type === 'nursery' || item.type === 'slide' || item.alertConfig) {
-    window.dispatchEvent(
-      new CustomEvent('bsp:sync-message', {
-        detail: {
-          title: item.reference,
-          text: item.text,
-          type: item.type,
-          alertConfig: item.alertConfig,
-        },
-      })
-    );
+    /* Through the shared request, so an Announce dock in a window of its own
+       still gets the text — the event alone stops at the boundary. */
+    requestMessageSync({
+      title: item.reference,
+      text: item.text,
+      type: item.type,
+      alertConfig: item.alertConfig,
+    });
   }
 }
 
@@ -79,12 +75,21 @@ export function QueuePanel() {
   // Installed Bibles cache for translation matching
   const [installedBibles, setInstalledBibles] = useState<{ id: string; name: string; abbreviation?: string }[]>([]);
 
+  /* Read again whenever the window is focused: a translation imported from
+     Settings, or from the other window's Bible dock, used to leave every row
+     saying "missing" and the version menu saying "none installed" until the
+     dock was reopened. */
   useEffect(() => {
-    window.BSP?.bible?.getVersions?.().then((versions: any) => {
-      if (Array.isArray(versions) && versions.length > 0) {
-        setInstalledBibles(versions);
-      }
-    }).catch(() => {});
+    const loadInstalledBibles = () => {
+      window.BSP?.bible?.getVersions?.().then((versions: any) => {
+        if (Array.isArray(versions) && versions.length > 0) {
+          setInstalledBibles(versions);
+        }
+      }).catch(() => {});
+    };
+    loadInstalledBibles();
+    window.addEventListener('focus', loadInstalledBibles);
+    return () => window.removeEventListener('focus', loadInstalledBibles);
   }, []);
 
   // Context Menu State
@@ -154,6 +159,16 @@ export function QueuePanel() {
   } | null>(null);
 
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  /* Stops the listeners a row drag puts on the window. Nothing removed them
+     when the drag was interrupted — the window losing focus mid-drag is the
+     normal case for an always-on-top popout — so they outlived the drag and
+     the next pointerup reordered the queue from rects taken before it. */
+  const dragListenersRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => {
+    dragListenersRef.current?.();
+    dragListenersRef.current = null;
+  }, []);
 
   // Helper to check if a bible translation is installed
   const isBibleVersionInstalled = (versionStr?: string) => {
@@ -247,11 +262,16 @@ export function QueuePanel() {
     ? currentScene?.id
     : previewScene?.id;
 
-  /* A long queue scrolls the running item out of sight as it advances. */
+  /* A long queue scrolls the running item out of sight as it advances. The row
+     is found by the item, not the scene: the same verse can be in the queue
+     twice, and scrolling to the scene's key always went to the last copy. */
   useEffect(() => {
     if (!activeSceneId) return;
-    rowRefs.current[activeSceneId]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [activeSceneId, queue.length]);
+    const running = queue.filter((item) => item.scene?.id === activeSceneId);
+    const row = running[running.length - 1];
+    if (!row) return;
+    rowRefs.current[row.id]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [activeSceneId, queue]);
 
   const handleSaveSetlist = (name: string) => {
     const cleanName = name.trim() || `Service Setlist ${new Date().toLocaleDateString()}`;
@@ -1006,8 +1026,8 @@ export function QueuePanel() {
               const sceneToProject = {
                 ...item.scene,
                 transition: item.scene.transition || {
-                  type: fx.transitionType || 'fade',
-                  duration: fx.duration || 0.4,
+                  type: fx.transitionType || SHIPPED_FX_TYPE,
+                  duration: fx.duration || SHIPPED_FADE_DURATIONS.verse,
                   easing: 'ease',
                   animateBackground: fx.animateBackground ?? false,
                 },
@@ -1109,9 +1129,10 @@ export function QueuePanel() {
                 }
               };
 
+              let stopDragListeners: (() => void) | null = null;
+
               const handlePointerUp = () => {
-                window.removeEventListener('pointermove', handlePointerMove);
-                window.removeEventListener('pointerup', handlePointerUp);
+                stopDragListeners?.();
 
                 const info = dragInfoRef.current;
                 dragInfoRef.current = null;
@@ -1137,8 +1158,18 @@ export function QueuePanel() {
                 }
               };
 
+              const stop = () => {
+                window.removeEventListener('pointermove', handlePointerMove);
+                window.removeEventListener('pointerup', handlePointerUp);
+                window.removeEventListener('pointercancel', handlePointerUp);
+                if (dragListenersRef.current === stop) dragListenersRef.current = null;
+              };
+              stopDragListeners = stop;
+              dragListenersRef.current?.();
+              dragListenersRef.current = stopDragListeners;
               window.addEventListener('pointermove', handlePointerMove, { passive: false });
               window.addEventListener('pointerup', handlePointerUp);
+              window.addEventListener('pointercancel', handlePointerUp);
             };
 
             const itemBibleVersion = item.type === 'bible'
@@ -1151,7 +1182,7 @@ export function QueuePanel() {
                 {externalDropIndex === index && renderDropIndicator()}
                 <div
                   data-queue-row
-                  ref={(el) => { rowRefs.current[item.scene.id] = el; }}
+                  ref={(el) => { rowRefs.current[item.id] = el; }}
                   onPointerDown={handlePointerDown}
                   onMouseEnter={() => setHoveredItemId(item.id)}
                   onMouseLeave={() => setHoveredItemId(null)}
@@ -1445,7 +1476,7 @@ export function QueuePanel() {
                 fontSize: 11,
                 fontWeight: 700,
                 color: 'var(--text-dim, #888)',
-                borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                borderBottom: '1px solid var(--border-primary)',
                 marginBottom: 2,
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -1676,7 +1707,7 @@ export function QueuePanel() {
               </>
             )}
 
-            <div style={{ height: 1, backgroundColor: 'rgba(255, 255, 255, 0.08)', margin: '3px 0' }} />
+            <div style={{ height: 1, backgroundColor: 'var(--border-primary)', margin: '3px 0' }} />
 
             {/* Send to Preview / Take Live */}
             <button
@@ -1686,8 +1717,8 @@ export function QueuePanel() {
                 const sceneToProject = {
                   ...contextMenu.item.scene,
                   transition: contextMenu.item.scene.transition || {
-                    type: fx.transitionType || 'fade',
-                    duration: fx.duration || 0.4,
+                    type: fx.transitionType || SHIPPED_FX_TYPE,
+                    duration: fx.duration || SHIPPED_FADE_DURATIONS.verse,
                     easing: 'ease',
                     animateBackground: fx.animateBackground ?? false,
                   },
@@ -1729,8 +1760,8 @@ export function QueuePanel() {
                 const sceneToProject = {
                   ...contextMenu.item.scene,
                   transition: contextMenu.item.scene.transition || {
-                    type: fx.transitionType || 'fade',
-                    duration: fx.duration || 0.4,
+                    type: fx.transitionType || SHIPPED_FX_TYPE,
+                    duration: fx.duration || SHIPPED_FADE_DURATIONS.verse,
                     easing: 'ease',
                     animateBackground: fx.animateBackground ?? false,
                   },
@@ -1764,7 +1795,7 @@ export function QueuePanel() {
               <span>Take Live Directly</span>
             </button>
 
-            <div style={{ height: 1, backgroundColor: 'rgba(255, 255, 255, 0.08)', margin: '3px 0' }} />
+            <div style={{ height: 1, backgroundColor: 'var(--border-primary)', margin: '3px 0' }} />
 
             {/* Remove from Queue */}
             <button

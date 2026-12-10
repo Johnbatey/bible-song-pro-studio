@@ -6,6 +6,10 @@ import { SlideStage } from './SlideStage';
 import { attachAudioOutputSink } from '../../utils/audio-output';
 import { formatBibleReference } from '../../utils/bible-abbreviations';
 import { assetUrl, parseYouTubeId } from '../../utils/asset-url';
+import { passSeconds } from '../../utils/alert-ticker';
+import { resolveBgVideoLoop } from '../../utils/background';
+import { resolveFxTransition } from '../../utils/fxTransition';
+import { useAppStore } from '../../stores/appStore';
 import './ProgramSurface.css';
 
 export { assetUrl, parseYouTubeId };
@@ -128,11 +132,10 @@ export function SlideTransitionContainer({
 
   useEffect(() => {
     if (sceneId !== prevSceneIdRef.current) {
-      const type = transition?.type || "fade";
-      const durationSec =
-        typeof transition?.duration === "number" && transition.duration > 0
-          ? transition.duration
-          : defaultDuration;
+      /* The operator's settings keep the choice in `transitionType` and a scene
+         keeps it in `type`; reading only one spelling made Cut fade for the
+         duration slider's time. */
+      const { type, duration: durationSec } = resolveFxTransition(transition, defaultDuration);
 
       if (type === "cut" || !prevSlideRef.current) {
         setActiveSlide({ id: sceneId, projection: currentSlide });
@@ -163,8 +166,9 @@ export function SlideTransitionContainer({
     }
   }, [sceneId, currentSlide, transition, defaultDuration]);
 
-  const transType = outgoingSlide ? outgoingSlide.transitionType : (transition?.type || "fade");
-  const durSec = outgoingSlide ? outgoingSlide.durationSec : (typeof transition?.duration === "number" ? transition.duration : defaultDuration);
+  const incoming = resolveFxTransition(transition, defaultDuration);
+  const transType = outgoingSlide ? outgoingSlide.transitionType : incoming.type;
+  const durSec = outgoingSlide ? outgoingSlide.durationSec : incoming.duration;
   const timing = `${durSec}s cubic-bezier(0.16, 1, 0.3, 1) both`;
 
   let incomingAnim = "none";
@@ -328,8 +332,9 @@ export function resolveFxAnimation(
   sceneAnimateBg?: boolean,
   stateAnimateBg?: boolean
 ) {
-  const type = transition?.type || 'fade';
-  const durationSec = typeof transition?.duration === 'number' && transition.duration > 0 ? transition.duration : 0.4;
+  /* Cut resolves to no duration at all, and the settings spelling
+     (`transitionType`) is read as well as the scene's. */
+  const { type, duration: durationSec } = resolveFxTransition(transition);
   const animateBg = transition?.animateBackground ?? sceneAnimateBg ?? stateAnimateBg ?? false;
 
   if (type === 'cut') {
@@ -401,6 +406,12 @@ export interface ProgramSurfaceState {
    */
   showStandbyBrand?: boolean;
   standbyMedia?: { url: string; type: 'image' | 'video'; name?: string } | null;
+  /**
+   * The logo screen is holding the display. The scene is deliberately not
+   * painted, so whatever was sent while the logo is up waits behind it and is
+   * revealed — unchanged, without re-sending — when the logo comes down.
+   */
+  logoActive?: boolean;
   mode?: 'fullscreen' | 'lowerThird';
   fontFamily?: string;
   fontSize?: number;
@@ -413,7 +424,6 @@ export interface ProgramSurfaceState {
   showReference?: boolean;
   dualVersionTextAlign?: 'left' | 'center' | 'right';
   dualLayout?: 'vertical' | 'horizontal';
-  autoResize?: 'none' | 'shrink' | 'grow';
   bgVideo?: string;
   bgCustomImage?: string;
   bgFill?: string;
@@ -427,6 +437,14 @@ export interface ProgramSurfaceState {
 interface ProgramSurfaceProps {
   state: ProgramSurfaceState;
   preview?: boolean;
+  /**
+   * This surface is the one the room hears. Exactly one surface may be, or the
+   * same clip arrives through two speakers a few milliseconds apart and reads
+   * as a doubled, hollow sound. The audience window owns it when it is open;
+   * otherwise the operator's Program pane does. Preview panes, thumbnails and
+   * theme previews never do.
+   */
+  audioOwner?: boolean;
   assetBaseUrl?: string;
   className?: string;
   isExternalDisplay?: boolean;
@@ -439,6 +457,9 @@ interface ProgramSurfaceProps {
       stops for any reason the transport did not ask for leaves the button
       showing Pause over a still frame. */
   onVideoPlayState?: (playing: boolean) => void;
+  /** The fit this surface measured, or null when it has no verse to fit.
+      Reported rather than deduced: only this surface knows the box. */
+  onFitApplied?: (fit: VerseFit | null) => void;
 }
 
 const defaultTheme: Pick<ProgramSurfaceState, 'fontFamily' | 'fontSize' | 'fontWeight' | 'fontColor' | 'textAlign' | 'referenceColor' | 'referenceFontSize'> = {
@@ -451,18 +472,97 @@ const defaultTheme: Pick<ProgramSurfaceState, 'fontFamily' | 'fontSize' | 'fontW
   referenceFontSize: 0,
 };
 
-function displayFontSize(state: ProgramSurfaceState, preview: boolean) {
-  if (state.fontSize && state.fontSize > 0) return `${state.fontSize}px`;
-  return state.outputMode === 'lowerThird' || state.mode === 'lowerThird'
-    ? '44px'
-    : '76px';
+/** Auto-fit never takes the verse below this, so even a very long passage
+    stays legible (and a theme set to a huge size can still shrink far enough). */
+const MIN_FIT_PX = 6;
+
+/** Below these, the verse is on the frame but no longer read from the back of
+    a room at 1080p: the fit kept it from overflowing, and the passage is still
+    too long for one frame. In the surface's own 1920×1080 space, so the
+    operator's Program pane and the projector are talking about one number. */
+export const READABLE_TEXT_PX = { fullscreen: 20, lowerThird: 14 } as const;
+
+/** The size auto-fit settled on, reported to whoever hosts the surface. The
+    dock is a few hundred pixels wide, so a verse that is unreadable on the
+    wall only looks small there — it cannot measure this for itself. */
+export interface VerseFit {
+  mode: 'fullscreen' | 'lowerThird';
+  scale: number;
+  /** What the projector renders: the configured size after the fit. */
+  textPx: number;
+  /** The size the theme asked for, before the fit reduced it. Reported rather
+      than reconstructed from textPx / scale: the fit rounds its scale, so the
+      division comes back a hair off and a caller comparing it against the
+      readable floor would need a tolerance to avoid blaming the wrong cause. */
+  basePx: number;
 }
 
-function referenceFontSize(state: ProgramSurfaceState, preview: boolean) {
-  if (state.referenceFontSize && state.referenceFontSize > 0) {
-    return `${state.referenceFontSize}px`;
+/** A lower third may use three fifths of the frame before auto-fit starts
+    reducing it; past that it has stopped being a lower third. */
+const LOWER_THIRD_MAX_HEIGHT = '60%';
+
+/**
+ * The largest font scale at which the verse, its translation and its reference
+ * all fit inside the surface, on both axes: height so a long passage does not
+ * run past the top and bottom, width so a word with nowhere to break cannot
+ * run past the sides. Neither axis is optional — a verse that leaves the frame
+ * is unreadable, not a size preference.
+ *
+ * Measured rather than estimated: line wrapping is discrete, so one ratio tells
+ * you roughly where to look but not the biggest size that still fits. Each
+ * candidate is applied to the real text nodes and the surface is re-measured;
+ * the search keeps the largest candidate that fits. The winning size is left on
+ * the nodes, which is also the size React renders into its props, so the frame
+ * the browser paints is the frame that was measured.
+ */
+function fitScaleForVerse(
+  container: HTMLElement,
+  inner: HTMLElement,
+  textNodes: HTMLElement[],
+  referenceNodes: HTMLElement[],
+  baseTextPx: number,
+  baseReferencePx: number,
+): number {
+  if (textNodes.length === 0 || baseTextPx <= 0) return 1;
+
+  const apply = (scale: number) => {
+    for (const node of textNodes) node.style.fontSize = `${baseTextPx * scale}px`;
+    for (const node of referenceNodes) node.style.fontSize = `${baseReferencePx * scale}px`;
+  };
+
+  /* A lower-third band is as tall as its text until its own ceiling stops it,
+     so the room it reports is only the room there is while the text is at its
+     fullest. Measure the box before trying anything smaller. */
+  apply(1);
+  const computed = getComputedStyle(container);
+  const horizontalPadding = (parseFloat(computed.paddingLeft) || 0) + (parseFloat(computed.paddingRight) || 0);
+  const verticalPadding = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0);
+  const availableWidth = container.clientWidth - horizontalPadding;
+  const availableHeight = container.clientHeight - verticalPadding;
+  if (availableHeight <= 0 || availableWidth <= 0) return 1;
+
+  const fits = () =>
+    inner.scrollHeight <= availableHeight + 0.5
+    && inner.scrollWidth <= availableWidth + 0.5;
+
+  if (fits()) return 1;
+
+  const floor = Math.min(1, MIN_FIT_PX / baseTextPx);
+  let low = floor;
+  apply(low);
+  if (!fits()) return floor;
+
+  let high = 1;
+  while (high - low > 0.002) {
+    const middle = (low + high) / 2;
+    apply(middle);
+    if (fits()) low = middle;
+    else high = middle;
   }
-  return '28px';
+
+  const best = Math.floor(low * 1000) / 1000;
+  apply(best);
+  return best;
 }
 
 export function resolveEffectiveTheme(theme: Theme | null | undefined, sceneType?: string): Theme | undefined {
@@ -782,6 +882,29 @@ function videoSource(state: ProgramSurfaceState, assetBaseUrl?: string) {
   return '';
 }
 
+/** Where the programme's clip sits while the logo holds the picture. It keeps
+    playing there — a clip that is never unmounted never loses its place — but
+    is one pixel, invisible and out of the way: only the logo is seen. */
+const HIDDEN_CLIP_STYLE: React.CSSProperties = {
+  position: 'absolute',
+  left: 0,
+  top: 0,
+  right: 'auto',
+  bottom: 'auto',
+  width: 1,
+  height: 1,
+  opacity: 0,
+  pointerEvents: 'none',
+};
+
+/** The YouTube player URL for a background clip. One builder, because the
+    surface's embed and the audio-only copy the hold mounts must ask for the
+    same player — a differing parameter is a silent difference in what plays. */
+function youTubeEmbedSrc(id: string, muted: boolean) {
+  return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=${muted ? 1 : 0}`
+    + `&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&iv_load_policy=3`;
+}
+
 function songCredit(scene: Scene) {
   const credit = scene.content?.songCredit;
   if (!credit) return '';
@@ -793,16 +916,146 @@ function contentFromScene(scene: Scene | null | undefined) {
   return scene.content || null;
 }
 
+/* How long a taken-down alert stays in the DOM: the exit itself, after which
+   it has nothing left to show. Equal to the exit durations in the stylesheet. */
+const ALERT_EXIT_MS = 300;
+
+/**
+ * The alert to paint, and whether it is on its way out.
+ *
+ * Take Down is the one exit the audience is already watching, so it is the one
+ * that must not be a cut: when the store clears `activeAlert` this keeps the
+ * last one for the length of its exit and lets the stylesheet lower it out of
+ * the frame. Every output gets that for free — the audience window, the OBS
+ * page and the stage are handed a null alert and hold their own copy.
+ */
+function useAlertExit(alert: Alert | null | undefined) {
+  const [view, setView] = useState<{ alert: Alert; leaving: boolean } | null>(
+    alert ? { alert, leaving: false } : null
+  );
+
+  useEffect(() => {
+    if (alert) {
+      setView({ alert, leaving: false });
+      return;
+    }
+    setView((current) => (current ? { ...current, leaving: true } : current));
+    const timer = window.setTimeout(() => setView(null), ALERT_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [alert]);
+
+  return view;
+}
+
+/**
+ * Paces one pass of the ticker from the text the surface actually draws.
+ *
+ * A pass is the distance the message must cover — the bar plus the message —
+ * covered at a fixed speed, so a long announcement no longer races a short one.
+ * Only the surface knows that distance (a scaled preview and a font change move
+ * it), so it measures, and hands the number to the store so a loop count is
+ * that many real passes rather than an assumption.
+ */
+function useTickerPass(alert: Alert | null | undefined) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [pass, setPass] = useState<{ seconds: number; start: number } | null>(null);
+  const reportPassSeconds = useAppStore((s) => s.setAlertPassSeconds);
+  const crawl = alert && alert.animation === 'crawl' ? alert : null;
+
+  useLayoutEffect(() => {
+    if (!crawl) {
+      setPass(null);
+      return;
+    }
+    const track = trackRef.current;
+    const text = textRef.current;
+    if (!track || !text) return;
+    const measure = () => {
+      const vertical = crawl.direction === 'vertical';
+      const distance = (vertical ? track.clientHeight : track.clientWidth)
+        + (vertical ? text.scrollHeight : text.scrollWidth);
+      const next = {
+        seconds: passSeconds(distance, crawl),
+        start: vertical ? distance / 2 : track.clientWidth,
+      };
+      setPass((current) => (
+        current && Math.abs(current.seconds - next.seconds) < 0.01 && current.start === next.start
+          ? current
+          : next
+      ));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [crawl?.id, crawl?.text, crawl?.direction, crawl?.speed]);
+
+  useEffect(() => {
+    if (crawl && pass) reportPassSeconds(crawl.id, pass.seconds);
+  }, [crawl?.id, pass, reportPassSeconds]);
+
+  const style = pass
+    ? ({
+        animationDuration: `${pass.seconds}s`,
+        '--ticker-start': `${pass.start}px`,
+      } as React.CSSProperties)
+    : undefined;
+
+  return { trackRef, textRef, style };
+}
+
 /**
  * Memoised because the operator's zoom and pan live in PreviewProgramView's
  * state: without this, dragging the scale slider re-rendered both surfaces on
  * every tick even though only the wrapper's transform had changed. Callers must
  * pass a stable `state` object for this to bite.
  */
-export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState }: ProgramSurfaceProps) {
+export const ProgramSurface = memo(function ProgramSurface({ state, preview = false, audioOwner = false, assetBaseUrl = '', className = '', onVideoClock, onVideoPlayState, onFitApplied }: ProgramSurfaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  /* What this surface's audio should be, as decided by ownership. The play
+     fallback mutes only to get past an autoplay block, then reads this to put
+     the element back to what the rule said — a fallback that lasted would
+     silence the one surface that is supposed to be heard. */
+  const shouldMuteRef = useRef(true);
   const [videoLoadError, setVideoLoadError] = useState(false);
-  const video = videoSource(state, assetBaseUrl);
+  /* The logo screen holds the display: it paints the standby screen and none
+     of the scene that was sent while it is up. Dropping the flattened scene
+     fields as well as the scene keeps its picture or motion background from
+     showing through the logo. */
+  const logoHold = Boolean(state.logoActive);
+  const surfaceState = logoHold
+    ? { ...state, scene: null, bgCustomImage: undefined, bgFill: undefined, bgVideo: undefined, bgMotion: undefined }
+    : state;
+  const transport = state.videoTransport;
+  /* The programme's clip, and the clip the hold paints behind the logo.
+   *
+   * The hold used to drop the scene from what the surface shows, which took the
+   * scene's media element with it: the picture went, and the sound with it.
+   * A second, audio-only element playing the same source brought the sound back
+   * but started the clip over, and a YouTube background could only be restarted
+   * that way, never resumed.
+   *
+   * So the scene's element is not dropped. It keeps the scene's own source and
+   * is taken out of the picture for the length of the hold: an element that is
+   * never unmounted never loses its place, so a file clip carries on from where
+   * it was and a YouTube player is never told to start again. Only the picture
+   * is held.
+   *
+   * A scene that brings no clip of its own was already playing the theme's, and
+   * that is the clip the hold keeps, unchanged. */
+  const liveClip = videoSource(state, assetBaseUrl);
+  const groundClip = logoHold ? videoSource(surfaceState, assetBaseUrl) : '';
+  /* The theme's clip comes up behind the logo only when the scene brought a
+     clip of its own; otherwise the programme's clip already is the theme's. */
+  const showGroundClip = logoHold && Boolean(groundClip) && groundClip !== liveClip;
+  const hideProgramClip = logoHold && Boolean(liveClip) && liveClip !== groundClip;
+  const alertView = useAlertExit(state.activeAlert);
+  const shownAlert = logoHold ? undefined : alertView?.alert;
+  const alertLeaving = alertView?.leaving ?? false;
+  const ticker = useTickerPass(shownAlert);
 
   const fsContainerRef = useRef<HTMLDivElement | null>(null);
   const fsInnerRef = useRef<HTMLDivElement | null>(null);
@@ -812,10 +1065,51 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   const ltInnerRef = useRef<HTMLDivElement | null>(null);
   const [ltScale, setLtScale] = useState(1);
 
+  /* The fit is measured against the box the surface has, and two things change
+     that box without re-rendering this component: a frame that had no size when
+     it was first laid out (a dock panel whose tab is inactive, the stage's
+     program pane while it is hidden in confidence mode) and a frame that is
+     resized afterwards. Either way the scale fitted for the old box would stay
+     put, and a long verse would spill past the frame vertically — the case the
+     fit exists for. Watch the surface's own box and re-measure when it changes.
+
+     The surface is watched rather than the text container because a lower third
+     is only as tall as its text: measuring that would feed the fit back into
+     its own input, and the band would grow to its ceiling on every refit. */
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [boxEpoch, setBoxEpoch] = useState(0);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let box = `${el.clientWidth}x${el.clientHeight}`;
+    const observer = new ResizeObserver(() => {
+      const next = `${el.clientWidth}x${el.clientHeight}`;
+      if (next === box) return;
+      box = next;
+      setBoxEpoch((epoch) => epoch + 1);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  /* Web fonts land after the first layout, and their metrics decide where the
+     lines break. Refit when they do, or a measurement taken in the fallback
+     face can leave a long verse one line too tall once the real font arrives. */
+  const [fontEpoch, setFontEpoch] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const refit = () => { if (alive) setFontEpoch((epoch) => epoch + 1); };
+    void document.fonts?.ready.then(refit).catch(() => {});
+    document.fonts?.addEventListener?.('loadingdone', refit);
+    return () => {
+      alive = false;
+      document.fonts?.removeEventListener?.('loadingdone', refit);
+    };
+  }, []);
+
   useEffect(() => {
     setVideoLoadError(false);
-  }, [video]);
-  const transport = state.videoTransport;
+  }, [liveClip]);
 
   /* Play state follows the operator. Ensured video playback for both preview and program */
   useEffect(() => {
@@ -823,16 +1117,18 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     if (!el) return;
     if (!transport || transport.playing) {
       void el.play().catch(() => {
-        // Fallback to muted playback if browser policies block unmuted autoplay
-        if (!el.muted) {
-          el.muted = true;
-          void el.play().catch(() => {});
-        }
+        // Fallback to muted playback if browser policies block unmuted autoplay,
+        // then restore what ownership asked for once it is running.
+        if (el.muted) return;
+        el.muted = true;
+        void el.play()
+          .then(() => { el.muted = shouldMuteRef.current; })
+          .catch(() => {});
       });
     } else {
       el.pause();
     }
-  }, [transport?.playing, transport?.target, video]);
+  }, [transport?.playing, transport?.target, liveClip]);
 
   /* Seeks fire on the nonce, not the value: dropping the playhead on the same
      second twice has to move the video twice. */
@@ -842,29 +1138,38 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     if (Number.isFinite(transport.seekTo)) el.currentTime = transport.seekTo;
   }, [transport?.seekNonce]);
 
-  const scene = state.scene || null;
+  const scene = surfaceState.scene || null;
 
-  /* Audio output device routing, mute state & master volume */
+  /* Audio output device routing, mute state & master volume. The element is the
+     scene's own even while the logo holds the picture, so the scene's own mute
+     switch decides: a hold must neither silence a scene nor make a muted one
+     audible. */
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-
-    const isMuted = Boolean(
-      scene?.background?.muted ?? transport?.muted ?? (preview && !state.settings?.audioCueDeviceId)
-    );
-    el.muted = isMuted;
-
-    const targetDeviceId = preview
-      ? state.settings?.audioCueDeviceId
-      : state.settings?.audioOutputDeviceId;
-    attachAudioOutputSink(el, targetDeviceId);
-
+    /* A surface that is not the room's output is silent, whatever the scene
+       says: the clip is already being heard through the surface that is. The
+       one exception is a preview with its own cue device, which is a separate
+       output on purpose — the booth listening on headphones while the room
+       hears the programme. */
+    const sceneMuted = state.scene?.background?.muted;
+    const cueOwner = preview && Boolean(state.settings?.audioCueDeviceId);
+    /* Ownership decides first. A transport asked to unmute must not turn a copy
+       into a second audible element: only the owner consults the mute setting,
+       and every other copy is silent regardless of what that setting says. */
+    const shouldMute = Boolean((audioOwner || cueOwner) ? (sceneMuted ?? transport?.muted ?? false) : true);
+    shouldMuteRef.current = shouldMute;
+    el.muted = shouldMute;
+    if (!el.muted) {
+      attachAudioOutputSink(el, preview ? state.settings?.audioCueDeviceId : state.settings?.audioOutputDeviceId);
+    }
     const masterVol = (state.settings?.audioMasterVolume ?? 100) / 100;
     const transportVol = transport?.volume !== undefined ? transport.volume : 1.0;
     el.volume = Math.max(0, Math.min(1, masterVol * transportVol));
   }, [
     preview,
-    scene?.background?.muted,
+    audioOwner,
+    state.scene?.background?.muted,
     transport?.muted,
     transport?.volume,
     state.settings?.audioOutputDeviceId,
@@ -921,9 +1226,18 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   const showStageBackground = !scene || mode === 'fullscreen';
 
   const fsWidth = activeTheme?.fullScreen?.width ?? 92;
+  const themeRefFontSize = mode === 'lowerThird' ? activeTheme?.lowerThird?.referenceFontSize : activeTheme?.fullScreen?.referenceFontSize;
+  /* Auto-fit is a claim about the whole surface — verse, translation and
+     reference. These are the sizes the operator configured; the measured scale
+     only ever reduces them, and only as far as the content actually needs. */
+  const configuredTextPx = state.fontSize ?? themeSection?.fontSize ?? 0;
+  const textBasePx = configuredTextPx > 0 ? configuredTextPx : (mode === 'lowerThird' ? 44 : 76);
+  const configuredReferencePx = state.referenceFontSize ?? themeRefFontSize ?? 0;
+  const referenceBasePx = configuredReferencePx > 0 ? configuredReferencePx : 28;
+  const fitScale = mode === 'lowerThird' ? ltScale : fsScale;
   const textStyle: React.CSSProperties = {
     fontFamily,
-    fontSize: displayFontSize({ ...state, fontSize: state.fontSize ?? themeSection?.fontSize ?? 0, outputMode: mode }, preview),
+    fontSize: `${textBasePx * fitScale}px`,
     fontWeight,
     color: fontColor,
     textAlign,
@@ -933,10 +1247,9 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     maxWidth: '100%',
     boxSizing: 'border-box',
   };
-  const themeRefFontSize = mode === 'lowerThird' ? activeTheme?.lowerThird?.referenceFontSize : activeTheme?.fullScreen?.referenceFontSize;
   const refStyle: React.CSSProperties = {
     fontFamily,
-    fontSize: referenceFontSize({ ...state, referenceFontSize: state.referenceFontSize ?? themeRefFontSize ?? 0 }, preview),
+    fontSize: `${referenceBasePx * fitScale}px`,
     color: referenceColor,
     fontWeight,
     textShadow: shadowCss,
@@ -946,6 +1259,29 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
     scene?.animateBackground,
     state.animateBackground
   );
+
+  /* Whoever supplies the clip supplies the answer: the scene's own loop flag,
+     or the theme's when the scene brings no background. The flattened
+     `bgVideoLoop` is false while idle, which stopped a theme motion clip at its
+     last frame on the standby and logo screens — the ground stopped moving. */
+  /* The loop flag is the sent scene's, not the hold's blank one: while the logo
+     holds the picture the element is still the programme's scene playing on. */
+  const videoLoop = resolveBgVideoLoop(state.scene?.background, activeTheme);
+  const visibleYouTubeId = liveClip ? parseYouTubeId(liveClip) : null;
+  const groundYouTubeId = groundClip ? parseYouTubeId(groundClip) : null;
+  /* A clip the operator clicked keeps its element across takes of that same
+     clip: remounting it re-fetched and re-buffered the file, which is the delay
+     between the click and the first frame on the screen. A new scene with a new
+     source still gets a new element, and the theme's motion background still
+     restarts its animation per scene.
+
+     The key is built from the sent scene and the programme's own clip, not from
+     what the surface is showing: a hold blanks the shown scene, and a key that
+     followed it would remount the element at the moment of the hold — dropping
+     the place in the clip this element is kept mounted to keep. */
+  const videoKey = state.scene?.type === 'media'
+    ? `${liveClip}-fs-video`
+    : (fxAnim.animateBg ? (state.scene?.id ? `${state.scene.id}-fs-video` : 'fs-video') : 'static-fs-video');
 
   const fsOffsetX = activeTheme?.fullScreen?.offsetX || 0;
   const fsOffsetY = activeTheme?.fullScreen?.offsetY || 0;
@@ -996,109 +1332,151 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
   ].filter(Boolean).join(' ') || undefined;
 
   const isHorizontalDual = (scene?.content?.dualLayout || state.dualLayout || activeTheme?.bibleOptions?.dualLayout) === 'horizontal';
-  const isBibleScene = scene?.type === 'bible';
-  const autoResizeSetting = isBibleScene && activeTheme?.bibleOptions?.autoShrink === false
-    ? 'none'
-    : (state.autoResize
-      || (mode === 'lowerThird' ? activeTheme?.lowerThird?.autoResize : activeTheme?.fullScreen?.autoResize)
-      || (activeTheme?.bibleOptions?.autoShrink !== false ? 'shrink' : 'none'));
+  /* Scripture is fitted to its box on both axes and there is no switch for it:
+     a verse that runs off the frame is one the room cannot read. Two controls
+     used to offer to turn that off, and neither described anything real. The
+     Bible "Shrink to Fit" toggle held the height but let a long word run off
+     the sides. The Auto Resize select's "Grow to Fit" did nothing at all, and
+     its "None" was the same sideways overflow by another name. Both are gone;
+     a saved theme still carrying autoResize or bibleOptions.autoShrink is
+     ignored, so nothing can put the text back outside the frame. */
+  const dualTextAlign = state.dualVersionTextAlign || 'left';
+
+  /* The latest callback in a ref: a new identity from the host must not make
+     these effects measure again — the fit is eleven passes of reflow. */
+  const reportFitRef = useRef(onFitApplied);
+  useLayoutEffect(() => {
+    reportFitRef.current = onFitApplied;
+  });
 
   useLayoutEffect(() => {
-    if (autoResizeSetting === 'none' || mode !== 'fullscreen') {
-      setFsScale(1);
-      return;
-    }
+    if (mode !== 'fullscreen') return;
     const container = fsContainerRef.current;
     const inner = fsInnerRef.current;
-    if (!container || !inner) return;
-
-    inner.style.transform = 'none';
-    const availH = container.clientHeight - 64;
-    const availW = container.clientWidth - 100;
-    const scrollH = inner.scrollHeight;
-    const scrollW = inner.scrollWidth;
-
-    if (availH > 0 && availW > 0 && (scrollH > availH || scrollW > availW)) {
-      const scaleH = availH / scrollH;
-      const scaleW = availW / scrollW;
-      const factor = Math.min(scaleH, scaleW, 1);
-      setFsScale(Math.max(0.35, Math.floor(factor * 96) / 100));
-    } else {
-      setFsScale(1);
+    if (!container || !inner) {
+      reportFitRef.current?.(null);
+      return;
     }
+
+    /* A presentation slide is one fixed type specimen rather than a block of
+       scripture, so it keeps the ratio fit it has always had: there is no
+       single font size in it to shrink. Its type is transformed, not sized,
+       so there is no verse size for the dock to judge either. */
+    if (content?.html) {
+      reportFitRef.current?.(null);
+      inner.style.transform = 'none';
+      const availableHeight = container.clientHeight - 64;
+      const availableWidth = container.clientWidth - 100;
+      let next = 1;
+      if (
+        availableHeight > 0 &&
+        availableWidth > 0 &&
+        (inner.scrollHeight > availableHeight || inner.scrollWidth > availableWidth)
+      ) {
+        const factor = Math.min(availableHeight / inner.scrollHeight, availableWidth / inner.scrollWidth, 1);
+        next = Math.max(0.35, Math.floor(factor * 96) / 100);
+      }
+      inner.style.transform = next < 1 ? `scale(${next})` : '';
+      setFsScale(next);
+      return;
+    }
+
+    const textNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-main-text, .typed-words-wrapper'),
+    );
+    const referenceNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-ref-row span'),
+    );
+    const scale = fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx);
+    setFsScale(scale);
+    reportFitRef.current?.({ mode: 'fullscreen', scale, textPx: textBasePx * scale, basePx: textBasePx });
   }, [
     content?.text,
+    content?.html,
+    content?.songCredit,
     secondaryVerse?.text,
     formattedRef,
+    primaryRef,
+    secondaryRef,
     mode,
     isCompare,
     isHorizontalDual,
-    state.fontSize,
-    autoResizeSetting,
+    textBasePx,
+    referenceBasePx,
     fsWidth,
-    activeTheme?.fullScreen?.fontSize,
-    activeTheme?.fullScreen?.width,
-    activeTheme?.bibleOptions?.autoShrink,
+    fontFamily,
+    fontWeight,
+    textAlign,
+    dualTextAlign,
+    activeTheme?.fullScreen?.lineHeight,
+    state.showReference,
+    fontEpoch,
+    boxEpoch,
   ]);
 
   useLayoutEffect(() => {
-    if (autoResizeSetting === 'none' || mode !== 'lowerThird') {
-      setLtScale(1);
-      return;
-    }
+    if (mode !== 'lowerThird') return;
     const container = ltRef.current;
     const inner = ltInnerRef.current;
-    if (!container || !inner) return;
-
-    inner.style.transform = 'none';
-    const availH = container.clientHeight - 12;
-    const availW = container.clientWidth - 24;
-    const scrollH = inner.scrollHeight;
-    const scrollW = inner.scrollWidth;
-
-    if (availH > 0 && availW > 0 && (scrollH > availH || scrollW > availW)) {
-      const scaleH = availH / scrollH;
-      const scaleW = availW / scrollW;
-      const factor = Math.min(scaleH, scaleW, 1);
-      setLtScale(Math.max(0.4, Math.floor(factor * 96) / 100));
-    } else {
-      setLtScale(1);
+    /* A word-study card is not a fitted verse, and a surface with no band has
+       nothing whose size the dock should judge. */
+    if (!container || !inner) {
+      reportFitRef.current?.(null);
+      return;
     }
+
+    const textNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-lt-text, .typed-words-wrapper'),
+    );
+    const referenceNodes = Array.from(
+      inner.querySelectorAll<HTMLElement>('.program-lt-ref'),
+    );
+    const scale = fitScaleForVerse(container, inner, textNodes, referenceNodes, textBasePx, referenceBasePx);
+    setLtScale(scale);
+    reportFitRef.current?.({ mode: 'lowerThird', scale, textPx: textBasePx * scale, basePx: textBasePx });
   }, [
     content?.text,
+    content?.songCredit,
     secondaryVerse?.text,
     formattedRef,
+    primaryRef,
+    secondaryRef,
     mode,
     isCompare,
     isHorizontalDual,
-    state.fontSize,
-    autoResizeSetting,
-    activeTheme?.lowerThird?.fontSize,
+    textBasePx,
+    referenceBasePx,
+    fontFamily,
+    fontWeight,
+    textAlign,
+    dualTextAlign,
+    state.showReference,
+    fontEpoch,
+    boxEpoch,
   ]);
 
-  const dualTextAlign = state.dualVersionTextAlign || 'left';
   const transStyle = state.transition?.active
     ? getTransitionStyle(state.transition.type, state.transition.progress)
     : null;
 
   return (
-    <div className={`program-surface ${mode === 'lowerThird' ? 'program-surface-lt' : 'program-surface-full'} ${preview ? 'program-surface-preview' : ''} ${className}`}>
+    <div ref={rootRef} className={`program-surface ${mode === 'lowerThird' ? 'program-surface-lt' : 'program-surface-full'} ${preview ? 'program-surface-preview' : ''} ${className}`}>
       {mode === 'fullscreen' && showStageBackground && (
         <div
           key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-bg` : 'fs-bg') : 'static-fs-bg'}
           className="program-surface-bg"
           style={{
-            ...backgroundStyle(state, mode, assetBaseUrl),
+            ...backgroundStyle(surfaceState, mode, assetBaseUrl),
             ...(fxAnim.animateBg ? { animation: fxAnim.css } : { animation: 'none' }),
           }}
         />
       )}
-      {mode === 'fullscreen' && showStageBackground && video && !videoLoadError && (
-        parseYouTubeId(video) ? (
+      {mode === 'fullscreen' && showStageBackground && liveClip && !videoLoadError && (
+        visibleYouTubeId ? (
           <iframe
-            key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-yt` : 'fs-yt') : 'static-fs-yt'}
+            key={`program-clip-${liveClip}`}
             className="program-surface-video"
-            src={`https://www.youtube-nocookie.com/embed/${parseYouTubeId(video)}?autoplay=1&mute=${(preview || transport?.muted || scene?.background?.muted) ? 1 : 0}&loop=1&playlist=${parseYouTubeId(video)}&controls=0&modestbranding=1&rel=0&iv_load_policy=3`}
+            src={youTubeEmbedSrc(visibleYouTubeId, Boolean(!audioOwner || transport?.muted || state.scene?.background?.muted))}
             title="Motion Background Video"
             allow="autoplay; encrypted-media"
             style={{
@@ -1111,23 +1489,24 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               objectFit: 'cover',
               zIndex: 1,
               ...(fxAnim.animateBg ? { animation: fxAnim.css } : { animation: 'none' }),
+              ...(hideProgramClip ? HIDDEN_CLIP_STYLE : null),
             }}
           />
         ) : (
           <video
-            key={fxAnim.animateBg ? (scene?.id ? `${scene.id}-fs-video` : 'fs-video') : 'static-fs-video'}
+            key={videoKey}
             ref={videoRef}
             className="program-surface-video"
-            src={video}
+            src={liveClip}
             autoPlay
             preload="auto"
-            loop={state.bgVideoLoop !== false}
+            loop={videoLoop}
             playsInline
             onCanPlay={(e) => {
               void e.currentTarget.play().catch(() => {});
             }}
             onError={(e) => {
-              console.warn('[ProgramSurface] Failed to load background video source, gracefully falling back to theme ground:', video, e);
+              console.warn('[ProgramSurface] Failed to load background video source, gracefully falling back to theme ground:', liveClip, e);
               setVideoLoadError(true);
             }}
             onPlay={() => onVideoPlayState?.(true)}
@@ -1156,7 +1535,36 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
                 ? 'fill'
                 : 'cover',
               ...(fxAnim.animateBg ? { animation: fxAnim.css } : { animation: 'none' }),
+              ...(hideProgramClip ? HIDDEN_CLIP_STYLE : null),
             }}
+          />
+        )
+      )}
+
+      {/* The theme's clip comes up behind the logo when the programme's own clip
+          is out of the picture: the scenery is not what the hold covers, and the
+          standby screen was already moving. It is scenery, so it stays silent —
+          the programme is the only sound under a hold. */}
+      {mode === 'fullscreen' && showStageBackground && showGroundClip && !videoLoadError && (
+        groundYouTubeId ? (
+          <iframe
+            key={`hold-ground-${groundClip}`}
+            className="program-surface-video"
+            src={youTubeEmbedSrc(groundYouTubeId, true)}
+            title="Motion Background Video"
+            allow="autoplay; encrypted-media"
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 'none', pointerEvents: 'none', zIndex: 1 }}
+          />
+        ) : (
+          <video
+            key={`hold-ground-${groundClip}`}
+            className="program-surface-video"
+            src={groundClip}
+            autoPlay
+            loop
+            muted
+            playsInline
+            style={{ objectFit: 'cover' }}
           />
         )
       )}
@@ -1209,6 +1617,11 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             textAlign: isCompare ? dualTextAlign : textAlign,
             background: 'transparent',
             padding: typeof activeTheme?.lowerThird?.padding === 'number' ? `${activeTheme.lowerThird.padding}px` : undefined,
+            boxSizing: 'border-box',
+            /* The band grows with its text; this ceiling is what gives auto-fit
+               a finite height to measure against. Without it, a long verse just
+               climbs past the top of the frame. */
+            maxHeight: LOWER_THIRD_MAX_HEIGHT,
           }}
         >
           <div
@@ -1230,9 +1643,6 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               width: '100%',
               position: 'relative',
               zIndex: 1,
-              transform: ltScale < 1 ? `scale(${ltScale})` : undefined,
-              transformOrigin: isTop ? 'top center' : 'bottom center',
-              transition: 'transform 0.12s ease-out',
             }}
           >
             {isCompare ? (
@@ -1510,9 +1920,13 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              transform: fsScale < 1 ? `scale(${fsScale})` : undefined,
+              /* Presentation HTML keeps the ratio fit: it is one designed type
+                 specimen with no single font size to shrink. Scripture and
+                 songs are fitted by font size instead, so the text reflows at
+                 the largest size that actually fits. */
+              transform: content?.html && fsScale < 1 ? `scale(${fsScale})` : undefined,
               transformOrigin: 'center center',
-              transition: 'transform 0.12s ease-out',
+              transition: content?.html ? 'transform 0.12s ease-out' : undefined,
             }}
           >
             {content?.html ? (
@@ -1570,37 +1984,27 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
         </div>
       )}
 
-      {state.activeAlert && (
-        state.activeAlert.animation === 'crawl' ? (
+      {shownAlert && (
+        shownAlert.animation === 'crawl' ? (
           <div
-            className={`program-alert program-alert-ticker program-alert-${state.activeAlert.direction === 'vertical' ? 'vertical' : 'horizontal'} program-alert-${state.activeAlert.type} program-alert-${state.activeAlert.position || 'bottom'}`}
+            className={`program-alert program-alert-ticker program-alert-${shownAlert.direction === 'vertical' ? 'vertical' : 'horizontal'} program-alert-${shownAlert.type} program-alert-${shownAlert.position || 'bottom'}${alertLeaving ? ' program-alert--leaving' : ''}`}
           >
-            {state.activeAlert.direction === 'vertical' ? (
-              <div className="program-alert-track-vertical">
-                <span
-                  className="program-alert-text-vertical"
-                  style={{
-                    animationDuration: `${Math.max(4, 10 / (state.activeAlert.speed || 1))}s`,
-                  }}
-                >
-                  {state.activeAlert.text}
+            {shownAlert.direction === 'vertical' ? (
+              <div className="program-alert-track-vertical" ref={ticker.trackRef}>
+                <span className="program-alert-text-vertical" ref={ticker.textRef} style={ticker.style}>
+                  {shownAlert.text}
                 </span>
               </div>
             ) : (
-              <div className="program-alert-track">
-                <span
-                  className="program-alert-text"
-                  style={{
-                    animationDuration: `${Math.max(6, 18 / (state.activeAlert.speed || 1))}s`,
-                  }}
-                >
-                  {state.activeAlert.text}
+              <div className="program-alert-track" ref={ticker.trackRef}>
+                <span className="program-alert-text" ref={ticker.textRef} style={ticker.style}>
+                  {shownAlert.text}
                 </span>
               </div>
             )}
           </div>
         ) : (
-          <div className={`program-alert-badge program-alert-badge-${state.activeAlert.type} program-alert-badge-${state.activeAlert.position || 'top'}`}>
+          <div className={`program-alert-badge program-alert-badge-${shownAlert.type} program-alert-badge-${shownAlert.position || 'top'}${alertLeaving ? ' program-alert-badge--leaving' : ''}`}>
             <div className="program-alert-badge-icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -1609,10 +2013,10 @@ export const ProgramSurface = memo(function ProgramSurface({ state, preview = fa
             </div>
             <div className="program-alert-badge-content">
               <div className="program-alert-badge-tag">
-                {state.activeAlert.type === 'warning' ? 'URGENT ALERT' : state.activeAlert.type === 'info' ? 'NOTICE' : 'ALERT'}
+                {shownAlert.type === 'warning' ? 'URGENT ALERT' : shownAlert.type === 'info' ? 'NOTICE' : 'ALERT'}
               </div>
               <div className="program-alert-badge-text">
-                {state.activeAlert.text}
+                {shownAlert.text}
               </div>
             </div>
           </div>

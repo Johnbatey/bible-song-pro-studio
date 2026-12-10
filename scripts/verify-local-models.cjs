@@ -15,12 +15,16 @@
    Needs the network, which is why it is not in verify:all — that suite has to
    pass on a machine with no connection. Run it when the catalogue changes.
    ========================================================================= */
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   LOCAL_MODELS,
   SUPPORTED_LANGUAGES,
   generationOptions,
 } = require('../src/electron/whisper-onnx-service.cjs');
 const assert = require('node:assert/strict');
+
+const ROOT = path.join(__dirname, '..');
 
 const API = 'https://huggingface.co/api/models/';
 
@@ -81,6 +85,74 @@ async function main() {
       console.log(`  ✗ ${model.label.padEnd(24)} ${model.id} — ${result.reason}`);
       failures.push(`${model.key}: ${result.reason}`);
     }
+  }
+
+  /* ------------------------------------------------------------- no fakes
+     There was an `mlx` engine until this release. It never transcribed: it
+     echoed the text it was handed back as a transcript. A catalogue entry
+     that cannot hear speech is worse than a missing one, because it looks
+     like a choice — so it is gone, and this is what keeps it gone. */
+  console.log('No engine that cannot transcribe:');
+  const v3 = [
+    ['the mlx service file is deleted', () => assert.equal(fs.existsSync(path.join(ROOT, 'src/electron/mlx-whisper-service.cjs')), false)],
+    ['nothing runs it', () => {
+      /* The file can be mentioned — the comment there says why it went. What
+         must not exist is a require of it or an engine by that name. */
+      const source = fs.readFileSync(path.join(ROOT, 'src/electron/transcription-service.cjs'), 'utf8');
+      assert.equal(/mlx-whisper-service|['"]mlx['"]|engines\.mlx/i.test(source), false,
+        'transcription-service still offers mlx as an engine');
+    }],
+    ['the propositional list offers only engines that can transcribe', () => {
+      const { createTranscriptionService } = require(path.join(ROOT, 'src/electron/transcription-service.cjs'));
+      const status = createTranscriptionService({ app: { getPath: () => ROOT } }).status();
+      assert.deepEqual(Object.keys(status.engines).sort(), ['onnx', 'parakeet']);
+      assert.equal(status.catalogue.some((entry) => /mlx/i.test(entry.key + entry.label)), false);
+    }],
+    ['its IPC surface is gone from the preload', () => {
+      const source = fs.readFileSync(path.join(ROOT, 'src/electron/preload.cjs'), 'utf8');
+      assert.equal(/mlx/i.test(source), false, 'preload still exposes an mlx method');
+    }],
+  ];
+  for (const [name, run] of v3) {
+    try { run(); console.log(`  ✓ ${name}`); }
+    catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
+  }
+
+  /* ------------------------------------------------- every new model is real
+     Parakeet is a separate runtime and a separate release asset, so the
+     catalogue check for it is about the constants the downloader uses: a URL
+     that is the sherpa-onnx release, a size that matches the archive, and the
+     licence the model actually carries. */
+  console.log('\nParakeet, the model this release adds:');
+  const { PARAKEET_DOWNLOAD, MODEL_DIR_NAME } = require(path.join(ROOT, 'src/electron/parakeet-service.cjs'));
+  const parakeet = [
+    ['the download is the sherpa-onnx release asset',
+      () => assert.match(PARAKEET_DOWNLOAD.url, /^https:\/\/github\.com\/k2-fsa\/sherpa-onnx\/releases\/download\/asr-models\/sherpa-onnx-nemo-parakeet-tdt-0\.6b-v3-int8\.tar\.bz2$/)],
+    ['the stated size is the published archive (487 211 443 bytes)',
+      () => assert.equal(PARAKEET_DOWNLOAD.archiveBytes, 487211443)],
+    ['the licence is the one NVIDIA publishes',
+      () => assert.equal(PARAKEET_DOWNLOAD.licence, 'CC-BY-4.0')],
+    ['the attribution names NVIDIA and rides with the app',
+      () => assert.match(PARAKEET_DOWNLOAD.attribution, /NVIDIA Parakeet TDT 0\.6B v3 \(CC-BY-4\.0\)/)],
+    ['it installs into a folder of its own under userData/models',
+      () => assert.equal(MODEL_DIR_NAME, 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8')],
+  ];
+  for (const [name, run] of parakeet) {
+    try { run(); console.log(`  ✓ ${name}`); }
+    catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
+  }
+
+  console.log('\nThe hybrid matcher:');
+  const hybrid = require(path.join(ROOT, 'src/electron/verse-hybrid-service.cjs'));
+  const hybridChecks = [
+    ['BM25 and the embedding half share one score',
+      () => assert.ok(Math.abs(hybrid.HYBRID_WEIGHTS.bm25 + hybrid.HYBRID_WEIGHTS.embedding - 1) < 1e-9)],
+    ['the embedding model is a real sentence model',
+      () => assert.equal(hybrid.HYBRID_MODEL, 'Xenova/all-MiniLM-L6-v2')],
+  ];
+  for (const [name, run] of hybridChecks) {
+    try { run(); console.log(`  ✓ ${name}`); }
+    catch (err) { console.log(`  ✗ ${name} — ${err.message}`); failures.push(`${name}: ${err.message}`); }
   }
 
   /* The catalogue's own invariants, which need no network. */

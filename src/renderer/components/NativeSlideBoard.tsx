@@ -140,7 +140,16 @@ function vJustify(vAlign?: SlideElement['vAlign']) {
   return 'center';
 }
 
-function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => string }) {
+function ElementBox({
+  el,
+  src,
+  videoMode,
+}: {
+  el: SlideElement;
+  src: (value?: string) => string;
+  /** Same policy as a clip background: only the board on air plays. */
+  videoMode: 'play' | 'still';
+}) {
   if (el.hidden) return null;
   const isLocked = Boolean(el.locked);
   const outer: CSSProperties = {
@@ -165,7 +174,9 @@ function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => st
           style={{
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
+            /* The choice made on the element, so the projected slide and the
+               editor agree; absent is 'cover', the old behaviour. */
+            objectFit: el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover',
             borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
             borderColor: el.borderColor || 'transparent',
             borderWidth: el.borderWidth !== undefined ? `${el.borderWidth}px` : '0px',
@@ -177,6 +188,57 @@ function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => st
             userSelect: 'none',
           } as React.CSSProperties & { WebkitUserDrag?: string }}
         />
+      </div>
+    );
+  }
+
+  if (el.type === 'video') {
+    const mediaFit = el.mediaFit === 'contain' ? 'contain' : el.mediaFit === 'fill' ? 'fill' : 'cover';
+    const boxStyle = {
+      width: '100%',
+      height: '100%',
+      borderRadius: el.borderRadius !== undefined ? `${el.borderRadius}px` : '0px',
+      opacity: el.opacity ?? 1,
+      boxSizing: 'border-box' as const,
+    };
+    return (
+      <div style={outer}>
+        {videoMode === 'play' ? (
+          <video
+            src={src(el.content)}
+            autoPlay
+            muted
+            loop
+            playsInline
+            style={{
+              ...boxStyle,
+              objectFit: mediaFit,
+              borderColor: el.borderColor || 'transparent',
+              borderWidth: el.borderWidth !== undefined ? `${el.borderWidth}px` : '0px',
+              borderStyle: (el.borderWidth ?? 0) > 0 ? 'solid' : 'none',
+              boxShadow: computeBoxShadow(el),
+              pointerEvents: 'none',
+            }}
+          />
+        ) : (
+          /* A grid of cards must not spin one decoder per slide, so the same
+             board in 'still' mode draws the clip's poster instead. */
+          <div
+            aria-hidden
+            style={{
+              ...boxStyle,
+              background: '#0B0B0C',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <svg width="34%" height="34%" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+              <rect x={2} y={4} width={20} height={16} rx={2} />
+              <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.5)" stroke="none" />
+            </svg>
+          </div>
+        )}
       </div>
     );
   }
@@ -328,6 +390,14 @@ function ElementBox({ el, src }: { el: SlideElement; src: (value?: string) => st
 export interface NativeSlideBoardProps {
   elements: SlideElement[];
   background?: SlideBackground;
+  /**
+   * How a clip background is drawn. 'play' mounts the player and is for the
+   * stage — the editor's preview, the projector. 'still' draws a poster frame
+   * and is for anything repeated per slide: a thumbnail row or a deck card must
+   * not cost one decoder per slide, and a grid of silent players is also a grid
+   * of loops all decoding at once.
+   */
+  videoBackground?: 'play' | 'still';
   /** Board width in CSS px. The board scales as a whole; 1280 is 1:1. */
   width?: number;
   /** Board height in CSS px at 1:1. Defaults to 16:9. */
@@ -339,6 +409,7 @@ export interface NativeSlideBoardProps {
 export function NativeSlideBoard({
   elements,
   background,
+  videoBackground = 'play',
   width,
   boardHeight = NATIVE_BOARD_H,
   className,
@@ -349,6 +420,11 @@ export function NativeSlideBoard({
   const scale = (width ?? NATIVE_BOARD_W) / NATIVE_BOARD_W;
   const isImage = background?.type === 'image' && background.value;
   const isVideo = background?.type === 'video' && background.value;
+  /* One fill for both kinds, read off the slide. A clip and a picture used to
+     be painted 'cover' with no way out, so a portrait source lost its sides
+     to the 16:9 board and there was nothing the operator could do about it. */
+  const bgFit: 'cover' | 'contain' | 'fill' =
+    background?.fit === 'contain' ? 'contain' : background?.fit === 'fill' ? 'fill' : 'cover';
 
   const board = (
     <div
@@ -368,18 +444,38 @@ export function NativeSlideBoard({
         <img
           src={src(background!.value)}
           alt=""
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFit }}
         />
       )}
-      {isVideo && (
+      {isVideo && videoBackground === 'play' && (
         <video
           src={src(background!.value)}
           autoPlay
           muted
           loop
           playsInline
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: bgFit }}
         />
+      )}
+      {isVideo && videoBackground === 'still' && (
+        /* Sized in board units (1280 wide) so it lands at the same visual size
+           in a 214px rail thumbnail and a full-bleed preview. */
+        <div
+          aria-hidden
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: '#0B0B0C',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <svg width={104} height={104} viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round">
+            <rect x={2} y={4} width={20} height={16} rx={2} />
+            <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.5)" stroke="none" />
+          </svg>
+        </div>
       )}
       {background?.overlayColor && (
         <div
@@ -391,7 +487,7 @@ export function NativeSlideBoard({
           }}
         />
       )}
-      {elements.map((el) => <ElementBox key={el.id} el={el} src={src} />)}
+      {elements.map((el) => <ElementBox key={el.id} el={el} src={src} videoMode={videoBackground} />)}
     </div>
   );
 

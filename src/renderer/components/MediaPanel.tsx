@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useAppStore } from '../stores/appStore';
 import { useMediaLibrary } from '../hooks/useMediaLibrary';
-import type { MediaItem, Scene } from '../types';
+import { MediaBinsRail } from './MediaBinsRail';
+import type { MediaFolder, MediaItem, Scene } from '../types';
 import { type, fontWeight } from '../styles/type';
 import { Block, BlockButton } from './Block';
 import { MediaTransport } from './MediaTransport';
@@ -63,44 +64,42 @@ export function MediaPanel() {
 
   /* Shared with the theme editor's and the Songs panel's background pickers —
      an import here has to show up there without a reload. */
-  const { items, refresh } = useMediaLibrary();
+  const { items, folders, refresh } = useMediaLibrary();
   const [baseUrl, setBaseUrl] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState<{ item: MediaItem; x: number; y: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const [mutedMediaIds, setMutedMediaIds] = useState<Record<string, boolean>>({});
   const [hoveredMediaId, setHoveredMediaId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | 'image' | 'video'>('all');
-  const [isTypeFilterOpen, setIsTypeFilterOpen] = useState(false);
-  const typeFilterRef = useRef<HTMLDivElement>(null);
+  /* Which bin the rail is showing: a type bin ('image'/'video') filters by what
+     the file is, any other value is the id of a folder the operator made. */
+  const [activeBin, setActiveBin] = useState<'all' | 'image' | 'video' | string>('all');
 
-  useEffect(() => {
-    if (!isTypeFilterOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (typeFilterRef.current && !typeFilterRef.current.contains(e.target as Node)) {
-        setIsTypeFilterOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', handleClickOutside);
-    return () => window.removeEventListener('mousedown', handleClickOutside);
-  }, [isTypeFilterOpen]);
+  const activeFolder = useMemo(
+    () => folders.find((folder) => folder.id === activeBin) ?? null,
+    [folders, activeBin],
+  );
+  /* Where an import lands: the folder being looked at, if it is one. */
+  const activeFolderId = activeFolder ? activeFolder.id : undefined;
+
+  const binItems = useMemo(() => {
+    if (activeBin === 'image' || activeBin === 'video') return items.filter((item) => item.type === activeBin);
+    if (activeBin !== 'all') return items.filter((item) => item.folderId === activeBin);
+    return items;
+  }, [items, activeBin]);
 
   const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      if (typeFilter !== 'all' && item.type !== typeFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesName = item.name.toLowerCase().includes(q);
-        const matchesPath = item.sourcePath ? item.sourcePath.toLowerCase().includes(q) : false;
-        if (!matchesName && !matchesPath) return false;
-      }
-      return true;
-    });
-  }, [items, searchQuery, typeFilter]);
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return binItems;
+    return binItems.filter((item) => (
+      item.name.toLowerCase().includes(q)
+      || (item.sourcePath ? item.sourcePath.toLowerCase().includes(q) : false)
+    ));
+  }, [binItems, searchQuery]);
 
-  const imageCount = useMemo(() => items.filter((i) => i.type === 'image').length, [items]);
-  const videoCount = useMemo(() => items.filter((i) => i.type === 'video').length, [items]);
 
   const [mediaFits, setMediaFits] = useState<Record<string, 'contain' | 'cover' | 'fill'>>(() => {
     try {
@@ -118,7 +117,9 @@ export function MediaPanel() {
   /* An operator notice, not a room announcement — "Imported 1 file" has no
      business on the projector. */
   const notify = (text: string, type: 'info' | 'warning' = 'info') => {
-    pushNotice({ id: `media-${Date.now()}`, text, type, duration: 4, animation: 'slideDown' });
+    /* One notice per call, not per millisecond: an import and a folder can land
+       in the same tick, and notify de-dupes on the id. */
+    pushNotice({ id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, type, duration: 4, animation: 'slideDown' });
   };
 
   const updateMediaFit = (item: MediaItem, fit: 'contain' | 'cover' | 'fill') => {
@@ -176,7 +177,7 @@ export function MediaPanel() {
   const handlePick = async () => {
     setBusy(true);
     try {
-      applyImportResult(await window.BSP?.media?.pick().catch(() => null) ?? null);
+      applyImportResult(await window.BSP?.media?.pick(activeFolderId).catch(() => null) ?? null);
     } finally {
       setBusy(false);
     }
@@ -192,7 +193,7 @@ export function MediaPanel() {
     }
     setBusy(true);
     try {
-      applyImportResult(await window.BSP?.media?.import(paths).catch(() => null) ?? null);
+      applyImportResult(await window.BSP?.media?.import(paths, activeFolderId).catch(() => null) ?? null);
     } finally {
       setBusy(false);
     }
@@ -268,6 +269,75 @@ export function MediaPanel() {
     const result = await window.BSP?.media?.reveal(item.sourcePath).catch(() => null);
     if (!result?.ok) notify(result?.error || 'Could not show that file', 'warning');
   };
+
+  /* ── Folders ──────────────────────────────────────────────────────────
+     A bin is a label in the library's index: the operator's files are never
+     moved, and removing a bin hands its media back to Unfiled rather than
+     deleting anything. Each answers true only when the library really changed,
+     so the rail knows whether to keep the name it was given. */
+  const handleCreateFolder = async (name: string) => {
+    const result = await window.BSP?.media?.createFolder(name).catch(() => null);
+    if (!result?.ok || !result.folder) {
+      notify(result?.error || 'Could not add that folder', 'warning');
+      return false;
+    }
+    setActiveBin(result.folder.id);
+    refresh();
+    notify(`Added folder "${result.folder.name}"`);
+    return true;
+  };
+
+  const handleRenameFolder = async (id: string, name: string) => {
+    const result = await window.BSP?.media?.renameFolder(id, name).catch(() => null);
+    if (!result?.ok) {
+      notify(result?.error || 'Could not rename that folder', 'warning');
+      return false;
+    }
+    refresh();
+    return true;
+  };
+
+  const handleDeleteFolder = async (folder: MediaFolder) => {
+    const result = await window.BSP?.media?.removeFolder(folder.id).catch(() => null);
+    if (!result?.ok) {
+      notify(result?.error || 'Could not remove that folder', 'warning');
+      return;
+    }
+    if (activeBin === folder.id) setActiveBin('all');
+    refresh();
+    notify(result.freed
+      ? `Removed "${folder.name}" — ${result.freed} item${result.freed === 1 ? '' : 's'} back in Unfiled`
+      : `Removed "${folder.name}"`);
+  };
+
+  const handleMoveToFolder = async (item: MediaItem, folderId: string | null) => {
+    const result = await window.BSP?.media?.move(item.id, folderId).catch(() => null);
+    if (!result?.ok) {
+      notify(result?.error || 'Could not move that item', 'warning');
+      return;
+    }
+    const where = folderId ? folders.find((folder) => folder.id === folderId)?.name || 'folder' : 'Unfiled';
+    refresh();
+    notify(`${item.name} → ${where}`);
+  };
+
+  /* Placed after it is measured, so a menu opened near the bottom of the window
+     is pulled up to fit instead of hanging past the edge — where its own list
+     could not even be scrolled to the end. */
+  useLayoutEffect(() => {
+    if (!menu || !menuRef.current) return;
+    const el = menuRef.current;
+    const margin = 8;
+    /* One cap, used both to place the menu and to size it. Raising the cap
+       after measuring made the menu taller than the height it had been placed
+       against, so it grew back past the bottom edge. */
+    const maxHeight = Math.min(560, Math.round(window.innerHeight * 0.72));
+    const h = Math.min(el.offsetHeight || 0, maxHeight);
+    const w = el.offsetWidth || 230;
+    const left = Math.max(margin, Math.min(menu.x, window.innerWidth - w - margin));
+    const top = Math.max(margin, Math.min(menu.y, window.innerHeight - h - margin));
+    setMenuPos({ left, top, maxHeight });
+  }, [menu]);
 
   /* One menu at a time, and any click or Escape anywhere closes it. */
   useEffect(() => {
@@ -404,13 +474,41 @@ export function MediaPanel() {
         title={t('media.title')}
         subtitle={t('media.inLibrary', { count: items.length })}
       >
-      <div
-        onDragEnter={onDragEnter}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDropAnywhere}
-        style={{ position: 'relative', minHeight: '100%' }}
-      >
+      {/* The row is the pane, not the content: the body already scrolls, and a
+          row that grew with the list let the rail's footer ride below the fold
+          once a service had a couple dozen folders. */}
+      <div style={{ display: 'flex', gap: 0, alignItems: 'stretch', height: '100%', minHeight: 0 }}>
+        <MediaBinsRail
+          items={items}
+          folders={folders}
+          activeBin={activeBin}
+          onSelect={setActiveBin}
+          onCreateFolder={handleCreateFolder}
+          onRenameFolder={handleRenameFolder}
+          onDeleteFolder={handleDeleteFolder}
+        />
+
+        {/* The divider is its own column, stretched to the row: a border on the
+            rail ended wherever the rail's own content did, which is why it used
+            to stop halfway down the pane. */}
+        <div
+          aria-hidden
+          style={{
+            width: 1,
+            flexShrink: 0,
+            alignSelf: 'stretch',
+            marginRight: 10,
+            background: 'var(--border-primary)',
+          }}
+        />
+
+        <div
+          onDragEnter={onDragEnter}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDropAnywhere}
+          style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}
+        >
         {/* Drawn over the whole pane while a drag is in flight, so the target
             is unmistakable without costing anything at rest. */}
         {isDragging && (
@@ -436,20 +534,9 @@ export function MediaPanel() {
           </div>
         )}
 
-        {/* Library. Just the count — the tally lives on the card and nowhere
-            else. The header used to repeat "Live · <name>" for the on-air clip,
-            but the lit tile already says it with a lamp and a lit edge, and the
-            same state announced twice is the one thing an operator has to stop
-            and reconcile. */}
-        <div className="section-title" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-          <span>Media Library ({items.length})</span>
-          {filteredItems.length !== items.length && (
-            <span style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 500 }}>
-              Showing {filteredItems.length} of {items.length}
-            </span>
-          )}
-        </div>
-
+        {/* No heading over the grid. The rail already names what is being
+            shown, and a second caption repeating it cost a row of vertical
+            space on every library, filtered or not. */}
         {items.length > 0 && (
           <div style={{ marginBottom: 10, position: 'relative' }}>
             <div
@@ -465,136 +552,6 @@ export function MediaPanel() {
                 transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
               }}
             >
-              {/* Type Filter Dropdown Trigger Button */}
-              <div style={{ position: 'relative' }} ref={typeFilterRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsTypeFilterOpen((prev) => !prev)}
-                  title={`Filter by type (${typeFilter === 'all' ? 'All' : typeFilter === 'image' ? 'Images' : 'Videos'})`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    background: typeFilter !== 'all' ? 'var(--accent-dim, rgba(235, 94, 40, 0.15))' : 'transparent',
-                    border: 'none',
-                    borderRadius: 3,
-                    padding: '3px 4px',
-                    marginRight: 4,
-                    color: typeFilter !== 'all' ? 'var(--accent, #EB5E28)' : 'var(--text-dim, #717075)',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (typeFilter === 'all') e.currentTarget.style.color = 'var(--text-primary, #fff)';
-                  }}
-                  onMouseLeave={(e) => {
-                    if (typeFilter === 'all') e.currentTarget.style.color = 'var(--text-dim, #717075)';
-                  }}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-                  </svg>
-                  <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginLeft: 2 }}>
-                    <polyline points="6 9 12 15 18 9" />
-                  </svg>
-                </button>
-
-                {/* Filter Popover */}
-                {isTypeFilterOpen && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: 'calc(100% + 4px)',
-                      left: 0,
-                      zIndex: 100,
-                      background: 'var(--bg-elevated, #232225)',
-                      border: '1px solid var(--border-primary, #333235)',
-                      borderRadius: 6,
-                      boxShadow: '0 8px 24px rgba(0,0,0,0.6)',
-                      padding: 4,
-                      minWidth: 155,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 2,
-                    }}
-                  >
-                    {[
-                      { key: 'all' as const, label: 'All Media', count: items.length, icon: (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" />
-                        </svg>
-                      )},
-                      { key: 'image' as const, label: 'Images Only', count: imageCount, icon: (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" />
-                        </svg>
-                      )},
-                      { key: 'video' as const, label: 'Videos Only', count: videoCount, icon: (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <polygon points="23 7 16 12 23 17 23 7" /><rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                        </svg>
-                      )},
-                    ].map((opt) => {
-                      const isSelected = typeFilter === opt.key;
-                      return (
-                        <button
-                          key={opt.key}
-                          type="button"
-                          onClick={() => {
-                            setTypeFilter(opt.key);
-                            setIsTypeFilterOpen(false);
-                          }}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '5px 8px',
-                            background: isSelected ? 'var(--accent-dim, rgba(235, 94, 40, 0.15))' : 'transparent',
-                            color: isSelected ? 'var(--accent, #EB5E28)' : 'var(--text-secondary, #C8C7CB)',
-                            border: 'none',
-                            borderRadius: 4,
-                            cursor: 'pointer',
-                            fontSize: 11,
-                            textAlign: 'left',
-                            transition: 'background 0.12s ease',
-                          }}
-                          onMouseEnter={(e) => {
-                            if (!isSelected) {
-                              e.currentTarget.style.background = 'rgba(255,255,255,0.06)';
-                              e.currentTarget.style.color = 'var(--text-primary, #fff)';
-                            }
-                          }}
-                          onMouseLeave={(e) => {
-                            if (!isSelected) {
-                              e.currentTarget.style.background = 'transparent';
-                              e.currentTarget.style.color = 'var(--text-secondary, #C8C7CB)';
-                            }
-                          }}
-                        >
-                          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            {opt.icon}
-                            <span>{opt.label}</span>
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 10,
-                              color: isSelected ? 'var(--accent, #EB5E28)' : 'var(--text-dim, #717075)',
-                              background: isSelected ? 'rgba(235, 94, 40, 0.2)' : 'rgba(255,255,255,0.05)',
-                              padding: '1px 5px',
-                              borderRadius: 10,
-                              minWidth: 16,
-                              textAlign: 'center',
-                            }}
-                          >
-                            {opt.count}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
               {/* Search Glass Icon */}
               <svg
                 width="12"
@@ -629,6 +586,23 @@ export function MediaPanel() {
                   minWidth: 0,
                 }}
               />
+
+              {/* What the search is hiding, where the search is. */}
+              {filteredItems.length !== binItems.length && (
+                <span
+                  title="Items matching your search"
+                  style={{
+                    flexShrink: 0,
+                    marginRight: 4,
+                    fontSize: 10,
+                    fontWeight: 600,
+                    color: 'var(--accent, #FF5500)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {filteredItems.length} of {binItems.length}
+                </span>
+              )}
 
               {/* Clear search button if typed */}
               {searchQuery && (
@@ -685,24 +659,32 @@ export function MediaPanel() {
             style={{
               textAlign: 'center',
               padding: '28px 16px',
-              background: 'rgba(255,255,255,0.02)',
+              background: 'var(--bg-elevated)',
               borderRadius: 6,
               border: '1px dashed var(--border-primary, #2A282A)',
               margin: '10px 0',
             }}
           >
             <div style={{ fontSize: 12, color: 'var(--text-secondary, #C8C7CB)', marginBottom: 6 }}>
-              No media matching current filter
+              {binItems.length === 0
+                ? activeFolder
+                  ? `"${activeFolder.name}" is empty`
+                  : 'Nothing here yet'
+                : 'No media matching current filter'}
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-dim, #717075)', marginBottom: 12 }}>
-              {typeFilter !== 'all' ? `Filtered by ${typeFilter}s` : ''} {searchQuery ? `with "${searchQuery}"` : ''}
+              {binItems.length === 0
+                ? 'Import into this folder, or move media here from its right-click menu.'
+                : (searchQuery ? `Search: "${searchQuery}"` : '')}
             </div>
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
-                setTypeFilter('all');
+                setActiveBin('all');
               }}
+              /* An empty folder had no filter to reset — the way out of it is
+                 the whole library, and the label should say so. */
               style={{
                 fontSize: 11,
                 padding: '4px 10px',
@@ -713,7 +695,7 @@ export function MediaPanel() {
                 cursor: 'pointer',
               }}
             >
-              Reset Filter
+              {binItems.length === 0 ? 'Show all media' : 'Reset filter'}
             </button>
           </div>
         ) : (
@@ -799,6 +781,7 @@ export function MediaPanel() {
                 onContextMenu={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  setMenuPos(null);
                   setMenu({ item, x: e.clientX, y: e.clientY });
                 }}
               >
@@ -914,19 +897,52 @@ export function MediaPanel() {
                     />
                   ) : (
                     <>
-                      <video
-                        src={absoluteUrl(item)}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        onMouseEnter={(e) => e.currentTarget.play().catch(() => {})}
-                        onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0; }}
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          objectFit: getMediaFit(item) === 'fill' ? 'fill' : getMediaFit(item) === 'cover' ? 'cover' : 'contain',
-                        }}
-                      />
+                      {/* A clip tile shows a poster until the pointer asks for
+                          the picture. Every clip used to mount its own player
+                          on mount, so a library of sixty clips kept sixty
+                          decoders and metadata fetches alive while the operator
+                          only ever looked at stills. One player follows the
+                          pointer; the rest are drawings. */}
+                      {hoveredMediaId === item.id ? (
+                        <video
+                          src={absoluteUrl(item)}
+                          muted
+                          playsInline
+                          autoPlay
+                          loop
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: getMediaFit(item) === 'fill' ? 'fill' : getMediaFit(item) === 'cover' ? 'cover' : 'contain',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden
+                          style={{
+                            position: 'absolute',
+                            inset: 0,
+                            background: '#0B0B0C',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <svg
+                            width="26"
+                            height="26"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="rgba(255,255,255,0.42)"
+                            strokeWidth={1.3}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <rect x={2} y={4} width={20} height={16} rx={2} />
+                            <path d="M10 9.2 16 12l-6 2.8Z" fill="rgba(255,255,255,0.42)" stroke="none" />
+                          </svg>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1023,14 +1039,24 @@ export function MediaPanel() {
         {menu && (
           <div
             role="menu"
+            ref={menuRef}
             onClick={(e) => e.stopPropagation()}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
             style={{
               position: 'fixed',
-              left: Math.min(menu.x, window.innerWidth - 240),
-              top: Math.min(menu.y, window.innerHeight - 340),
+              left: menuPos ? menuPos.left : menu.x,
+              top: menuPos ? menuPos.top : menu.y,
+              visibility: menuPos ? 'visible' : 'hidden',
               zIndex: 1000,
               width: 230,
+              /* The folder list makes this menu taller than the page on a
+                 loaded library, so it scrolls rather than running off — and
+                 the height it is clamped against is the height it actually
+                 has, not a guess: a 560px menu placed as if it were 340px ran
+                 off the bottom of the window, where the end of its list could
+                 not be scrolled to at all. */
+              maxHeight: menuPos ? menuPos.maxHeight : 'min(72vh, 560px)',
+              overflowY: 'auto',
               maxWidth: 250,
               padding: 5,
               background: 'var(--bsp-raised)',
@@ -1115,6 +1141,55 @@ export function MediaPanel() {
 
             <div style={{ height: 1, background: 'var(--border-primary)', margin: '4px 0' }} />
 
+            {/* Filing. An import lands in the open bin; this is how something
+                already in the library gets there. */}
+            <div style={{ padding: '4px 10px 2px', fontSize: 10, fontWeight: 700, color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Move to
+            </div>
+
+            {[{ id: null as string | null, name: 'Unfiled' }, ...folders].map((folder) => {
+              const isHere = (menu.item.folderId || null) === folder.id;
+              return (
+                <button
+                  key={folder.id ?? 'unfiled'}
+                  role="menuitem"
+                  onClick={() => {
+                    const item = menu.item;
+                    setMenu(null);
+                    void handleMoveToFolder(item, folder.id);
+                  }}
+                  style={{
+                    ...type.body,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '6px 10px',
+                    border: 'none',
+                    borderRadius: 'var(--radius-sm)',
+                    background: isHere ? 'var(--accent-dim, rgba(255, 85, 0, 0.12))' : 'transparent',
+                    color: isHere ? 'var(--accent, #FF5500)' : 'var(--text-primary)',
+                    fontWeight: isHere ? 600 : 400,
+                    cursor: 'pointer',
+                  }}
+                  onMouseEnter={(e) => { e.currentTarget.style.background = isHere ? 'var(--accent-dim, rgba(255, 85, 0, 0.18))' : 'var(--bg-hover)'; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = isHere ? 'var(--accent-dim, rgba(255, 85, 0, 0.12))' : 'transparent'; }}
+                >
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{folder.name}</span>
+                  {isHere && <span style={{ fontSize: 12, fontWeight: 700 }}>✓</span>}
+                </button>
+              );
+            })}
+
+            {folders.length === 0 && (
+              <div style={{ padding: '0 10px 6px', fontSize: 10, color: 'var(--text-mute)' }}>
+                No folders yet + adds one
+              </div>
+            )}
+
+            <div style={{ height: 1, background: 'var(--border-primary)', margin: '4px 0' }} />
+
             {/* Utility options */}
             {[
               { label: standbyMedia?.url === menu.item.url ? t('media.clearStandby') : t('media.setStandby'), run: () => handleToggleStandby(menu.item), disabled: menu.item.missing },
@@ -1167,6 +1242,7 @@ export function MediaPanel() {
             </div>
           </div>
         )}
+        </div>
       </div>
       </Block>
 

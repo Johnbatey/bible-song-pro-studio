@@ -107,6 +107,15 @@ export function cancelPptxImport(): void {
    the distant thumbnails never finished. Thumbnails are filled from an
    IntersectionObserver as they scroll into view instead. */
 
+/* Warming the deck at the speed the slides actually parse.
+
+   Each slide used to be handed to requestIdleCallback with a 140 ms timeout —
+   a deadline, not a promise of idle time. On a surface painting the deck grid
+   or a display, the callback often arrived late and the deck sat unparsed for
+   a third of a second between slides: 15-16 s to warm a deck that parses in
+   ~11 s. One slide per task with a `setTimeout(0)` between them is enough — the
+   parse is synchronous work on this thread, so the queue only owes paint,
+   clicks and IPC a turn, which a task boundary gives it. */
 export function startModifierBackgroundParsing(startIndex = 1): void {
   const token = ++state.modifierBackgroundParseToken;
   const queue = state.slides
@@ -124,18 +133,13 @@ export function startModifierBackgroundParsing(startIndex = 1): void {
       console.warn('Background slide parse failed', err);
     }
 
-    if (window.requestIdleCallback) {
-      window.requestIdleCallback(() => { runNext(); }, { timeout: 140 });
-    } else {
-      setTimeout(() => { runNext(); }, 20);
-    }
+    if (token !== state.modifierBackgroundParseToken) return;
+    setTimeout(() => { void runNext(); }, 0);
   };
 
-  if (window.requestIdleCallback) {
-    window.requestIdleCallback(() => { runNext(); }, { timeout: 120 });
-  } else {
-    setTimeout(() => { runNext(); }, 16);
-  }
+  /* After the open's own paint, so the deck card grid is on screen before the
+     first slide's parse takes the thread. */
+  setTimeout(() => { void runNext(); }, 0);
 }
 
 function byteLengthOf(buffer: ArrayBuffer | Blob | null): number {

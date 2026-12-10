@@ -25,7 +25,7 @@ const CANONICAL_BOOKS = [
   { number: 19, code: 'PSA', name: 'Psalms', aliases: ['psa', 'psalms', 'psalm', 'ps'] },
   { number: 20, code: 'PRO', name: 'Proverbs', aliases: ['pro', 'proverbs', 'prov', 'pr'] },
   { number: 21, code: 'ECC', name: 'Ecclesiastes', aliases: ['ecc', 'ecclesiastes', 'eccl', 'ec'] },
-  { number: 22, code: 'SNG', name: 'Song of Solomon', aliases: ['sng', 'song of solomon', 'song', 'so', 'canticles'] },
+  { number: 22, code: 'SNG', name: 'Song of Solomon', aliases: ['sng', 'song of solomon', 'song of songs', 'song', 'so', 'canticles'] },
   { number: 23, code: 'ISA', name: 'Isaiah', aliases: ['isa', 'isaiah', 'is'] },
   { number: 24, code: 'JER', name: 'Jeremiah', aliases: ['jer', 'jeremiah', 'jr'] },
   { number: 25, code: 'LAM', name: 'Lamentations', aliases: ['lam', 'lamentations', 'la'] },
@@ -110,12 +110,18 @@ function matchCanonicalBook(identifier = '') {
     const num = parseInt(str, 10);
     if (num >= 1 && num <= 66) return CANONICAL_BOOKS[num - 1];
   }
-  const clean = str.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const matchCode = CANONICAL_BOOKS.find((b) => b.code === clean || b.code === clean.slice(0, 3));
-  if (matchCode) return matchCode;
-
   const lower = str.toLowerCase().trim();
-  return CANONICAL_BOOKS.find((b) => b.name.toLowerCase() === lower || b.aliases.includes(lower));
+  /* A name answers first: 'JUDGES' shortened to three letters is 'JUD', the
+     code for Jude, which is how the book of Judges resolved to Jude. */
+  const named = CANONICAL_BOOKS.find((b) => b.name.toLowerCase() === lower || b.aliases.includes(lower));
+  if (named) return named;
+
+  /* What is left is an identifier a code can read: 'PSA23' and '1SA1' carry a
+     chapter number after the code, which is what lets three letters be a book
+     there and nowhere else. */
+  const clean = str.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return CANONICAL_BOOKS.find((b) => b.code === clean)
+    || (/^\d/.test(clean.slice(3)) ? CANONICAL_BOOKS.find((b) => b.code === clean.slice(0, 3)) : null);
 }
 
 const { BIBLE_BOOK_TRANSLATIONS } = require('./bible-translations.cjs');
@@ -173,9 +179,31 @@ function resolveLocalizedBookName(extractedName, bNumber, detectedLang) {
   return canonical ? canonical.name : `Book ${bNumber}`;
 }
 
+/* Two canonical books can resolve to the same label: about thirty language
+   tables repeat one name for a pair (1/2 Timothy, the Peters, the Johns) and
+   resolveLocalizedBookName prefers the table over the file. Writing both books
+   under that key merges them, so the second book's verses land in the first and
+   the book disappears from the translation. The second one keeps its English
+   name instead; the same book seen twice still merges, as files that split a
+   book over two elements rely on. */
+function uniqueBookName(bibleData, owners, wanted, number) {
+  const owner = owners.get(wanted);
+  if (owner === number) return wanted;
+  if (owner === undefined && !bibleData[wanted]) {
+    owners.set(wanted, number);
+    return wanted;
+  }
+  const canonical = CANONICAL_BOOKS[number - 1];
+  const english = canonical ? canonical.name : null;
+  const key = english && !bibleData[english] ? english : `${wanted} ${number}`;
+  owners.set(key, number);
+  return key;
+}
+
 function parseXmlBible(xmlText, fallbackId) {
   const bibleData = {};
   const localizedBookNames = [];
+  const bookOwners = new Map();
 
   const bibleTagMatch = xmlText.match(/<bible\b([^>]*)>/i) || xmlText.match(/<xmlbible\b([^>]*)>/i);
   const sysAttrs = bibleTagMatch ? parseXmlAttributes(bibleTagMatch[1] || '') : {};
@@ -209,8 +237,14 @@ function parseXmlBible(xmlText, fallbackId) {
       || CANONICAL_BOOKS[bookIndex - 1]
       || { name: `Book ${bookIndex}`, code: `B${bookIndex}` };
 
-    const localizedName = resolveLocalizedBookName(rawIdentifier, canonical.number || bookIndex, detectedLang);
-    localizedBookNames.push({ number: canonical.number || bookIndex, code: canonical.code || `B${bookIndex}`, name: localizedName });
+    const bookNumber = canonical.number || bookIndex;
+    const localizedName = uniqueBookName(
+      bibleData,
+      bookOwners,
+      resolveLocalizedBookName(rawIdentifier, bookNumber, detectedLang),
+      bookNumber
+    );
+    localizedBookNames.push({ number: bookNumber, code: canonical.code || `B${bookIndex}`, name: localizedName });
 
     if (!bibleData[localizedName]) bibleData[localizedName] = {};
 
@@ -253,6 +287,7 @@ function parseZefaniaXml(xmlText, fallbackId) {
 function parseOsisXml(xmlText, fallbackId) {
   const bibleData = {};
   const localizedBookNames = [];
+  const bookOwners = new Map();
 
   const titleMatch = xmlText.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const name = titleMatch ? stripTags(titleMatch[1]) : fallbackId;
@@ -270,9 +305,15 @@ function parseOsisXml(xmlText, fallbackId) {
 
     const titleInnerMatch = bookXml.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
     const rawTitle = titleInnerMatch ? stripTags(titleInnerMatch[1]) : canonical.name;
-    const localizedName = resolveLocalizedBookName(rawTitle, canonical.number || bookIndex, detectedLang);
+    const bookNumber = canonical.number || bookIndex;
+    const localizedName = uniqueBookName(
+      bibleData,
+      bookOwners,
+      resolveLocalizedBookName(rawTitle, bookNumber, detectedLang),
+      bookNumber
+    );
 
-    localizedBookNames.push({ number: canonical.number || bookIndex, code: canonical.code || `B${bookIndex}`, name: localizedName });
+    localizedBookNames.push({ number: bookNumber, code: canonical.code || `B${bookIndex}`, name: localizedName });
     if (!bibleData[localizedName]) bibleData[localizedName] = {};
 
     const chapterRegex = /<chapter\b([^>]*)>([\s\S]*?)(?:<\/chapter>|(?=<chapter\b))/gi;
@@ -304,6 +345,7 @@ function parseOsisXml(xmlText, fallbackId) {
 function parseOpenSongXml(xmlText, fallbackId) {
   const bibleData = {};
   const localizedBookNames = [];
+  const bookOwners = new Map();
 
   const name = fallbackId;
   const detectedLang = detectBibleLanguage(xmlText, fallbackId);
@@ -317,8 +359,14 @@ function parseOpenSongXml(xmlText, fallbackId) {
     const rawName = attrs.n || attrs.name || `Book ${bookIndex}`;
     const canonical = matchCanonicalBook(rawName) || CANONICAL_BOOKS[bookIndex - 1] || { name: rawName, code: `B${bookIndex}` };
 
-    const localizedName = resolveLocalizedBookName(rawName, canonical.number || bookIndex, detectedLang);
-    localizedBookNames.push({ number: canonical.number || bookIndex, code: canonical.code || `B${bookIndex}`, name: localizedName });
+    const bookNumber = canonical.number || bookIndex;
+    const localizedName = uniqueBookName(
+      bibleData,
+      bookOwners,
+      resolveLocalizedBookName(rawName, bookNumber, detectedLang),
+      bookNumber
+    );
+    localizedBookNames.push({ number: bookNumber, code: canonical.code || `B${bookIndex}`, name: localizedName });
 
     if (!bibleData[localizedName]) bibleData[localizedName] = {};
 
@@ -400,6 +448,7 @@ function parseUsfmText(usfmText, fallbackId) {
 function parseJsonBible(jsonObj, fallbackId) {
   const bibleData = {};
   const localizedBookNames = [];
+  const bookOwners = new Map();
   let bookIndex = 1;
   const detectedLang = detectBibleLanguage(JSON.stringify(jsonObj), fallbackId);
 
@@ -408,8 +457,14 @@ function parseJsonBible(jsonObj, fallbackId) {
   if (typeof root === 'object' && !Array.isArray(root)) {
     Object.keys(root).forEach((bName) => {
       const canonical = matchCanonicalBook(bName) || CANONICAL_BOOKS[bookIndex - 1] || { name: bName, code: `B${bookIndex}` };
-      const localizedName = resolveLocalizedBookName(bName, canonical.number || bookIndex, detectedLang);
-      localizedBookNames.push({ number: canonical.number || bookIndex, code: canonical.code || `B${bookIndex}`, name: localizedName });
+      const bookNumber = canonical.number || bookIndex;
+      const localizedName = uniqueBookName(
+        bibleData,
+        bookOwners,
+        resolveLocalizedBookName(bName, bookNumber, detectedLang),
+        bookNumber
+      );
+      localizedBookNames.push({ number: bookNumber, code: canonical.code || `B${bookIndex}`, name: localizedName });
 
       bibleData[localizedName] = {};
       const chaptersObj = root[bName];

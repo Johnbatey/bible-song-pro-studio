@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { useAppStore } from './stores/appStore';
+import splashTiming from '@shared/splash-timing.json';
 // Ahead of global.css so the .bsp-dock theme block can override dockview's own
 // variable defaults rather than fighting import order.
 import 'dockview/dist/styles/dockview.css';
@@ -179,16 +180,43 @@ function SplashOverlay() {
     const splashEl = document.getElementById('splash-screen');
     if (!splashEl) return;
 
-    // Smoothly fade out inline loading screen once React has mounted App
-    const timer = setTimeout(() => {
-      splashEl.style.opacity = '0';
+    /* This boot screen covers the console from its first paint until the
+       window it lives in is actually on screen — the main process says when —
+       because until then the operator is looking at the splash window. Fading
+       it on a timer of its own is what made the handover stumble: the veil was
+       gone before the window appeared, so maximizing it revealed the desk
+       mid-layout in one step. Now the veil leaves behind the splash, unseen,
+       and the splash dissolves onto the console after it. */
+    let gone = false;
+    const clear = (behindASplash: boolean) => {
+      if (gone) return;
+      gone = true;
       splashEl.style.pointerEvents = 'none';
-      setTimeout(() => {
+      if (behindASplash) {
+        /* An opaque splash is over this window at this instant, so the veil is
+           dropped outright: never seen, and its full-window fade would be one
+           more animation competing with the desk's first paint — measured at
+           111ms of dropped frames. */
         splashEl.remove();
-      }, 400);
-    }, 200);
+        return;
+      }
+      /* Nothing covering this window — a browser tab or a preview, where the
+         splash window does not exist — so it has to fade. */
+      splashEl.style.opacity = '0';
+      window.setTimeout(() => splashEl.remove(), 200);
+    };
 
-    return () => clearTimeout(timer);
+    const unsubscribe = window.BSP?.onBootHandOver?.(() => clear(true));
+    /* The ceiling, and it has to sit past the splash's own in main.cjs: the
+       console is legitimately revealed several seconds in now that the
+       hand-over waits for the splash to finish, and a veil that gave up early
+       would uncover the desk while the splash is still over it. */
+    const behind = window.setTimeout(() => clear(false), splashTiming.handOverCeilingMs);
+
+    return () => {
+      unsubscribe?.();
+      window.clearTimeout(behind);
+    };
   }, []);
 
   return null;

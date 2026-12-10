@@ -1,8 +1,11 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAppStore } from '../stores/appStore';
 import { AppleToggle } from './AppleToggle';
+import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './UpdatePrompt';
 import { RemoteQrCode } from './RemoteQrCode';
-import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
+import { CrewPairingDetails } from './CrewPairingDetails';
+import type { AppSettings, AppSettingsPatch, DisplayTarget, AudioInputDevice, LocalModelStatus, TranscriptionStatus, NdiStatus, SermonLanguage, BibleDisplayOptions, NdiOutputFeed, NdiContentFilter, NdiRenderMode, NdiFeedStatus } from '../types';
+import { useSpeechModels } from '../hooks/useSpeechModels';
 import { BackupSystem } from './settings/BackupSystem';
 import { createDefaultTheme } from '../utils/defaultTheme';
 import { useI18n } from '../../i18n/useI18n';
@@ -264,6 +267,14 @@ export function SettingsModal() {
   /* The output links are built by the main process (port, LAN address, this
      session's key) and arrive with the display status. */
   const outputStatus = useAppStore((s) => s.display.outputStatus);
+  const setOutputStatus = useAppStore((s) => s.setOutputStatus);
+  /* A phone is only allowed a microphone on a secure page, so the code and the
+     copy button hand over the https address when there is one. http stays the
+     fallback for a machine whose certificate could not be made. */
+  const phoneRemoteUrl = outputStatus.secureRemoteUrl || outputStatus.remoteUrl;
+  /* The other networks this laptop is on, so a phone that cannot reach the
+     first address is not left with a code that does nothing. */
+  const otherRemoteUrls = (outputStatus.remoteUrls || []).filter((url) => url !== phoneRemoteUrl).slice(0, 2);
 
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>(activeCategoryValue || 'scripture');
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -275,50 +286,58 @@ export function SettingsModal() {
   const [outputAudioDevices, setOutputAudioDevices] = useState<AudioInputDevice[]>([]);
   /** Devices are there but unnamed — Chromium withholds labels until access is granted. */
   const [micNamesHidden, setMicNamesHidden] = useState(false);
-  const [updateChecking, setUpdateChecking] = useState(false);
   const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
+  /* The banner runs the same flow. The downloaded file belongs to the main
+     process, so checking again here does not lose it. */
+  const update = useUpdateFlow();
 
   const handleManualUpdateCheck = async () => {
     if (!window.BSP?.updates?.check) return;
-    setUpdateChecking(true);
     setUpdateStatusText(null);
-    try {
-      const res = await window.BSP.updates.check();
-      if (res?.updateAvailable) {
-        setUpdateStatusText(t('settings.system.updateAvailable', { version: res.latestVersion || '' }));
-        if (res.releaseUrl && window.BSP?.openExternal) {
-          window.BSP.openExternal(res.releaseUrl);
-        }
-      } else {
-        setUpdateStatusText(t('settings.system.latestVersion'));
-      }
-    } catch {
+    const res = await update.check();
+    if (!res || !res.ok) {
       setUpdateStatusText(t('settings.system.updateServerError'));
-    } finally {
-      setUpdateChecking(false);
+      return;
     }
+    setUpdateStatusText(
+      res.updateAvailable
+        ? t('settings.system.updateAvailable', { version: res.latestVersion || '' })
+        : t('settings.system.latestVersion'),
+    );
   };
 
-  /* The on-device recogniser. `aiStatus` here is the ONNX engine's own slice of
-     the transcription service's status, which is the half this row is about —
-     the MLX path has no model choice to offer. */
+  /* The on-device recognisers, from whichever runtime runs them. `ai` is the
+     whole status so the list can hold both the transformer catalogue and
+     Parakeet, which is a second runtime with a 640 MB download of its own;
+     `aiStatus` is the transformer engine's slice. The list, the pick and the
+     download live in one hook, so this pane and the Live dock cannot offer
+     different engines. */
+  const speech = useSpeechModels();
+  const refreshSpeech = speech.refresh;
+  const [ai, setAi] = useState<TranscriptionStatus | null>(null);
   const [aiStatus, setAiStatus] = useState<LocalModelStatus | null>(null);
-  const [localBusy, setLocalBusy] = useState(false);
-  const localModels = aiStatus?.models || [];
-  const localModel = localModels.find((m) => m.key === aiStatus?.modelKey) || null;
+  const localModels = speech.models;
+  const selectedKey = speech.activeKey;
+  const localModel = localModels.find((m) => m.key === selectedKey) || null;
+  const localBusy = Boolean(speech.busyKey);
 
   const refreshAiStatus = useCallback(async () => {
     const status = await window.BSP?.ai?.status?.().catch(() => null);
+    if (status) setAi(status as TranscriptionStatus);
     if (status?.engines?.onnx) setAiStatus(status.engines.onnx as LocalModelStatus);
-  }, []);
+    await refreshSpeech();
+  }, [refreshSpeech]);
 
   useEffect(() => { refreshAiStatus(); }, [refreshAiStatus]);
 
   const selectLocalModel = useCallback(async (key: string) => {
-    await window.BSP?.ai?.setLocalModel?.(key).catch(() => null);
-    await saveSettings({ sttLocalModel: key });
-    await refreshAiStatus();
-  }, [refreshAiStatus]);
+    const model = localModels.find((entry) => entry.key === key);
+    if (!model) return;
+    const result = await speech.selectModel(model);
+    /* A Parakeet whose folder is gone is refused in words, and the select
+       stays on the engine that is really running. */
+    if (!result.ok) await refreshAiStatus();
+  }, [localModels, speech, refreshAiStatus]);
 
   const handleSelectSttEngine = async (nextEngine: 'deepgram' | 'local') => {
     await saveSettings({ sttEngine: nextEngine });
@@ -327,25 +346,23 @@ export function SettingsModal() {
     if (nextEngine === 'local') {
       const localModelKey = settings?.sttLocalModel || aiStatus?.modelKey || 'moonshine-base';
       await window.BSP?.ai?.setLocalModel?.(localModelKey).catch(() => {});
+      /* Back to the transformer catalogue unless the operator picks Parakeet
+         again: a stale 'parakeet' here would silently change what the
+         cloud/local buttons mean. */
+      await window.BSP?.ai?.setEngine?.(settings?.sttLocalEngine === 'parakeet' ? 'parakeet' : 'onnx').catch(() => {});
       await refreshAiStatus();
     }
   };
 
-  /* Warmup is the download: transformers.js fetches the weights the first time
-     the pipeline is built and reads them off disk every time after. Polling
-     while it runs is how the percentage gets out — the progress arrives on a
-     callback inside the main process, not as an IPC event. */
+  /* Warmup is the download for the transformer catalogue (transformers.js
+     fetches the weights the first time the pipeline is built); Parakeet is a
+     640 MB fetch of its own, asked about once. Both run through the hook, with
+     progress and a cancel. */
   const downloadLocalModel = useCallback(async () => {
-    setLocalBusy(true);
-    const poll = window.setInterval(refreshAiStatus, 700);
-    try {
-      await window.BSP?.ai?.warmup?.({ engine: 'onnx' }).catch(() => null);
-    } finally {
-      window.clearInterval(poll);
-      await refreshAiStatus();
-      setLocalBusy(false);
-    }
-  }, [refreshAiStatus]);
+    if (!localModel) return;
+    await speech.downloadModel(localModel);
+    await refreshAiStatus();
+  }, [localModel, speech, refreshAiStatus]);
 
   // Feedback form state
   const [feedbackType, setFeedbackType] = useState<'bug' | 'feature'>('bug');
@@ -374,6 +391,9 @@ export function SettingsModal() {
     },
   ]);
   const [ndiLoadingFeeds, setNdiLoadingFeeds] = useState<Record<string, boolean>>({});
+  /* Global to every feed, read from main because main is what applies it when it
+     transforms state for a feed window. */
+  const [ndiSuppressBranding, setNdiSuppressBranding] = useState(false);
 
   const refreshNdiStatus = useCallback(() => {
     window.BSP?.ndi?.status?.().then((st) => setNdiStatus(st)).catch(() => {});
@@ -381,11 +401,16 @@ export function SettingsModal() {
 
   useEffect(() => {
     window.BSP?.ndi?.getFeeds?.().then((res) => {
-      if (res?.ok && Array.isArray(res.feeds) && res.feeds.length > 0) {
-        setNdiFeeds(res.feeds);
-      }
+      if (!res?.ok) return;
+      if (Array.isArray(res.feeds) && res.feeds.length > 0) setNdiFeeds(res.feeds);
+      if (typeof res.suppressBranding === 'boolean') setNdiSuppressBranding(res.suppressBranding);
     }).catch(() => {});
   }, []);
+
+  const toggleNdiSuppressBranding = async (suppress: boolean) => {
+    setNdiSuppressBranding(suppress);
+    await window.BSP?.ndi?.setSuppressBranding?.(suppress).catch(() => {});
+  };
 
   useEffect(() => {
     refreshNdiStatus();
@@ -483,6 +508,25 @@ export function SettingsModal() {
     }
   }, [isSettingsOpen, refreshAiStatus]);
 
+  /* The phone link and its barcode are built by main from this machine's LAN
+   * address and the invite minted for it, which expires. They were read once
+   * when the window opened,
+   * so a laptop that joined Wi-Fi after launch — or whose lease moved it to a
+   * new address — kept showing one the phone could not open. Reading the
+   * status again on open, and while the panel is up, keeps the code honest. */
+  const refreshOutputStatus = useCallback(() => {
+    window.BSP?.display?.getStatus?.()
+      .then((status) => { if (status) setOutputStatus(status); })
+      .catch(() => {});
+  }, [setOutputStatus]);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    refreshOutputStatus();
+    const interval = setInterval(refreshOutputStatus, 4000);
+    return () => clearInterval(interval);
+  }, [isSettingsOpen, refreshOutputStatus]);
+
   /* Microphones, from the only place that knows about them.
    *
    * This asked the main process first and fell back to the renderer if that
@@ -507,11 +551,18 @@ export function SettingsModal() {
         }));
       setAudioDevices(inputs);
 
+      /* No invented ids. Chromium leaves `deviceId` blank until a capture
+         permission has been granted, and a synthesized "output-2" addresses
+         nothing: every consumer enumerates the real ids, so a saved
+         placeholder can never match one and the route either falls back
+         silently (Program) or the note is refused (chat). A device with no id
+         cannot be selected at all; Show names grants the permission that
+         fills the ids and labels in for both lists. */
       const outputs = (devices || [])
         .filter((device) => device.kind === 'audiooutput')
-        .filter((device) => device.deviceId !== 'default')
+        .filter((device) => device.deviceId && device.deviceId !== 'default')
         .map((device, index) => ({
-          deviceId: device.deviceId || `output-${index}`,
+          deviceId: device.deviceId,
           label: device.label || t('settings.audio.fallbackOutput', { n: index + 1 }),
         }));
       setOutputAudioDevices(outputs);
@@ -588,7 +639,6 @@ export function SettingsModal() {
         showVerseNumbers: patch.showVerseNumbers ?? current.showVerseNumbers,
         versionSwitchUpdatesOutput: patch.versionSwitchUpdatesOutput ?? current.versionSwitchUpdatesOutput,
         dualLayout: patch.dualLayout ?? current.dualLayout ?? 'vertical',
-        autoShrink: patch.autoShrink ?? current.autoShrink ?? true,
       },
     });
   }
@@ -757,7 +807,7 @@ export function SettingsModal() {
                   <div>
                     <div style={modalStyles.rowTitle}>{t('settings.system.updatesTitle')}</div>
                     <div style={modalStyles.rowSub}>
-                      {t('settings.system.appVersion', { version: appVersion || '3.4.0' })}{updateStatusText ? ` • ${updateStatusText}` : ''}
+                      {t('settings.system.appVersion', { version: appVersion || '3.5.2' })}{updateStatusText ? ` • ${updateStatusText}` : ''}
                     </div>
                   </div>
                   <button
@@ -772,11 +822,30 @@ export function SettingsModal() {
                       cursor: 'pointer',
                     }}
                     onClick={handleManualUpdateCheck}
-                    disabled={updateChecking}
+                    disabled={update.checking}
                   >
-                    {updateChecking ? t('settings.system.checking') : t('settings.system.checkUpdates')}
+                    {update.checking ? t('settings.system.checking') : t('settings.system.checkUpdates')}
                   </button>
                 </div>
+
+                {update.info?.updateAvailable && (
+                  <div style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    padding: '12px 14px',
+                    border: '1px solid var(--settings-line)',
+                    borderRadius: 8,
+                    background: 'var(--settings-card)',
+                  }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                      {t('update.notesTitle', { version: update.info.latestVersion || '' })}
+                    </div>
+                    <ReleaseNotes notes={update.info.releaseNotes} style={{ maxHeight: 170 }} />
+                    <UpdateProgress flow={update} />
+                    <UpdateActions flow={update} />
+                  </div>
+                )}
 
                 <div style={modalStyles.formRow}>
                   <div>
@@ -870,17 +939,6 @@ export function SettingsModal() {
 
                 <div style={modalStyles.formRow}>
                   <div>
-                    <div style={modalStyles.rowTitle}>{t('settings.bibleOpt.shrinkToFitTitle')}</div>
-                    <div style={modalStyles.rowSub}>{t('settings.bibleOpt.shrinkToFitSub')}</div>
-                  </div>
-                  <AppleToggle
-                    checked={activeTheme?.bibleOptions?.autoShrink !== false}
-                    onChange={(checked) => patchBibleOptions({ autoShrink: checked })}
-                  />
-                </div>
-
-                <div style={modalStyles.formRow}>
-                  <div>
                     <div style={modalStyles.rowTitle}>{t('settings.bibleOpt.dualLayoutTitle')}</div>
                     <div style={modalStyles.rowSub}>{t('settings.bibleOpt.dualLayoutSub')}</div>
                   </div>
@@ -954,40 +1012,79 @@ export function SettingsModal() {
                       </div>
                       <select
                         style={modalStyles.selectInput}
-                        value={localModel?.key || ''}
+                        value={selectedKey}
                         onChange={(e) => selectLocalModel(e.target.value)}
                         disabled={localBusy}
                       >
                         {localModels.map((model) => (
                           <option key={model.key} value={model.key}>
-                            {model.label} {model.approxSize ? `(~${model.approxSize})` : ''}
+                            {model.label} {model.approxSize ? ` (~${model.approxSize})` : ''}
+                            {model.licence ? ` · ${model.licence}` : ''}
                             {model.downloaded ? t('settings.audio.onThisComputer') : ''}
                           </option>
                         ))}
                       </select>
                     </div>
 
+                    {localModel && (
+                      <div style={{ ...modalStyles.rowSub, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        <span>{localModel.languages || 'English'}</span>
+                        <span>·</span>
+                        <span>{localModel.licence || 'MIT'}</span>
+                        {localModel.approxSize && (<><span>·</span><span>{localModel.approxSize}</span></>)}
+                        {localModel.sizeWarning && (
+                          <span style={{ color: 'var(--tally-warn, #d8a03a)' }}>
+                            Large download: it must finish before this model is used.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* A chosen engine that failed falls back to the default.
+                        Saying so here is the difference between "the mic is
+                        broken" and "the 640 MB model did not load". */}
+                    {ai?.lastFallback && (
+                      <div style={{ ...modalStyles.rowSub, color: 'var(--tally-fault)' }}>
+                        {ai.lastFallback.from === 'parakeet' ? 'Parakeet' : ai.lastFallback.from}
+                        {` could not run, so transcription fell back to ${aiStatus?.modelLabel || 'the default model'}: ${ai.lastFallback.reason}`}
+                      </div>
+                    )}
+
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <button
                         style={modalStyles.actionBtn}
                         onClick={downloadLocalModel}
-                        disabled={localBusy || aiStatus?.ready}
+                        disabled={localBusy || (localModel?.engine === 'parakeet'
+                          ? Boolean(ai?.engines?.parakeet?.ready)
+                          : Boolean(aiStatus?.ready))}
                       >
                         {localBusy
-                          ? aiStatus?.warmupState === 'downloading'
-                            ? t('settings.audio.downloading', {
-                                progress: aiStatus?.downloadProgress ?? 0,
-                                size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
-                              })
-                            : t('settings.audio.preparing')
-                          : aiStatus?.ready
-                          ? t('settings.audio.ready')
-                          : localModel?.downloaded
-                          ? t('settings.audio.loadModel')
-                          : t('settings.audio.downloadModel', {
-                              size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
-                            })}
+                          ? (speech.download.phase === 'unpacking'
+                              ? 'Unpacking the model…'
+                              : speech.download.phase === 'downloading'
+                                ? `Downloading ${speech.progressPct}%`
+                                : t('settings.audio.preparing'))
+                          : (localModel?.engine === 'parakeet'
+                              ? (ai?.engines?.parakeet?.ready
+                                  ? t('settings.audio.ready')
+                                  : localModel?.downloaded
+                                  ? t('settings.audio.loadModel')
+                                  : t('settings.audio.downloadModel', { size: ' (~640 MB)' }))
+                              : aiStatus?.ready
+                              ? t('settings.audio.ready')
+                              : localModel?.downloaded
+                              ? t('settings.audio.loadModel')
+                              : t('settings.audio.downloadModel', {
+                                  size: localModel?.approxSize ? ` (~${localModel.approxSize})` : '',
+                                }))}
                       </button>
+                      {/* 640 MB is long enough that a button that only says
+                          "downloading" is not enough: it can be stopped. */}
+                      {localBusy && localModel?.engine === 'parakeet' && (
+                        <button style={modalStyles.actionBtn} onClick={() => { void speech.cancelDownload(); }}>
+                          Cancel
+                        </button>
+                      )}
                       <span
                         title={aiStatus?.lastNotice || undefined}
                         style={{
@@ -995,11 +1092,21 @@ export function SettingsModal() {
                           color: aiStatus?.warmupState === 'error' ? 'var(--tally-fault)' : 'var(--text-dim)',
                         }}
                       >
-                        {aiStatus?.warmupState === 'error'
-                          ? aiStatus?.lastError || t('settings.audio.modelLoadError')
-                          : aiStatus?.ready
-                          ? `${t('settings.audio.modelReady')} · ${aiStatus.device.toUpperCase()}`
-                          : t('settings.audio.downloadSizeHint', { size: localModel?.approxSize || '~145 MB' })}
+                        {speech.notice
+                          ? speech.notice
+                          : localModel?.engine === 'parakeet'
+                            ? (ai?.engines?.parakeet?.lastError && !ai?.engines?.parakeet?.downloaded
+                                ? ai?.engines?.parakeet?.lastError
+                                : ai?.engines?.parakeet?.ready
+                                ? `Loaded: ${ai?.engines?.parakeet?.modelType || 'nemo_transducer'} from ${ai?.engines?.parakeet?.loadedFrom || ai?.engines?.parakeet?.modelDir || ''}`
+                                : `Needs ${localModel?.approxSize || '640 MB'} on disk. Downloaded once, then offline.`)
+                            : aiStatus?.warmupState === 'error'
+                              ? aiStatus?.lastError || t('settings.audio.modelLoadError')
+                              : aiStatus?.ready
+                              /* Which provider really runs, since CUDA is an
+                                 opt-in request and may have fallen back. */
+                              ? `${t('settings.audio.modelReady')} · ${String(aiStatus.device || 'cpu').toUpperCase()}`
+                              : t('settings.audio.downloadSizeHint', { size: localModel?.approxSize || '~145 MB' })}
                       </span>
                     </div>
                   </div>
@@ -1049,19 +1156,8 @@ export function SettingsModal() {
                   <AppleToggle checked={wordStudy} onChange={setWordStudy} />
                 </div>
 
-                {/* 4. Sync live scripture with Bible panel */}
-                <div style={modalStyles.formRow}>
-                  <div>
-                    <div style={modalStyles.rowTitle}>{t('settings.scripture.syncBibleTitle')}</div>
-                    <div style={modalStyles.rowSub}>{t('settings.scripture.syncBibleSub')}</div>
-                  </div>
-                  <AppleToggle
-                    checked={live.syncBibleOnDetection ?? true}
-                    onChange={(checked) => setLive({ syncBibleOnDetection: checked })}
-                  />
-                </div>
-
-                {/* 5. Auto project direct references */}
+                {/* 4. Auto project direct references (the Bible dock's own
+                    follow-detection switch lives in Live Scripture → Config) */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Auto project direct references</div>
@@ -1073,7 +1169,7 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {/* 6. Project quoted matches */}
+                {/* 5. Project quoted matches */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Project quoted matches</div>
@@ -1085,7 +1181,7 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {/* 7. Auto Version Switch */}
+                {/* 6. Auto Version Switch */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Auto Version Switch</div>
@@ -1097,7 +1193,7 @@ export function SettingsModal() {
                   />
                 </div>
 
-                {/* 8. Paraphrase & Semantic Matching */}
+                {/* 7. Paraphrase & Semantic Matching */}
                 <div style={modalStyles.formRow}>
                   <div>
                     <div style={modalStyles.rowTitle}>Paraphrase & Semantic Matching</div>
@@ -1323,8 +1419,11 @@ export function SettingsModal() {
                     <div style={modalStyles.rowTitle}>Browser &amp; Phone Output</div>
                     <div style={modalStyles.rowSub}>
                       Paste the browser link into OBS as a Browser Source, or scan the code to open the
-                      remote on a phone on the same network. Both carry a key for this session, so they
-                      change every time the app starts.
+                      remote on a phone on the same network. The code uses the secure (https) address,
+                      so answer the phone's certificate warning once and its microphone works. The
+                      browser link carries this launch's key, so it changes when the app restarts; the
+                      phone code carries a short-lived invite, which the phone trades for a credential
+                      of its own that survives a restart.
                     </div>
                   </div>
                   {outputStatus.browserUrl ? (
@@ -1343,21 +1442,60 @@ export function SettingsModal() {
                       The output server is not running, so there is no link to show. Check the port, then reopen Settings.
                     </div>
                   )}
-                  {outputStatus.remoteUrl && (
+                  {phoneRemoteUrl ? (
+                    <>
                     <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                      <RemoteQrCode url={outputStatus.remoteUrl} size={132} />
+                      <RemoteQrCode url={phoneRemoteUrl} size={132} />
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minWidth: 0 }}>
                         <input
                           type="text"
                           readOnly
-                          value={outputStatus.remoteUrl}
+                          value={phoneRemoteUrl}
                           onFocus={(e) => e.currentTarget.select()}
                           style={{ ...modalStyles.textInput, width: '100%' }}
                         />
                         <div>
-                          <SettingsCopyButton textToCopy={outputStatus.remoteUrl} label="Copy remote link" style={modalStyles.actionBtn} />
+                          <SettingsCopyButton textToCopy={phoneRemoteUrl} label="Copy remote link" style={modalStyles.actionBtn} />
                         </div>
+                        {!outputStatus.secureRemoteUrl && (
+                          <div style={modalStyles.rowSub}>
+                            The secure link a phone needs for voice notes could not be made on this machine
+                            {outputStatus.secureError ? `: ${outputStatus.secureError}` : ''}. Everything else works
+                            over this one.
+                          </div>
+                        )}
+                        {otherRemoteUrls.length > 0 && (
+                          <div style={modalStyles.rowSub}>
+                            This laptop is on more than one network. If the phone cannot open the code,
+                            use the address for the network it is on:
+                            {otherRemoteUrls.map((url) => (
+                              <div key={url} style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+                                <span
+                                  style={{
+                                    flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap', fontFamily: 'var(--mono, ui-monospace, monospace)',
+                                    fontSize: 11, color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {url}
+                                </span>
+                                <SettingsCopyButton textToCopy={url} label="Copy" style={modalStyles.actionBtn} />
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
+                    </div>
+                    {/* This code is the same expiring invite as the card's and
+                        the dock's, so it counts down and lists the phones it
+                        has paired — from the one component they all share. */}
+                    <CrewPairingDetails />
+                    </>
+                  ) : (
+                    <div style={modalStyles.rowSub}>
+                      {outputStatus.serverError
+                        ? 'The output server is not running, so there is no phone link to show.'
+                        : 'This laptop has no network address a phone could open — it is only on its own loopback address right now. Join the same Wi-Fi or wired network as the phone, then reopen Settings.'}
                     </div>
                   )}
                 </div>
@@ -1398,7 +1536,7 @@ export function SettingsModal() {
                     </div>
                     <div style={{ display: 'flex', gap: 8 }}>
                       <button
-                        style={{ ...modalStyles.actionBtn, background: 'rgba(59, 130, 246, 0.15)', borderColor: 'rgba(59, 130, 246, 0.35)', color: '#60a5fa' }}
+                        style={{ ...modalStyles.actionBtn, background: 'rgba(59, 130, 246, 0.15)', borderColor: 'rgba(59, 130, 246, 0.35)', color: 'var(--tally-link, #60a5fa)' }}
                         onClick={() => addNdiFeed('lower_third')}
                         title="Add a dedicated Lower Third stream specifically for OBS / vMix camera overlays"
                       >
@@ -1411,6 +1549,25 @@ export function SettingsModal() {
                         + Add Custom NDI Stream
                       </button>
                     </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                      padding: '10px 12px',
+                      background: 'rgba(56, 189, 248, 0.06)',
+                      border: '1px solid rgba(56, 189, 248, 0.22)',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={modalStyles.rowTitle}>{t('settings.output.ndiSuppressTitle')}</div>
+                      <div style={modalStyles.rowSub}>{t('settings.output.ndiSuppressSub')}</div>
+                    </div>
+                    <AppleToggle checked={ndiSuppressBranding} onChange={toggleNdiSuppressBranding} />
                   </div>
 
                   {ndiStatus?.available === false && (
@@ -1736,7 +1893,7 @@ export function SettingsModal() {
                   </select>
                 </div>
 
-                <div style={{ marginTop: 8, marginBottom: 20, padding: '12px 14px', background: 'rgba(255,255,255,0.03)', borderRadius: 6, border: '1px solid var(--settings-line)' }}>
+                <div style={{ marginTop: 8, marginBottom: 20, padding: '12px 14px', background: 'var(--settings-card)', borderRadius: 6, border: '1px solid var(--settings-line)' }}>
                   <div style={{ fontSize: 11, color: 'var(--text-dim)', marginBottom: 6, fontWeight: 600 }}>
                     {t('settings.language.typingFontTest')}
                   </div>
@@ -2384,8 +2541,9 @@ function SettingsCopyButton({ textToCopy, label, style }: { textToCopy: string; 
         display: "inline-flex",
         alignItems: "center",
         gap: 6,
-        color: copied ? "var(--tally-preview)" : undefined,
-        borderColor: copied ? "var(--tally-preview)" : undefined,
+        /* Undefined here would strip actionBtn's colour and border, leaving a
+           white label on the card. Only override once there is a copy state. */
+        ...(copied ? { color: "var(--tally-preview)", borderColor: "var(--tally-preview)" } : null),
         transition: "all 0.15s ease",
       }}
     >

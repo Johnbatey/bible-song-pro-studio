@@ -37,6 +37,8 @@ import type { SelectionState } from '../slide-engine/edit/geometry';
 import type { PresentationDeck, PresentationSlide, SlideElement, SlideBackground } from '../types';
 import { getCustomTemplates } from '../services/customTemplateStore';
 import { importSlideImage } from '../utils/import-slide-image';
+import { importSlideVideo } from '../utils/import-slide-video';
+import { measureImageSize, measureVideoSize, picturePlacement } from '../utils/slide-media-geometry';
 import { useI18n } from '../../i18n/useI18n';
 
 export function SlideEditorModal() {
@@ -419,26 +421,55 @@ export function SlideEditorModal() {
       handleSelectElement(newElement.id);
       setActiveTool('select');
     } else if (tool === 'image') {
+      /* One button, both kinds of media. A still and a clip both become layers
+         the operator can drag, resize and fit; a clip plays muted and looping
+         where it lands, so it needs no transport of its own. The slide's own
+         background is set from the Canvas Background section instead. */
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/*';
+      input.accept = 'image/*,video/*';
       input.onchange = async (e: any) => {
         const file = e.target?.files?.[0];
         if (!file) return;
+        if (file.type.startsWith('video/')) {
+          setImportStatus(`Importing ${file.name}…`);
+          /* A clip the library already holds is reused rather than refused —
+             see import-slide-video. */
+          const imported = await importSlideVideo(file);
+          if ('error' in imported) {
+            setImportStatus(imported.error);
+            return;
+          }
+          /* Placed at its own shape, fitted inside the slide, exactly like a
+             still, so a portrait clip is not stretched across the board. */
+          const natural = await measureVideoSize(imported.url);
+          const newVideo: SlideElement = {
+            id: `video-${Date.now()}`,
+            type: 'video',
+            content: imported.url,
+            ...picturePlacement(natural),
+            zIndex: (activeSlideElements.length) + 1,
+          };
+          handleUpdateSlideElements([...activeSlideElements, newVideo]);
+          handleSelectElement(newVideo.id);
+          setImportStatus(null);
+          return;
+        }
         setImportStatus(`Optimising ${file.name}…`);
         const imported = await importSlideImage(file);
         if ('error' in imported) {
           setImportStatus(imported.error);
           return;
         }
+        /* Placed at its own shape, fitted inside the slide. The old fixed
+           60x70 box was not the picture scaled — it was a different shape, so
+           a portrait arrived stretched and a wide still arrived cropped. */
+        const natural = await measureImageSize(imported.url);
         const newElement: SlideElement = {
           id: `image-${Date.now()}`,
           type: 'image',
           content: imported.url,
-          x: 20,
-          y: 15,
-          width: 60,
-          height: 70,
+          ...picturePlacement(natural),
           zIndex: (activeSlideElements.length) + 1,
         };
         handleUpdateSlideElements([...activeSlideElements, newElement]);
@@ -448,7 +479,7 @@ export function SlideEditorModal() {
       input.click();
       setActiveTool('select');
     }
-  }, [activeSlideElements, handleUpdateSlideElements, handleSelectElement]);
+  }, [activeSlideElements, handleUpdateSlideElements, handleSelectElement, handleUpdateSlide]);
 
   /* Keyboard shortcuts for slide editor (Undo/Redo, Cmd+D duplicate, Delete, Cmd+A select all, Arrow nudge, V/T/P/B/R/O/C/L/H tool selection) */
   useEffect(() => {
@@ -999,6 +1030,7 @@ export function SlideEditorModal() {
         elements={slideElementsFor(slide)}
         background={slide.background}
         width={width}
+        videoBackground="still"
       />
     );
   }, [slides]);

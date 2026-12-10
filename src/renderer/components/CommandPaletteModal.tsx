@@ -326,7 +326,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({ isOpen
               gap: 4,
               padding: '2px 6px',
               borderRadius: '4px',
-              backgroundColor: 'rgba(255, 255, 255, 0.08)',
+              backgroundColor: 'var(--bg-elevated)',
               color: 'var(--bsp-dim, #8A8580)',
               fontSize: '10px',
               fontWeight: 600,
@@ -440,7 +440,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({ isOpen
                           fontWeight: 600,
                           padding: '2px 6px',
                           borderRadius: '4px',
-                          backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                          backgroundColor: 'var(--bg-elevated)',
                           color: 'var(--bsp-dim, #8A8580)',
                         }}
                       >

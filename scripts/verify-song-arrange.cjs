@@ -535,14 +535,24 @@ check('arrangeText specifically is wired end to end', () => {
   assert.equal(typeof createSongImportService().arrangeText, 'function');
 });
 
-check('the persist version is untouched — bumping it without a migrate wipes the library', () => {
-  /* appStore defines no migrate function. Zustand, on a version mismatch with
-     no migrator, discards persisted state and falls back to initial — which
-     here means every operator's songs, themes, workspaces and verse history.
-     `arrangement` is optional precisely so no bump is needed. */
+check('the persist version and its migrate agree — a bump without one wipes the library', () => {
+  /* Zustand, on a version mismatch with no migrator, discards persisted state
+     and falls back to initial — which here means every operator's songs,
+     themes, workspaces and verse history. `arrangement` is optional precisely
+     so adding it needed no bump; v2 is a real change of a saved value (the old
+     default verse fade becomes a cut), and carries a migrate that does it.
+
+     Either half alone is a bug: a bump with no migrate empties profiles, and a
+     migrate under version 1 never runs. */
   const store = read('src/renderer/stores/appStore.ts');
-  assert.match(store, /version:\s*1\b/, 'persist version changed; an optional field must not require it');
-  assert.doesNotMatch(store, /\bmigrate\s*:/, 'a migrate function appeared — revisit whether version 1 is still right');
+  const version = /\bversion:\s*(\d+)\b/.exec(store);
+  assert.ok(version, 'appStore declares a persist version');
+  const hasMigrate = /\bmigrate\s*:/.test(store);
+  assert.equal(
+    Number(version[1]) > 1,
+    hasMigrate,
+    `persist version ${version[1]} and ${hasMigrate ? 'a' : 'no'} migrate disagree`,
+  );
 });
 
 (async () => {

@@ -21,6 +21,7 @@ import type { CSSProperties } from 'react';
 import { ProgramSurface, assetUrl, type ProgramSurfaceState } from '../renderer/components/display/ProgramSurface';
 import { StageZones, type StageMedia } from './StageZones';
 import type { StageState } from './stage-state';
+import { SHIPPED_FX_TYPE } from '../renderer/utils/fxDefaults';
 import './stage.css';
 
 export interface StageSurfaceProps {
@@ -108,7 +109,7 @@ export function StageSurface({
               ? {
                   ...program,
                   fxAnimation: {
-                    transitionType: 'cut',
+                    transitionType: SHIPPED_FX_TYPE,
                     duration: 0,
                     animateBackground: false,
                     stageDisplayFxEnabled: false,

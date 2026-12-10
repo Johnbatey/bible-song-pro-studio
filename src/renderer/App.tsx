@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from './stores/appStore';
 import { annotateTextWithStrongsSync, lookupStrongsEntry } from './services/lexicon-annotator';
-import { TitleBar } from './components/TitleBar';
+import { TitleBar, toggleLogoHold } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { DockHost } from './components/dock/DockHost';
 import { SettingsModal } from './components/SettingsModal';
@@ -12,10 +12,16 @@ import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { NoticeStack } from './components/NoticeStack';
 import { WorkspaceBridge } from './components/dock/WorkspaceBridge';
 import { StatusBar } from './components/StatusBar';
+import { CrewChatCard } from './components/CrewChatCard';
 import { ThemeTransitionOverlay } from './components/ThemeTransitionOverlay';
 import { useBroadcastSync } from './hooks/useBroadcastSync';
 import { useStageSync } from './hooks/useStageSync';
+import { useOutputNotices } from './hooks/useOutputNotices';
 import { useStoreSync } from './hooks/useStoreSync';
+import { useBibleSyncBridge } from './hooks/useBibleSyncBridge';
+import { useSongSyncBridge } from './hooks/useSongSyncBridge';
+import { useMessageSyncBridge } from './hooks/useMessageSyncBridge';
+import { refreshMediaLibrary } from './hooks/useMediaLibrary';
 /* Flattening for the browser display lives in its own module: it is pure, it
    is the only description of what that page shows, and a check can call it
    there without pulling the store and the component tree in behind it. */
@@ -81,6 +87,28 @@ export function App() {
       useAppStore.getState().setCurrentScene(scene);
     });
     return unsubscribe;
+  }, []);
+
+  /* A note or a file from the media team's phones. The inbox itself lives in
+     the Crew dock; this is the part an operator sees without opening it, and
+     a file the phone sent has to appear in the Media dock's list without a
+     remount. Nothing here projects — the message is a notification, and the
+     operator decides what to do with it. */
+  useEffect(() => {
+    const off = window.BSP?.crew?.onMessage?.((message) => {
+      const who = message.fromName || 'The crew';
+      useAppStore.getState().notify({
+        id: `crew-${message.id}`,
+        text: message.attachment
+          ? `${who} sent ${message.attachment.type === 'video' ? 'a video' : 'a photo'} — now in the Media dock`
+          : `${who}: ${(message.text || '').slice(0, 90)}`,
+        type: 'info',
+        duration: 5,
+        animation: 'slideDown',
+      });
+      if (message.attachment) void refreshMediaLibrary();
+    });
+    return off;
   }, []);
 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -194,20 +222,12 @@ export function App() {
         return;
       }
 
-      // 9. Logo / Standby Screen (Cmd+L / Ctrl+L)
+      // 9. Logo / Standby Hold (Cmd+L / Ctrl+L)
       if (isMod && !e.shiftKey && e.key.toLowerCase() === 'l') {
         if (isInput) return;
         e.preventDefault();
         e.stopPropagation();
-        useAppStore.getState().clearProgram();
-        const standbyMedia = useAppStore.getState().standbyMedia;
-        useAppStore.getState().notify({
-          id: `logo-${Date.now()}`,
-          text: standbyMedia ? 'Logo Standby Screen Active' : 'Standby Screen Active',
-          type: 'info',
-          duration: 3,
-          animation: 'slideDown',
-        });
+        toggleLogoHold();
         return;
       }
 
@@ -325,7 +345,13 @@ export function App() {
   useBroadcastSync();
   // Feeds the stage display's zones: current, next, song cue and messages.
   useStageSync();
+  // Tells the desk when a monitor unplug takes an output down, and when it returns.
+  useOutputNotices();
   useStoreSync();
+  // Carries dock moves asked for in a popped-out window into this one's panels.
+  useBibleSyncBridge();
+  useSongSyncBridge();
+  useMessageSyncBridge();
 
   useEffect(() => {
     if (!window.BSP?.display?.sendState) return;
@@ -345,6 +371,9 @@ export function App() {
         blackout: state.display.blackout,
         showStandbyBrand: state.showStandbyBrand,
         standbyMedia: state.standbyMedia,
+        /* The logo screen holds what is on air: display surfaces must paint the
+           logo instead of the scene, and NDI feeds must not carry it. */
+        logoActive: state.logoActive,
         transcription: state.transcription.text,
         /* Only a program transport travels: a clip cued in preview has not
            reached the audience, and seeking it must not move what is on air. */
@@ -375,6 +404,7 @@ export function App() {
         state.display.blackout !== prev.display.blackout ||
         state.showStandbyBrand !== prev.showStandbyBrand ||
         state.standbyMedia !== prev.standbyMedia ||
+        state.logoActive !== prev.logoActive ||
         state.transcription.text !== prev.transcription.text ||
         state.display.videoTransport !== prev.display.videoTransport ||
         // Opening the output window has to push current state at it, or the
@@ -397,6 +427,8 @@ export function App() {
         </div>
       </div>
       <StatusBar />
+      {/* The crew's line to the desk, from a button that is always there. */}
+      <CrewChatCard />
       <SettingsModal />
       <SlideEditorModal />
       <ThemeStudioModal />

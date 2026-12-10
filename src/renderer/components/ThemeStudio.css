@@ -886,14 +886,18 @@
 
 /* ── Canvas Bottom Bar / Footer ── */
 .studio-canvas-footer {
-  height: 64px;
+  /* The canvas narrows with the window while the switches keep their width, so
+     the bar takes a second row rather than letting the canvas clip the
+     controls at its edge. */
+  min-height: 64px;
   background: #141416;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 24px;
-  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 20px;
+  gap: 8px 12px;
   flex-shrink: 0;
   user-select: none;
 }
@@ -901,7 +905,9 @@
 .studio-footer-group {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px;
 }
 
 .studio-footer-label {
@@ -910,6 +916,17 @@
   color: #94a3b8;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Narrow windows: keep the whole bar on one row by dropping the captions.
+   After the short Spanish captions (Vista / Texto) the widest locale still
+   needs 680 px of content — a 1370 px window — so leave a little slack and
+   drop the captions at 1379 and below rather than let the bar wrap. */
+@media (max-width: 1379px) {
+  .studio-footer-label {
+    display: none;
+  }
 }
 
 .studio-footer-pill {
@@ -924,7 +941,7 @@
 
 .studio-footer-btn {
   height: 34px;
-  padding: 0 14px;
+  padding: 0 12px;
   font-size: 12.5px;
   font-weight: 500;
   border: none;
@@ -952,17 +969,15 @@
 }
 
 .studio-footer-link-btn {
+  width: 34px;
   height: 34px;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 500;
+  padding: 0;
   border-radius: 6px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   cursor: pointer;
   transition: all 0.15s ease;
-  white-space: nowrap;
   user-select: none;
 }
 
@@ -1296,6 +1311,52 @@ body.light-theme .studio-footer-btn:hover {
 body.light-theme .studio-footer-btn.active {
   background: var(--chrome-control-active, #E5E1DC);
   color: var(--text-primary, #171514);
+}
+
+/* The selected card, the LIVE tag, the linked-styles pill and the small icon
+   buttons each carry their own specificity or a dark-only green, so the block
+   above never reaches them. On paper that reads as white-on-white and mint. */
+[data-ui-theme="light"] .studio-theme-card.selected .studio-theme-card-title,
+body.light-theme .studio-theme-card.selected .studio-theme-card-title {
+  color: var(--text-primary, #171514);
+}
+
+/* The LIVE tag and the linked-styles pill are the same green chip. */
+[data-ui-theme="light"] .studio-active-tag,
+[data-ui-theme="light"] .studio-footer-link-btn.linked,
+body.light-theme .studio-active-tag,
+body.light-theme .studio-footer-link-btn.linked {
+  color: var(--tally-preview, #15803D);
+  background: rgba(21, 128, 61, 0.1);
+  border-color: rgba(21, 128, 61, 0.35);
+}
+
+[data-ui-theme="light"] .studio-active-dot,
+body.light-theme .studio-active-dot {
+  background: var(--tally-preview, #15803D);
+  box-shadow: none;
+}
+
+[data-ui-theme="light"] .studio-reset-btn,
+[data-ui-theme="light"] .studio-icon-btn,
+body.light-theme .studio-reset-btn,
+body.light-theme .studio-icon-btn {
+  color: var(--text-dim, #5E5854);
+}
+
+[data-ui-theme="light"] .studio-reset-btn:hover,
+[data-ui-theme="light"] .studio-icon-btn:hover,
+body.light-theme .studio-reset-btn:hover,
+body.light-theme .studio-icon-btn:hover {
+  background: rgba(12, 11, 11, 0.07);
+  color: var(--text-primary, #171514);
+}
+
+[data-ui-theme="light"] .studio-footer-link-btn.linked:hover,
+body.light-theme .studio-footer-link-btn.linked:hover {
+  color: #14532D;
+  background: rgba(21, 128, 61, 0.16);
+  border-color: rgba(21, 128, 61, 0.5);
 }
 
 [data-ui-theme="light"] .studio-gradient-box,

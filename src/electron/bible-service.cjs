@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { ALL_BOOKS } = require('./scripture-reference.cjs');
 const {
   CANONICAL_BOOKS,
@@ -125,6 +126,17 @@ function shortenBibleVersionName(name) {
   const withoutParenYear = trimmed.replace(/\s*\(\d{4}\)\s*/g, '').trim();
   if (/^[A-Z0-9]{2,6}$/.test(withoutParenYear)) return withoutParenYear;
 
+  /* Files in the wild name the version inside a longer title ("English KJV",
+     "Ewe 2014 ...", "Twi DC ..."), which the whole-name match cannot see, so the
+     initials fallback labelled every English import "EN" — three translations,
+     one button. A version named anywhere in the title, or the short all-caps
+     token these files use for it, is the label an operator recognizes. */
+  const titleWords = trimmed.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const knownVersion = titleWords.map((word) => BIBLE_VERSION_MAP[word.toLowerCase()]).find(Boolean);
+  if (knownVersion) return knownVersion;
+  const acronymToken = titleWords.find((word) => /^[A-Z][A-Z0-9]{1,5}$/.test(word));
+  if (acronymToken) return acronymToken;
+
   const splitWords = withoutParenYear
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
@@ -249,6 +261,67 @@ function getUserBibleDir() {
   return dir;
 }
 
+/* ── display labels ───────────────────────────────────────
+ * An operator can call a translation what the church calls it ("NLT — Pew
+ * Bible"). Only the label is stored: the id every saved scene and projected
+ * reference resolves through is what the text is filed under, so renaming can
+ * never orphan a verse. The file sits beside the bibles folder, never inside
+ * it — every .json in there is loaded as a translation. */
+
+function getVersionLabelPath() {
+  return path.join(path.dirname(getUserBibleDir()), 'bible-version-labels.json');
+}
+
+function getVersionLabels() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(getVersionLabelPath(), 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const labels = {};
+    Object.entries(parsed).forEach(([id, value]) => {
+      if (!value || typeof value !== 'object') return;
+      const name = typeof value.name === 'string' ? value.name.trim() : '';
+      const abbreviation = typeof value.abbreviation === 'string' ? value.abbreviation.trim() : '';
+      if (name || abbreviation) labels[id] = { name, abbreviation };
+    });
+    return labels;
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveVersionLabels(labels) {
+  const filePath = getVersionLabelPath();
+  const tmp = `${filePath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(labels, null, 2), 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+/* Empty fields mean "go back to what the file calls it", so clearing them is
+   the reset — there is no second verb to learn. */
+function updateVersionLabels({ versionId, name, abbreviation } = {}) {
+  const wanted = String(versionId || '').trim();
+  const meta = getAllVersionMeta().find((entry) => (
+    entry.id === wanted || entry.id.toLowerCase() === wanted.toLowerCase()
+  ));
+  if (!meta) return { ok: false, error: 'Translation not found' };
+
+  const cleanName = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const cleanAbbreviation = String(abbreviation ?? '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  const labels = getVersionLabels();
+  if (cleanName || cleanAbbreviation) {
+    labels[meta.id] = { name: cleanName, abbreviation: cleanAbbreviation };
+  } else {
+    delete labels[meta.id];
+  }
+
+  try {
+    saveVersionLabels(labels);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+  return { ok: true, versions: getVersions() };
+}
+
 function getAllVersionMeta() {
   runBookNumberRepairOnce();
   /* Copies, not the VERSION_META objects themselves: a user file that collides
@@ -265,18 +338,24 @@ function getAllVersionMeta() {
         const existing = metaList.find((m) => m.id.toLowerCase() === baseId.toLowerCase());
         if (!existing) {
           let metaName = baseId;
+          let metaAbbreviation = '';
+          let metaLanguage = '';
           const filePath = path.join(userDir, file);
           try {
             if (file.endsWith('.json')) {
               const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
               if (parsed && parsed.name) metaName = parsed.name;
+              /* An EasyWorship import knows its own abbreviation and language;
+                 without them a Thai or Chinese name shortens to gibberish. */
+              if (parsed && parsed.abbreviation) metaAbbreviation = String(parsed.abbreviation).trim();
+              if (parsed && parsed.language) metaLanguage = String(parsed.language).trim();
             }
           } catch (_) {}
           metaList.push({
             id: baseId,
             name: metaName,
-            abbreviation: shortenBibleVersionName(metaName || baseId),
-            language: 'en',
+            abbreviation: metaAbbreviation || shortenBibleVersionName(metaName || baseId),
+            language: metaLanguage || 'en',
             file,
             type: file.endsWith('.xml') ? 'xml' : 'json',
             isUser: true,
@@ -293,6 +372,19 @@ function getAllVersionMeta() {
       });
     } catch (_) {}
   }
+
+  /* The operator's wording is a label and only a label: the id the text is
+     filed under never changes, and clearing the fields is the way back to the
+     file's own name. Applied last so every reader of this list — the desk, the
+     phone remote, the stage — shows the same wording. */
+  const labels = getVersionLabels();
+  metaList.forEach((meta) => {
+    const label = labels[meta.id];
+    if (!label) return;
+    if (label.name) meta.name = label.name;
+    if (label.abbreviation) meta.abbreviation = label.abbreviation;
+    meta.isRenamed = Boolean(label.name || label.abbreviation);
+  });
   return metaList;
 }
 
@@ -350,38 +442,42 @@ function runBookNumberRepairOnce() {
 
 function loadVersion(meta) {
   const filePath = meta.userPath || path.join(getBibleDir(), meta.file);
-  if (!fs.existsSync(filePath)) return {};
-  if (meta.type === 'xml') return parseKjvXml(fs.readFileSync(filePath, 'utf8'));
+  if (!fs.existsSync(filePath)) return { books: {}, localizedBookNames: [] };
+  if (meta.type === 'xml') return { books: parseKjvXml(fs.readFileSync(filePath, 'utf8')), localizedBookNames: [] };
   try {
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     const books = (parsed && parsed.books && typeof parsed.books === 'object') ? parsed.books : parsed;
-    if (parsed && Array.isArray(parsed.localizedBookNames)) {
-      meta.localizedBookNames = parsed.localizedBookNames;
-      parsed.localizedBookNames.forEach((b) => {
-        if (b.name) {
-          const canonical = matchCanonicalBook(b.code || b.name || String(b.number));
-          if (canonical) {
-            addBookAlias(b.name, canonical.name);
-            addBookAlias(canonical.name, b.name);
-            addBookAlias(canonical.code, b.name);
-          }
+    const localizedBookNames = (parsed && Array.isArray(parsed.localizedBookNames)) ? parsed.localizedBookNames : [];
+    localizedBookNames.forEach((b) => {
+      if (b.name) {
+        const canonical = matchCanonicalBook(b.code || b.name || String(b.number));
+        if (canonical) {
+          addBookAlias(b.name, canonical.name);
+          addBookAlias(canonical.name, b.name);
+          addBookAlias(canonical.code, b.name);
         }
-      });
-    }
-    return books;
+      }
+    });
+    return { books, localizedBookNames };
   } catch (_) {
-    return {};
+    return { books: {}, localizedBookNames: [] };
   }
 }
 
 function getData() {
   if (cache) return cache;
   const versions = {};
-  const allMeta = getAllVersionMeta();
-  allMeta.forEach((meta) => {
-    versions[meta.id] = loadVersion(meta);
+  const localizedBookNames = {};
+  getAllVersionMeta().forEach((meta) => {
+    const { books, localizedBookNames: ownNames } = loadVersion(meta);
+    versions[meta.id] = books;
+    /* Kept beside the loaded text, not on the meta object: meta is a fresh copy
+       on every listing, and without the library's own book spellings a lookup
+       falls back to book order — how 'Psalms 23' came back as Nehemiah 23 from
+       an imported library. */
+    if (ownNames.length) localizedBookNames[meta.id] = ownNames;
   });
-  cache = { versions };
+  cache = { versions, localizedBookNames };
   return cache;
 }
 
@@ -445,6 +541,198 @@ function bookNameForNumber(value) {
   return canonical ? canonical.name : '';
 }
 
+/* ── EasyWorship bibles ───────────────────────────────────
+ * EasyWorship keeps a translation in a "Bible plugin": since EasyWorship 6 an
+ * SQLite file with a header row, a books row and a zlib stream per book. Each
+ * verse owns an 8-byte record in books.verse_info: the position of the verse in
+ * the decompressed stream (bits 10 and up) above its length, then the verse,
+ * chapter, book and translation numbers multiplied by 4, 4, 4 and 2. Positions
+ * count characters, not bytes, so the stream is decoded to a string before it is
+ * sliced. A 19-bit position is more than any stream needs, and the bits above it
+ * carry noise in some plugins. */
+const EWB_STREAM_PREFIX = 2;
+const EWB_POSITION_MASK = 0x7ffff;
+
+/** The next chapter after `previous` that the record's chapter byte can mean. */
+function ewbNextChapter(chapterLow, previous) {
+  let packed = chapterLow + 256 * Math.floor((previous * 4) / 256);
+  while (packed <= previous * 4) packed += 256;
+  const chapter = packed >>> 2;
+  /* A plugin that drops a whole chapter must not push every later verse into
+     the wrong one: a jump of more than a few is a bad byte, not a gap. */
+  return chapter > previous + 5 ? previous + 1 : chapter;
+}
+
+function ewbChapterText(verseInfo, streamText) {
+  const records = [];
+  for (let at = 0; at + 8 <= verseInfo.length; at += 8) {
+    const packed = (verseInfo[at] | (verseInfo[at + 1] << 8)
+      | (verseInfo[at + 2] << 16) | (verseInfo[at + 3] << 24)) >>> 0;
+    const versePacked = verseInfo[at + 4] + ((verseInfo[at + 5] & 0x03) << 8);
+    records.push({
+      start: ((packed >>> 10) & EWB_POSITION_MASK) + EWB_STREAM_PREFIX,
+      verse: versePacked >>> 2,
+      chapterLow: (verseInfo[at + 5] - (versePacked >>> 8)) & 0xff,
+    });
+  }
+
+  const chapters = {};
+  let chapter = 0;
+  let chapterLow = -1;
+  records.forEach((record, index) => {
+    if (!chapter || record.chapterLow !== chapterLow) {
+      chapter = chapter ? ewbNextChapter(record.chapterLow, chapter) : Math.max(1, record.chapterLow >>> 2);
+      chapterLow = record.chapterLow;
+    }
+    /* The next verse's position ends this one, and the last runs to the end of
+       the stream. The record's own length is no help: EasyWorship lets it
+       overflow into the position bits on verses longer than 1023 characters. */
+    const end = index + 1 < records.length ? records[index + 1].start : streamText.length;
+    const text = streamText.slice(record.start, Math.max(record.start, end)).replace(/\s+/g, ' ').trim();
+    if (!text) return;
+    if (!chapters[chapter]) chapters[chapter] = {};
+    chapters[chapter][String(Math.max(1, record.verse))] = text;
+  });
+  return chapters;
+}
+
+function parseEasyWorshipTables(db, fallbackName) {
+  const header = sqliteRows(db, 'SELECT * FROM header LIMIT 1')[0] || {};
+  const streams = new Map();
+  sqliteRows(db, 'SELECT rowid, stream FROM streams').forEach((row) => {
+    streams.set(Number(row.rowid), row.stream);
+  });
+
+  const bibleData = {};
+  const localizedBookNames = [];
+  const bookRows = sqliteRows(db, 'SELECT rowid, name, alt_name, verse_info FROM books ORDER BY rowid');
+  bookRows.forEach((row) => {
+    const bookRowId = Number(row.rowid);
+    const verseInfo = row.verse_info;
+    const stream = streams.get(bookRowId);
+    if (!verseInfo || !stream) return;
+
+    const rawName = String(row.name || '').trim();
+    /* alt_name holds the English name of a localized plugin, which is what
+       places the book in the canon when the name itself is Thai or Serbian. */
+    const canonical = matchCanonicalBook(String(row.alt_name || ''))
+      || matchCanonicalBook(rawName)
+      || (bookRowId >= 1 && bookRowId <= CANONICAL_BOOKS.length ? CANONICAL_BOOKS[bookRowId - 1] : null);
+    const bookName = rawName || (canonical ? canonical.name : `Book ${bookRowId}`);
+
+    let chapters = {};
+    try {
+      chapters = ewbChapterText(verseInfo, zlib.inflateSync(Buffer.from(stream)).toString('utf8'));
+    } catch (_) {
+      return; /* a stream this engine cannot inflate is not a reason to fail the import */
+    }
+    if (!Object.keys(chapters).length) return;
+
+    /* The bilingual view pairs on the canonical number, so a localized name has
+       to be recorded with it or the pairing falls back to book order. */
+    if (canonical && fold(bookName) !== fold(canonical.name)) {
+      localizedBookNames.push({ number: canonical.number, code: canonical.code, name: bookName });
+    }
+    bibleData[bookName] = chapters;
+  });
+
+  return {
+    format: 'easyworship',
+    name: String(header.name || '').trim() || fallbackName,
+    abbreviation: String(header.abbrev_name || '').trim(),
+    language: String(header.lang_code || '').trim().toLowerCase(),
+    bibleData,
+    localizedBookNames,
+  };
+}
+
+/* A BibleShow library is a Microsoft Access database (.bib): the translation's
+   details in Info, its books in Structure and one row per verse in Bible. The
+   Access container is unpacked by mdb-reader below; what the rows mean is kept
+   apart so it can be exercised without an Access file to hand. */
+function bibleShowData({ info, structure, verses }, fallbackName) {
+  const bookByPosition = new Map();
+  const localizedBookNames = [];
+  (structure || []).forEach((row) => {
+    const position = Number(row.BibPosition);
+    const name = String(row.DisplayTitle || row.ListTitle || row.FullTitle || '').trim();
+    if (!Number.isFinite(position) || !name) return;
+    bookByPosition.set(position, name);
+    /* The bilingual view pairs on the canonical number, so a book the library
+       spells its own way (Mose I for Genesis) has to be recorded with it. The
+       position is BibleShow's own book number; the name is only used when the
+       place is outside the canon, since a short local name can mean another
+       book here (Dangme 'La' is Psalms, not Lamentations). */
+    const canonical = CANONICAL_BOOKS[position - 1] || matchCanonicalBook(name) || null;
+    if (canonical && fold(name) !== fold(canonical.name)) {
+      localizedBookNames.push({ number: canonical.number, code: canonical.code, name });
+    }
+  });
+
+  const bibleData = {};
+  (verses || []).forEach((row) => {
+    const book = bookByPosition.get(Number(row.Book));
+    const chapter = String(row.Chapter ?? '').trim();
+    const verse = String(row.Verse ?? '').trim();
+    const text = bibleShowVerseText(row.Scripture);
+    if (!book || !chapter || !verse || !text) return;
+    if (!bibleData[book]) bibleData[book] = {};
+    if (!bibleData[book][chapter]) bibleData[book][chapter] = {};
+    bibleData[book][chapter][verse] = text;
+  });
+
+  return {
+    format: 'bibleshow',
+    name: String((info || {}).BibleFullName || '').trim() || fallbackName,
+    abbreviation: String((info || {}).BibleShortName || '').trim(),
+    language: String((info || {}).Language || '').trim().toLowerCase(),
+    bibleData,
+    localizedBookNames,
+  };
+}
+
+/* The verses carry inline markup — <i> emphasis, <br> and <p> line ends, <span>
+   spacing — and entities. Only the words belong on screen. */
+function bibleShowVerseText(value) {
+  return String(value ?? '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?(?:p|div)\b[^>]*>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&(?:apos|#0?39);/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isAccessDatabase(buffer) {
+  return Boolean(buffer) && buffer.length >= 19
+    && buffer.subarray(4, 19).toString('latin1') === 'Standard Jet DB';
+}
+
+async function parseBibleShowBible(buffer, fallbackName) {
+  /* mdb-reader is published as an ES module and Electron cannot require() one,
+     so it is loaded the way it is meant to be. */
+  const { default: MDBReader } = await import('mdb-reader');
+  const db = new MDBReader(buffer);
+  const tables = db.getTableNames();
+  /* An Access file that is not a BibleShow library has no verse table to read. */
+  if (!['Bible', 'Structure', 'Info'].every((table) => tables.includes(table))) return null;
+  const info = {};
+  db.getTable('Info').getData().forEach((row) => {
+    const key = String(row.Parameter || '').trim();
+    if (key) info[key] = row.Value;
+  });
+  return bibleShowData({
+    info,
+    structure: db.getTable('Structure').getData(),
+    verses: db.getTable('Bible').getData(),
+  }, fallbackName);
+}
+
 async function parseSqliteBibleFile(buffer, fallbackName) {
   const SQL = await loadSqlEngine();
   const db = new SQL.Database(buffer);
@@ -452,6 +740,11 @@ async function parseSqliteBibleFile(buffer, fallbackName) {
     const tables = sqliteRows(db, "SELECT name FROM sqlite_master WHERE type='table'")
       .map((row) => String(row.name || ''))
       .filter(Boolean);
+    /* EasyWorship's own plugin tables are not a verse table, so they are read
+       by their own reader before the generic one looks and gives up. */
+    if (['header', 'books', 'streams'].every((table) => tables.includes(table))) {
+      return parseEasyWorshipTables(db, fallbackName);
+    }
     const verseTable = tables.find((table) => {
       const cols = sqliteColumns(db, table);
       return cols.includes('chapter') && cols.includes('verse')
@@ -525,16 +818,45 @@ async function importBibleFile({ filePath, overwrite = false }) {
   const ext = path.extname(filePath).toLowerCase();
   let baseId = path.basename(filePath, ext).replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase() || 'CUSTOM';
   let versionName = baseId;
+  let abbreviation = '';
+  let language = '';
+  /* Set when the file names its own translation, which is what lets it share a
+     name with a bundled one instead of being refused. */
+  let selfNamedSuffix = '';
   let booksData = {};
   let localizedBookNames = [];
 
   try {
     const buffer = fs.readFileSync(filePath);
-    if (isSqliteDatabase(buffer)) {
-      const res = await parseSqliteBibleFile(buffer, baseId);
+    if (isAccessDatabase(buffer)) {
+      const res = await parseBibleShowBible(buffer, baseId);
+      if (!res) {
+        return {
+          ok: false,
+          error: 'That Access database is not a BibleShow library: it has no Bible, Structure and Info tables. Export it as XML or JSON and import it again.',
+        };
+      }
       versionName = res.name || baseId;
+      abbreviation = res.abbreviation || '';
+      language = res.language || '';
+      selfNamedSuffix = '_BIB';
       booksData = res.bibleData;
       localizedBookNames = res.localizedBookNames;
+    } else if (isSqliteDatabase(buffer)) {
+      const res = await parseSqliteBibleFile(buffer, baseId);
+      versionName = res.name || baseId;
+      abbreviation = res.abbreviation || '';
+      language = res.language || '';
+      if (res.format === 'easyworship') selfNamedSuffix = '_EWB';
+      booksData = res.bibleData;
+      localizedBookNames = res.localizedBookNames;
+    } else if (ext === '.ewb') {
+      /* EasyWorship 2009 and the paid plugins keep scripture in a closed binary
+         container; only the SQLite plugins the newer versions save can be read. */
+      return {
+        ok: false,
+        error: 'That .ewb file is in the old EasyWorship Bible format, which cannot be read. EasyWorship 6 and later save the .ewb this app imports, and XML, USFM and JSON Bibles work too.',
+      };
     } else if (ext === '.db' || ext === '.sqlite' || ext === '.sqlite3') {
       /* The picker offers these extensions, so a database that is not SQLite has
          to say so rather than be handed to a JSON parser. */
@@ -572,13 +894,24 @@ async function importBibleFile({ filePath, overwrite = false }) {
      saw (the bundled KJV wins), leaving a file the operator could not use or
      delete. Refuse it and say what to do instead. */
   const idCollision = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase());
-  if (idCollision && !idCollision.isUser) {
-    return {
-      ok: false,
-      error: `"${idCollision.name}" is a built-in translation, so a file cannot be added under the id ${baseId}. Save it as ${baseId}_Custom (or any other name) and import it again.`,
-    };
+  const collidedWithBundled = Boolean(idCollision && !idCollision.isUser);
+  if (collidedWithBundled) {
+    if (!selfNamedSuffix) {
+      return {
+        ok: false,
+        error: `"${idCollision.name}" is a built-in translation, so a file cannot be added under the id ${baseId}. Save it as ${baseId}_Custom (or any other name) and import it again.`,
+      };
+    }
+    /* A BibleShow library and an EasyWorship plugin are named after their
+       translation, so the likeliest file to import is the one whose id the
+       bundled text already owns. Both can be kept, under a suffixed id,
+       instead of refusing the file. */
+    baseId = `${baseId}${selfNamedSuffix}`;
   }
-  const existing = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase() || m.name.toLowerCase() === versionName.toLowerCase());
+  const existing = allMeta.find((m) => m.id.toLowerCase() === baseId.toLowerCase()
+    /* A suffixed plugin shares its name with the bundled translation, so
+       matching on that name would point at the wrong version. */
+    || (!collidedWithBundled && m.name.toLowerCase() === versionName.toLowerCase()));
 
   if (existing && !overwrite) {
     return {
@@ -592,7 +925,7 @@ async function importBibleFile({ filePath, overwrite = false }) {
 
   const userDir = getUserBibleDir();
   const targetPath = path.join(userDir, `${baseId}.json`);
-  const abbr = shortenBibleVersionName(versionName || baseId);
+  const abbr = abbreviation || shortenBibleVersionName(versionName || baseId);
   const payload = {
     id: baseId,
     name: versionName,
@@ -600,6 +933,7 @@ async function importBibleFile({ filePath, overwrite = false }) {
     books: booksData,
     localizedBookNames,
   };
+  if (language) payload.language = language;
 
   fs.writeFileSync(targetPath, JSON.stringify(payload, null, 2), 'utf8');
   cache = null;
@@ -613,10 +947,30 @@ async function importBibleFile({ filePath, overwrite = false }) {
   };
 }
 
+/* The name a version uses for a canonical book. Its own localized spelling
+   wins, then any name that still means the book ('Psalm' for Psalms, 'Song of
+   Songs' for Song of Solomon), because a library lists its books in its own
+   order, so the book standing in a canonical place is often another book. Only
+   a language no table knows falls back to that place, and never to an entry
+   that is plainly another book. */
+function versionBookFor(books, canonical, localizedBookNames) {
+  const loc = (localizedBookNames || []).find((b) => b.number === canonical.number || b.code === canonical.code);
+  if (loc && books.includes(loc.name)) return loc.name;
+  const named = books.find((book) => {
+    const asBook = matchCanonicalBook(book);
+    return Boolean(asBook) && asBook.number === canonical.number;
+  });
+  if (named) return named;
+  const positional = books[canonical.number - 1];
+  return positional && !matchCanonicalBook(positional) ? positional : null;
+}
+
 function normalizeBookName(input, versionId = 'KJV') {
   const raw = String(input || '').trim();
   if (!raw) return '';
-  const bible = getData().versions[versionId] || getData().versions.KJV || {};
+  const data = getData();
+  const bible = data.versions[versionId] || data.versions.KJV || {};
+  const localizedBookNames = data.localizedBookNames[versionId] || [];
   const books = Object.keys(bible);
   const rawKey = fold(raw);
   const compactRaw = rawKey.replace(/\s+/g, '');
@@ -626,22 +980,21 @@ function normalizeBookName(input, versionId = 'KJV') {
 
   const canonical = matchCanonicalBook(raw);
   if (canonical) {
-    const meta = getAllVersionMeta().find((m) => m.id === versionId);
-    if (meta && Array.isArray(meta.localizedBookNames)) {
-      const loc = meta.localizedBookNames.find((b) => b.number === canonical.number || b.code === canonical.code);
-      if (loc && books.includes(loc.name)) return loc.name;
-    }
-    if (books[canonical.number - 1]) return books[canonical.number - 1];
+    const book = versionBookFor(books, canonical, localizedBookNames);
+    if (book) return book;
   }
 
+  /* Ordinal-word spellings ('First Corinthians', 'I John', 'revelations') are
+     not in the canon table, so they arrive here as an English book name to look
+     up again, in the spelling this translation gives it. */
   const aliased = BOOK_ALIASES.get(rawKey) || BOOK_ALIASES.get(compactRaw);
-  if (aliased) {
-    const aliasExact = books.find((book) => fold(book) === fold(aliased));
-    if (aliasExact) return aliasExact;
+  const aliasCanonical = aliased && matchCanonicalBook(aliased);
+  if (aliasCanonical) {
+    const book = versionBookFor(books, aliasCanonical, localizedBookNames);
+    if (book) return book;
   }
 
-  return books.find((book) => fold(book) === rawKey)
-    || books.find((book) => fold(book).startsWith(rawKey))
+  return books.find((book) => fold(book).startsWith(rawKey))
     || books.find((book) => fold(book).replace(/\s+/g, '').startsWith(compactRaw))
     || books.find((book) => rawKey.startsWith(fold(book)))
     || raw;
@@ -649,6 +1002,10 @@ function normalizeBookName(input, versionId = 'KJV') {
 
 function normalizeReferenceQuery(query) {
   let raw = String(query || '').replace(/\s+/g, ' ').trim();
+  /* A dot or comma between two numbers is the chapter and verse an operator
+     copies from a printed Bible ('John 3.16', 'John 3,16'). A book keeps its
+     own dot — '1. Samuel' — so only a digit on both sides counts. */
+  raw = raw.replace(/(\d)\s*[.,]\s*(\d)/g, '$1:$2');
   raw = raw.replace(/^([1-3])(?=\p{L})/u, '$1 ');
   raw = raw.replace(/^(.+?\s+\d+)\s+(\d+(?:\s*[-–]\s*\d+)?)$/u, '$1:$2');
   raw = raw.replace(/\b(chapters?|chap|ch)\s+(\d+)\b/gi, '$2');
@@ -661,15 +1018,41 @@ function normalizeSearchText(value) {
   return fold(value);
 }
 
+/* A reference is a book, a chapter, optionally a verse and the verse that ends
+   it, and optionally a second chapter when the passage runs past the chapter
+   break: 'Book C', 'Book C:V', 'Book C-C', 'Book C:V-V', 'Book C:V-C:V'. */
+const REFERENCE_PATTERN = /^(.+?)\s+(\d+)(?::(\d*))?(?:-(\d+)(?::(\d*))?)?$/u;
+
 function parseReference(query, versionId = 'KJV') {
-  const raw = normalizeReferenceQuery(query);
-  const match = raw.match(/^(.+?)\s+(\d+)(?::(\d+)(?:\s*[-–]\s*(\d+))?)?$/);
-  if (!match) return null;
+  const [, bookPart, chapterPart, versePart, tailPart, tailVersePart] =
+    normalizeReferenceQuery(query).match(REFERENCE_PATTERN) || [];
+  if (!chapterPart) return null;
+  const chapter = Number(chapterPart);
+  /* 'John 3:' names a chapter and no verse, so it reads like 'John 3'. */
+  const verseGiven = Boolean(versePart);
+  const acrossChapter = tailVersePart !== undefined;
+  let chapterEnd = chapter;
+  let verseEnd = verseGiven ? Number(versePart) : 999;
+  if (tailPart !== undefined) {
+    /* A dash closes whichever number opened the reference — a chapter in
+       '23-24', a verse in '3:16-18' — and in '3:16-4:2' it opens a chapter that
+       brings its own closing verse. */
+    if (verseGiven && !acrossChapter) {
+      verseEnd = Number(tailPart);
+    } else {
+      chapterEnd = Number(tailPart);
+      if (acrossChapter) verseEnd = tailVersePart ? Number(tailVersePart) : 999;
+    }
+  }
   return {
-    book: normalizeBookName(match[1], versionId),
-    chapter: Number(match[2]),
-    verseStart: match[3] ? Number(match[3]) : 1,
-    verseEnd: match[4] ? Number(match[4]) : (match[3] ? Number(match[3]) : 999),
+    book: normalizeBookName(bookPart, versionId),
+    chapter,
+    chapterEnd,
+    /* A caller that opens the panel on a reference needs to tell 'John 3' from
+       'John 3:1-999': both read as verse 1 to 999, only one names a verse. */
+    verseGiven,
+    verseStart: verseGiven ? Number(versePart) : 1,
+    verseEnd,
   };
 }
 
@@ -691,6 +1074,8 @@ function getVersions() {
       books,
       isUser: Boolean(meta.isUser),
       hasUserCopy: Boolean(meta.hasUserCopy),
+      /* Whether the name above is the operator's rather than the file's. */
+      isRenamed: Boolean(meta.isRenamed),
     };
   });
 }
@@ -746,9 +1131,7 @@ function getBibleSearchIndex(versionId = 'KJV') {
 
 function isBibleReferenceQuery(query) {
   const q = normalizeReferenceQuery(query);
-  if (!q) return false;
-  if (q.includes(':')) return /^(.+?)\s+\d+:\d*(?:-\d+)?$/u.test(q);
-  return /^(.+?)\s+\d+$/u.test(q);
+  return Boolean(q) && REFERENCE_PATTERN.test(q);
 }
 
 function searchKeywords(versionId = 'KJV', query = '', limit = 30, options = {}) {
@@ -773,9 +1156,16 @@ function search(versionId = 'KJV', query = '', limit = 30, options = {}) {
   const bible = getData().versions[versionId] || getData().versions.KJV || {};
   const ref = parseReference(query, versionId);
   if (ref && bible[ref.book]?.[String(ref.chapter)]) {
-    return getChapter(versionId, ref.book, ref.chapter)
-      .filter((v) => v.verse >= ref.verseStart && v.verse <= ref.verseEnd)
-      .slice(0, limit);
+    /* A chapter range reads on into the next chapter; the verses named at each
+       end of it are the only ones a cross-chapter range trims. */
+    const verses = [];
+    for (let chapter = ref.chapter; chapter <= ref.chapterEnd && verses.length < limit; chapter++) {
+      verses.push(...getChapter(versionId, ref.book, chapter).filter((verse) => (
+        (chapter > ref.chapter || verse.verse >= ref.verseStart)
+        && (chapter < ref.chapterEnd || verse.verse <= ref.verseEnd)
+      )));
+    }
+    return verses.slice(0, limit);
   }
 
   if (!isBibleReferenceQuery(query)) return searchKeywords(versionId, query, limit, options);
@@ -841,6 +1231,8 @@ module.exports = {
   normalizeReferenceQuery,
   normalizeSearchText,
   importBibleFile,
+  updateVersionLabels,
+  bibleShowData,
   deleteVersion,
   clearUserBibles,
   repairStoredBookNumbers,

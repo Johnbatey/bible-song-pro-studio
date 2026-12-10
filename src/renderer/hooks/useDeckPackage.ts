@@ -48,6 +48,24 @@ export function useDeckPackage(deck: PresentationDeck | null, enabled: boolean):
   const [version, setVersion] = useState(0);
   const [reloadToken, setReloadToken] = useState(0);
 
+  /* One publish per frame, not one per slide. The background queue finishes a
+     slide every few dozen milliseconds near the start of a deck, and each
+     completion used to re-publish the whole slide array and re-render every
+     card — work that competes with the parse it is reporting on. Coalescing
+     them leaves the frame budget to the parser. */
+  const publishFrame = useRef<number | null>(null);
+  const publishSlides = useCallback(() => {
+    if (publishFrame.current !== null) return;
+    publishFrame.current = requestAnimationFrame(() => {
+      publishFrame.current = null;
+      setSlides([...engineState.slides]);
+      setVersion((v) => v + 1);
+    });
+  }, []);
+  useEffect(() => () => {
+    if (publishFrame.current !== null) cancelAnimationFrame(publishFrame.current);
+  }, []);
+
   /* Guards a stale open from clobbering a newer one: the user can close the
      editor and reopen a different deck while a 48-slide package is still
      unzipping. */
@@ -112,8 +130,7 @@ export function useDeckPackage(deck: PresentationDeck | null, enabled: boolean):
         },
         onSlideParsed: () => {
           if (cancelled || token !== openToken.current) return;
-          setSlides([...engineState.slides]);
-          setVersion((v) => v + 1);
+          publishSlides();
         },
       });
 
@@ -153,8 +170,7 @@ export function useDeckPackage(deck: PresentationDeck | null, enabled: boolean):
     if (!slide || slide.parsed) return;
     ensureModifierSlideParsed(index)
       .then(() => {
-        setSlides([...engineState.slides]);
-        setVersion((v) => v + 1);
+        publishSlides();
       })
       .catch((err) => {
         console.warn('Slide parse failed', err);
@@ -167,9 +183,8 @@ export function useDeckPackage(deck: PresentationDeck | null, enabled: boolean):
   const collectEdits = useCallback(() => collectEditedSlideXml(engineState.slides), []);
 
   const refresh = useCallback(() => {
-    setSlides([...engineState.slides]);
-    setVersion((v) => v + 1);
-  }, []);
+    publishSlides();
+  }, [publishSlides]);
 
   return { slides, slideSizeEmu, activeIndex, setActiveIndex, status, version, reload, collectEdits, refresh };
 }

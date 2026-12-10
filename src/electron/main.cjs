@@ -1,6 +1,17 @@
 const { app, BrowserWindow, ipcMain, screen, globalShortcut, desktopCapturer, dialog, systemPreferences, session, Menu, MenuItem, nativeTheme, shell } = require('electron');
 nativeTheme.themeSource = 'dark';
 
+/* The hand-over's one clock. It lives in src/shared because three places need
+   it — this process, the console's boot veil, and the splash page's own safety
+   net — and three copies of 7000 is how a ceiling silently stops matching the
+   timeline it is meant to sit past. The page cannot import it (no module
+   script), so the build fills its copy in from the same file. */
+const SPLASH_TIMING = require('../shared/splash-timing.json');
+/* The second column's number comes from the row that was fetched, never from
+   the primary verse. Shared with the Bible panel so both surfaces read it the
+   same way. */
+const { secondaryForProjection } = require('../shared/dual-verse.cjs');
+
 // Guarantee single-instance execution across all operating systems.
 // If another instance is launched, focus the existing window rather than creating an invisible ghost process.
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -90,6 +101,19 @@ process.on('unhandledRejection', (reason) => {
  * ─────────────────────────────────────────────────────────────────────────── */
 
 const path = require('path');
+
+/* The version this build carries, read from the package.json shipped inside it.
+   app.getVersion() reads that same file in a packaged app and under `electron .`,
+   but falls back to Electron's own version when the entry point is a script —
+   which is how the window checks boot — and then every report says 33.x. */
+const APP_VERSION = (() => {
+  try {
+    return require(path.join(__dirname, '../../package.json')).version || app.getVersion();
+  } catch {
+    return app.getVersion();
+  }
+})();
+
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
@@ -98,17 +122,24 @@ const { WebSocketServer } = require('ws');
 const bibleService = require('./bible-service.cjs');
 const { createTranscriptionService } = require('./transcription-service.cjs');
 const { createVerseDetectionService } = require('./verse-detection-service.cjs');
+const { createHybridMatcher } = require('./verse-hybrid-service.cjs');
 const { createNdiService, DEFAULT_NDI_NAME } = require('./ndi-service.cjs');
+const { applyStreamCleanliness, SUPPRESS_SETTING } = require('./ndi-stream-state.cjs');
+const { DEFAULT_BLANK_FLUSH_MS } = require('./ndi-blank-frame.cjs');
 const { createSessionHistoryService } = require('./session-history-service.cjs');
 const { createSongImportService } = require('./song-import-service.cjs');
 const { createAppStoreService } = require('./app-store-service.cjs');
 const { createStageLayoutsService } = require('./stage-layouts-service.cjs');
 const { createMediaService } = require('./media-service.cjs');
+const { createCrewInbox, MAX_ATTACHMENT_BYTES: MAX_CREW_ATTACHMENT_BYTES } = require('./crew-inbox-service.cjs');
+const { createCrewDeviceStore } = require('./crew-devices.cjs');
 const deckService = require('./deck-service.cjs');
 const { createSettingsService } = require('./settings-service.cjs');
 const { createDeepgramService } = require('./deepgram-service.cjs');
 const { createObsService } = require('./obs-service.cjs');
 const { listenWithFallback } = require('./listen-with-fallback.cjs');
+const { lanAddresses } = require('./lan-address.cjs');
+const { certificateFor, createSecureProxy } = require('./remote-tls.cjs');
 const lexiconService = require('./lexicon-service.cjs');
 const { stripHugeDataUrls } = require('./strip-data-urls.cjs');
 const { initRecordingsService } = require('./recordings-service.cjs');
@@ -129,6 +160,11 @@ let displayWindow = null;
    confidence monitor on more than one screen, and each needs both feeds. */
 const stageWindows = new Set();
 const dockPopoutWindows = new Map();
+/* Docks whose popout was closed by the operator with Close Window, which closes
+   the panel rather than docking it back. Kept here, not in the renderer, so the
+   answer survives the popout window that asked. Cleared when that dock is
+   popped out again, since the request belongs to that one close. */
+const dockPopoutDiscards = new Set();
 /* Designer windows are their own set rather than members of stageWindows. Both
    receive the stage feed, but only a stage window is a stage: a designer must
    never be counted as a screen the service is going out on, and closing every
@@ -143,6 +179,13 @@ let httpServer = null;
 const HTTP_PORT_BASE = 8942;
 const HTTP_PORT_ATTEMPTS = 8;
 let displayPort = HTTP_PORT_BASE;
+/* The https twin of the remote, and why it is missing when it is. A phone's
+   microphone only exists on a secure page, so this is what makes voice notes
+   work on an iPhone; when it cannot start, /api/status says so instead of the
+   remote promising a microphone it has no way to reach. */
+const HTTPS_PORT_BASE = HTTP_PORT_BASE + HTTP_PORT_ATTEMPTS;
+let remoteSecurePort = 0;
+let remoteSecureError = '';
 
 /* ── The key that gates everything the network can reach ────────────────────
  *
@@ -162,6 +205,52 @@ let displayPort = HTTP_PORT_BASE;
  * ────────────────────────────────────────────────────────────────────────── */
 const AUTH_COOKIE = 'bsp_token';
 const remoteToken = crypto.randomBytes(18).toString('hex');
+
+/* ── The crew's own credentials ─────────────────────────────────────────────
+ *
+ * remoteToken above gates the app's own pages, and it is minted at launch — so
+ * it is the wrong thing to put in a barcode. A relaunch would unpair the whole
+ * team (a restart mid-service is exactly when nobody can rescan), and a photo
+ * of that barcode would pair a phone until that same relaunch.
+ *
+ * So the barcode carries an invite instead: short-lived, and exchanged once
+ * for a credential the phone keeps. The phones are listed, revoked and kept
+ * across restarts by ./crew-devices.cjs; the desk's own token is untouched, so
+ * the projector page and an OBS browser source behave as they always have.
+ * ────────────────────────────────────────────────────────────────────────── */
+/* Ten minutes, or whatever the harness asks for: the expiry has to be tested
+   by waiting one out, and a test cannot wait ten minutes. It can only shorten
+   the window, so nothing here can lengthen a credential's life. */
+const CREW_INVITE_MS = Number(process.env.BSP_CREW_INVITE_MS) > 0
+  ? Number(process.env.BSP_CREW_INVITE_MS)
+  : 10 * 60 * 1000;
+let crewDeviceStore = null;
+let crewInvite = null;
+
+function mintCrewInvite() {
+  /* 24 bytes rather than the app token's 18: an invite and the launch key are
+     different credentials, and two strings of equal length invite a comparison
+     that a stale pin of crypto.randomBytes can turn into an equality. */
+  crewInvite = { token: crypto.randomBytes(24).toString('hex'), expiresAt: Date.now() + CREW_INVITE_MS };
+  /* Every mint is announced. The panel that counts the code down arms its
+     renewal from this, so a mint no window hears about leaves that panel with
+     no expiry and no timer, and the code on screen quietly stops pairing —
+     which is what happened: a status read minted a replacement, nothing was
+     told, and the drawn code was dead until the next poll redrew it. */
+  announceCrewPaired();
+  return crewInvite;
+}
+
+/** The invite behind the current barcode, or null once its window has passed. */
+function activeCrewInvite() {
+  if (!crewInvite || crewInvite.expiresAt <= Date.now()) return null;
+  return crewInvite;
+}
+
+/** Minted on demand: the panel showing the code is what keeps one alive. */
+function crewInviteForLink() {
+  return activeCrewInvite() || mintCrewInvite();
+}
 /** Set when the server could not bind at all, so the UI can say why. */
 let httpServerError = null;
 let activeDisplayId = null;
@@ -185,7 +274,27 @@ function endArmState() {
 function broadcastEndArm() {
   const payload = { type: 'endArm', ...endArmState() };
   if (wss) wss.clients.forEach((c) => { if (c.readyState === 1) c.send(JSON.stringify(payload)); });
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('session:end-arm', payload);
+  /* Every window, because the History dock can be popped out and its End button
+     arms the same window main owns. */
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('session:end-arm', payload);
+  }
+}
+
+/**
+ * A service starting, ending or being renamed changes what the History dock
+ * shows, and nothing told it: an open History kept "Recording" (or kept the
+ * old name) until the operator pressed refresh, and a popped-out one could not
+ * even see the phone ending the service.
+ */
+function broadcastSessionChanged() {
+  const payload = {
+    status: { ...(sessionHistory?.getStatus() || { ok: false }), endArm: endArmState() },
+    sessions: sessionHistory?.listSessions() || [],
+  };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('session:changed', payload);
+  }
 }
 
 function setEndArm(armed) {
@@ -206,6 +315,9 @@ let songImportService = null;
 let appStoreService = null;
 let stageLayoutsService = null;
 let mediaService = null;
+/* Notes from the media team's phones, on their way to the operator — never to
+   the screen. See crew-inbox-service.cjs. */
+let crewInbox = null;
 let settingsService = null;
 let deepgramService = null;
 let obsService = null;
@@ -216,6 +328,9 @@ let displayState = { type: null, outputMode: 'fullscreen', scene: null, activeAl
    operator message vocabulary in src/stage/stage-state.ts. */
 let stageState = {};
 let transcriptionService = null;
+/* The BM25+embedding matcher. Null until it is opened, and its absence means
+   detection runs exactly as it did before embeddings existed. */
+let verseMatcher = null;
 let verseDetectionService = null;
 
 /**
@@ -237,6 +352,7 @@ const DOCK_DEFS = [
   /* Service — what is running right now. */
   { id: 'live' },
   { id: 'messages' },
+  { id: 'crew' },
   { id: 'transcript' },
   { id: 'queue' },
   { id: 'history' },
@@ -560,11 +676,29 @@ function computeFeedBackgroundFields(scene, theme, targetMode) {
   return fields;
 }
 
+/** A feed's saved config, its live service copy, or the defaults it started with. */
+function feedConfigFor(feedId) {
+  const configuredFeeds = settingsService?.get('ndiFeeds') || [];
+  return configuredFeeds.find((f) => f.id === feedId)
+    || ndiService?.activeFeeds?.get(feedId)
+    || { id: feedId, contentFilter: 'all', renderMode: 'follow_program' };
+}
+
 function transformDisplayStateForFeed(baseState, feedConfig) {
   if (!baseState) return {};
   const cloned = { ...baseState };
   const contentFilter = feedConfig.contentFilter || 'all';
   const renderMode = feedConfig.renderMode || 'follow_program';
+  /* The clean-feed rule itself lives in ndi-stream-state.cjs so its branches can
+     be pinned without booting Electron; this is only where it is applied. */
+  const suppressBranding = settingsService?.get(SUPPRESS_SETTING) === true;
+  const finish = (state) => applyStreamCleanliness(state, {
+    suppressBranding,
+    wasBlackedOut: baseState.blackout === true,
+    /* The logo screen holds the display: content that was sent behind it must
+       not reach a feed until the logo comes down. */
+    logoActive: baseState.logoActive === true,
+  });
 
   // Content filtering logic
   const sceneType = cloned.scene?.type || (cloned.displayVerse || cloned.verse ? 'bible' : (cloned.lyrics ? 'song' : ''));
@@ -584,7 +718,7 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
   }
 
   if (!allowContent && cloned.scene) {
-    return {
+    return finish({
       ...cloned,
       scene: null,
       verse: null,
@@ -598,7 +732,7 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
       bgCustomImage: null,
       bgVideo: null,
       bgMotion: null,
-    };
+    });
   }
 
   // Render Mode Overrides
@@ -628,7 +762,10 @@ function transformDisplayStateForFeed(baseState, feedConfig) {
     Object.assign(cloned, bgFields);
   }
 
-  return cloned;
+  /* Last, so it outranks the forced-mode ground above: when the switch is on and
+     there is nothing for the stream to show, this is what leaves the frame
+     empty rather than themed. */
+  return finish(cloned);
 }
 
 function createNdiFeedWindow(feed) {
@@ -681,12 +818,12 @@ function broadcastDisplayState() {
   for (const win of liveStageWindows()) win.webContents.send('display:message', payload);
 
   // Broadcast transformed state to all dedicated NDI feed windows
-  const configuredFeeds = settingsService?.get('ndiFeeds') || [];
   for (const [feedId, win] of ndiFeedWindows.entries()) {
     if (win && !win.isDestroyed()) {
-      const feedConfig = configuredFeeds.find((f) => f.id === feedId) || ndiService?.activeFeeds?.get(feedId) || { id: feedId, contentFilter: 'all', renderMode: 'follow_program' };
-      const feedState = transformDisplayStateForFeed(displayState, feedConfig);
-      win.webContents.send('display:message', { type: 'display:update', state: feedState });
+      win.webContents.send('display:message', {
+        type: 'display:update',
+        state: transformDisplayStateForFeed(displayState, feedConfigFor(feedId)),
+      });
     }
   }
 }
@@ -839,11 +976,14 @@ function stageSummary() {
   const summary = (content) => (content
     ? { title: content.title || '', body: content.body || '' }
     : null);
-  const windows = liveStageWindows().size;
+  const windows = liveStageWindows();
   return {
     ok: true,
-    open: Boolean((stageDisplayWindow && !stageDisplayWindow.isDestroyed()) || windows > 0),
-    windows,
+    /* On screen, not merely present: a closed or unplugged stage keeps its
+       window hidden for reuse, and the phone's card must not claim a screen
+       the operator cannot see. */
+    open: [...windows].some((win) => !win.isDestroyed() && win.isVisible()),
+    windows: windows.size,
     mode: state.mode || 'confidence',
     current: summary(state.current),
     next: summary(state.next),
@@ -921,8 +1061,23 @@ function requestToken(req, url) {
   try { return decodeURIComponent(match[1]); } catch { return match[1]; }
 }
 
+/** The phone behind a credential, if the desk still trusts it. */
+function crewDeviceForToken(token) {
+  return crewDeviceStore ? crewDeviceStore.authorize(token) : null;
+}
+
+/**
+ * Three credentials answer here: the app's own token (its pages, OBS), the
+ * invite the barcode carries, and a paired phone's key. An invite that has
+ * expired is none of them, which is the point of it.
+ */
 function isAuthorized(req, url) {
-  return tokensMatch(requestToken(req, url), remoteToken);
+  const token = requestToken(req, url);
+  if (!token) return false;
+  if (tokensMatch(token, remoteToken)) return true;
+  const invite = activeCrewInvite();
+  if (invite && tokensMatch(token, invite.token)) return true;
+  return Boolean(crewDeviceForToken(token));
 }
 
 /**
@@ -932,8 +1087,17 @@ function isAuthorized(req, url) {
  */
 function authorizedPageHeaders(url) {
   const fromQuery = url?.searchParams?.get('token');
-  if (!fromQuery || !tokensMatch(fromQuery, remoteToken)) return {};
-  return { 'Set-Cookie': `${AUTH_COOKIE}=${remoteToken}; Path=/; HttpOnly; SameSite=Strict` };
+  if (!fromQuery) return {};
+  const invite = activeCrewInvite();
+  const known = tokensMatch(fromQuery, remoteToken)
+    || Boolean(invite && tokensMatch(fromQuery, invite.token))
+    || Boolean(crewDeviceForToken(fromQuery));
+  if (!known) return {};
+  /* The cookie carries whichever key got the page served — the app's, an
+     invite's, or a phone's own — so the page's fetches and its socket are
+     covered without the key in page source. An invite cookie dies with the
+     invite; pairing replaces it with the phone's own credential. */
+  return { 'Set-Cookie': `${AUTH_COOKIE}=${encodeURIComponent(fromQuery)}; Path=/; HttpOnly; SameSite=Strict` };
 }
 
 /**
@@ -954,16 +1118,10 @@ function sendAuthRequired(res) {
 <p>The key changes every time the app starts, so a bookmark or an OBS source saved at an earlier service has to be updated once.</p></main></body></html>`);
 }
 
-/** The address a phone on the same network should use — 127.0.0.1 is this machine only. */
-function lanAddress() {
-  const interfaces = os.networkInterfaces();
-  for (const name of Object.keys(interfaces)) {
-    for (const entry of interfaces[name] || []) {
-      if (entry.family === 'IPv4' && !entry.internal) return entry.address;
-    }
-  }
-  return '127.0.0.1';
-}
+/* Which address a phone is given lives in ./lan-address.cjs: a laptop with a
+   VPN, Docker or a hypervisor has several, the OS does not list the Wi-Fi one
+   first, and taking whichever came first is what made a scanned barcode point
+   at an address the phone could never reach. */
 
 /* ── What a renderer is allowed to become ──────────────────────────────────
  *
@@ -1016,7 +1174,50 @@ const MEDIA_CONTENT_TYPES = {
   '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.avif': 'image/avif',
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v',
   '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo',
+  '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.oga': 'audio/ogg',
+  '.wav': 'audio/wav', '.aac': 'audio/aac',
 };
+
+/**
+ * A voice note from the crew chat.
+ *
+ * The phone records audio/webm (Android, desktop Chromium) or audio/mp4 (iOS),
+ * and both live in userData/crew-uploads rather than the media library — the
+ * library is what a screen can show, and a voice note is not. Ranges are served
+ * for the same reason they are for /media: the <audio> element seeks and no
+ * one wants the whole clip again to scrub it.
+ */
+function serveCrewFile(req, res, fileName) {
+  const name = path.basename(decodeURIComponent(String(fileName || '')));
+  if (!name || name.startsWith('.')) { res.writeHead(404); res.end('Not Found'); return; }
+  const filePath = path.join(app.getPath('userData'), 'crew-uploads', name);
+  if (!fs.existsSync(filePath)) { res.writeHead(404); res.end('Not Found'); return; }
+
+  const ext = path.extname(filePath).toLowerCase();
+  /* .webm is both a clip and a recording; on this route it is always a voice
+     note, and the element that asks for it is an <audio>. */
+  const ct = ext === '.webm' ? 'audio/webm' : (MEDIA_CONTENT_TYPES[ext] || 'application/octet-stream');
+  const stat = fs.statSync(filePath);
+  const range = req.headers.range;
+  const headers = { 'Content-Type': ct, 'Accept-Ranges': 'bytes', 'Access-Control-Allow-Origin': '*' };
+
+  if (range) {
+    const match = /bytes=(\d*)-(\d*)/.exec(range);
+    const start = match && match[1] ? parseInt(match[1], 10) : 0;
+    const end = match && match[2] ? parseInt(match[2], 10) : stat.size - 1;
+    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stat.size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.writeHead(200, { ...headers, 'Content-Length': stat.size, 'Cache-Control': 'private, max-age=0' });
+  fs.createReadStream(filePath).pipe(res);
+}
 
 function serveMedia(req, res, fileName) {
   const filePath = mediaService?.resolve(fileName);
@@ -1184,14 +1385,335 @@ function remoteProjection(verse, body) {
   const secondaryVersion = body?.secondaryVersionId;
   if (secondaryVersion) {
     const chapter = bibleService.getChapter(secondaryVersion, verse.book, verse.chapter) || [];
-    const match = chapter.find((entry) => entry.verse === Number(verse.verse));
-    if (match) {
-      projection.secondary = { text: match.text, reference: match.reference, version: match.version };
+    /* A phone or the queue can name the verse as `verse` or as `verseStart`;
+       both are the same place in the reading. The number that goes to the
+       display is the fetched row's own, through the shared rule. */
+    const wanted = Number(verse.verse ?? verse.verseStart);
+    const match = Number.isFinite(wanted) ? chapter.find((entry) => entry.verse === wanted) : null;
+    const secondary = secondaryForProjection(match, verse.reference, secondaryVersion);
+    if (secondary) {
+      projection.secondary = secondary;
       projection.dualLayout = body?.dualLayout === 'horizontal' ? 'horizontal' : 'vertical';
+    } else {
+      projection.secondaryMissing = true;
     }
   }
 
   return projection;
+}
+
+/* ── Crew messages: the media team's line to the desk ──────────────────────
+ *
+ * A phone that opens the remote page registers itself here with a key it keeps
+ * in its own storage, so the desk can answer one person rather than the room
+ * and a phone that reloads mid-service picks its thread back up. The registry
+ * is live sockets only: a device that is not connected cannot be written to,
+ * and the desk should not be offered it.
+ *
+ * Nothing in this path touches display state or the projector. The only way a
+ * message reaches the screen is if the operator reads it and sends it on.
+ * ────────────────────────────────────────────────────────────────────────── */
+const crewDevices = new Map(); // deviceKey → { key, name, sockets:Set, connectedAt }
+
+function crewDeviceList() {
+  const devices = [];
+  crewDevices.forEach((device) => {
+    const connected = Array.from(device.sockets).some((socket) => socket.readyState === 1);
+    if (!connected) return;
+    devices.push({ key: device.key, name: device.name, connectedAt: device.connectedAt });
+  });
+  return devices.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/* The phones the desk has paired, connected or not: one that left the room
+   still holds a credential, and the list it is revoked from has to show it.
+   `connected` is the live socket — what the header count and the reply picker
+   already mean by it. */
+function crewPairedList() {
+  if (!crewDeviceStore) return [];
+  return crewDeviceStore.list().map((device) => {
+    const live = crewDevices.get(device.key);
+    return {
+      ...device,
+      connected: Boolean(live && Array.from(live.sockets).some((socket) => socket.readyState === 1)),
+    };
+  });
+}
+
+function crewPairedState() {
+  const invite = activeCrewInvite();
+  return { devices: crewPairedList(), expiresAt: invite ? invite.expiresAt : null };
+}
+
+function announceCrewPaired() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('crew:paired-changed', crewPairedState());
+}
+
+/**
+ * Revoking forgets the key and closes the phone's socket: that socket was
+ * authorized once, at its handshake, so leaving it open would keep sending the
+ * team's messages to the phone the desk just removed.
+ */
+function dismissCrewDevice(key) {
+  const wanted = String(key || '');
+  if (!wanted) return false;
+  const live = crewDevices.get(wanted);
+  if (live) {
+    live.sockets.forEach((socket) => {
+      try { socket.send(JSON.stringify({ type: 'crew:revoked' })); socket.close(4003, 'Revoked'); } catch { /* closing */ }
+    });
+    crewDevices.delete(wanted);
+  }
+  const removed = crewDeviceStore ? crewDeviceStore.revoke(wanted) : false;
+  pushCrewInbox();
+  announceCrewPaired();
+  return removed;
+}
+
+/** Locking the crew link is every revoke at once, plus a barcode that pairs
+    nothing until the panel asks for a fresh one. */
+function lockCrewLink() {
+  crewDevices.forEach((device) => {
+    device.sockets.forEach((socket) => {
+      try { socket.send(JSON.stringify({ type: 'crew:revoked' })); socket.close(4003, 'Revoked'); } catch { /* closing */ }
+    });
+  });
+  crewDevices.clear();
+  const removed = crewDeviceStore ? crewDeviceStore.revokeAll() : 0;
+  crewInvite = null;
+  pushCrewInbox();
+  announceCrewPaired();
+  return removed;
+}
+
+function pushCrewInbox() {
+  /* Every window: a popped-out Crew dock subscribes where it is, and it used to
+     sit frozen — no new message, no phone appearing — until it was reopened. */
+  const payload = {
+    messages: crewInbox ? crewInbox.list() : [],
+    devices: crewDeviceList(),
+  };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('crew:changed', payload);
+  }
+}
+
+function identifyCrewDevice(ws, payload) {
+  /* A socket that presented one of the desk's credentials is that phone: the
+     key comes from the credential, not from the message, so a paired phone
+     cannot claim another's thread. The app's own pages and an OBS source
+     identify themselves as before. */
+  const bound = ws._bspDeviceKey || '';
+  const key = bound || String((payload && payload.key) || '').slice(0, 64);
+  if (!key) return;
+  forgetCrewDevice(ws);
+  const requested = String((payload && payload.name) || '').trim().slice(0, 40);
+  const name = requested
+    || (bound && crewDeviceStore ? crewDeviceStore.nameFor(bound) : '')
+    || 'Phone';
+  let device = crewDevices.get(key);
+  if (!device) {
+    device = { key, name, sockets: new Set(), connectedAt: Date.now() };
+    crewDevices.set(key, device);
+  }
+  device.name = name;
+  device.sockets.add(ws);
+  ws._crewKey = key;
+  /* The list the desk revokes from follows the name the phone calls itself. */
+  if (bound && crewDeviceStore) crewDeviceStore.rename(bound, name);
+  announceCrewPaired();
+  try { ws.send(JSON.stringify({ type: 'crew:identity', key })); } catch { /* closing */ }
+  /* Whatever the desk sent this phone while it was away is still its own. */
+  const history = crewInbox ? crewInbox.visibleTo(key) : [];
+  if (history.length) {
+    try { ws.send(JSON.stringify({ type: 'crew:history', messages: history })); } catch { /* closing */ }
+  }
+  pushCrewInbox();
+}
+
+function forgetCrewDevice(ws) {
+  const key = ws._crewKey;
+  if (!key) return;
+  ws._crewKey = null;
+  const device = crewDevices.get(key);
+  if (!device) return;
+  device.sockets.delete(ws);
+  if (!device.sockets.size) crewDevices.delete(key);
+  pushCrewInbox();
+  announceCrewPaired();
+}
+
+/** A phone speaking to the desk. */
+function postCrewMessage(body) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  const key = String((body && body.key) || '').slice(0, 64);
+  const result = crewInbox.add({
+    direction: 'in',
+    fromKey: key,
+    fromName: String((body && body.name) || ''),
+    text: body && body.text,
+    attachment: body && body.attachment,
+    replyTo: body && body.replyTo,
+  });
+  if (!result.ok) return result;
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    /* The desk's own notice, and — when the phone attached something — the
+       cue that the media library grew underneath the Media dock. */
+    mainWindow.webContents.send('crew:message', result.message);
+  }
+  pushCrewInbox();
+  return {
+    ok: true,
+    message: result.message,
+    messages: crewInbox.visibleTo(key),
+    warning: result.message.attachmentError || '',
+  };
+}
+
+/**
+ * The desk answering everyone, several phones, or one.
+ *
+ * `toKeys` is the picker's answer: none means everyone connected, one key is
+ * that person, several keys are exactly those people. The keys are stored once
+ * on the message, so the desk sees one bubble rather than one per phone, while
+ * each phone sees only the sends that name it.
+ *
+ * A file can travel with it. It is imported into the media library first — the
+ * same route a phone's upload takes — so what the team receives is a library
+ * entry the desk can cue later, not a copy stranded in a chat.
+ */
+function sendCrewFromDesk(body) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+
+  const requested = Array.isArray(body && body.toKeys) && body.toKeys.length
+    ? body.toKeys.map((key) => String(key || '')).filter(Boolean)
+    : (body && body.toKey && body.toKey !== 'all' ? [String(body.toKey)] : []);
+
+  const selected = [];
+  requested.forEach((key) => {
+    const device = crewDevices.get(key);
+    if (device && !selected.some((entry) => entry.key === key)) selected.push(device);
+  });
+  if (requested.length && !selected.length) return { ok: false, error: 'Those phones are not connected any more' };
+
+  const everyone = selected.length === 0;
+  const mode = everyone ? 'all' : (selected.length === 1 ? 'device' : 'selected');
+
+  let attachment = null;
+  if (body && body.attachmentPath) {
+    const attached = crewInbox.attachFromPath(body.attachmentPath);
+    if (!attached.ok) return attached;
+    attachment = attached.attachment;
+  }
+
+  const result = crewInbox.add({
+    direction: 'out',
+    fromKey: 'desk',
+    fromName: 'Control desk',
+    to: mode,
+    toKey: mode === 'device' ? selected[0].key : '',
+    toName: mode === 'device' ? selected[0].name : (mode === 'selected' ? selected.map((entry) => entry.name).join(', ') : ''),
+    toKeys: selected.map((entry) => entry.key),
+    text: body && body.text,
+    attachment,
+    replyTo: body && body.replyTo,
+  });
+  if (!result.ok) return result;
+
+  const payload = JSON.stringify({ type: 'crew:message', message: result.message });
+  if (wss) {
+    wss.clients.forEach((client) => {
+      /* Only a phone that identified itself for this feature. Browser output
+         and stage pages share this socket and have nothing to do with this. */
+      if (client.readyState !== 1 || !client._crewKey) return;
+      if (!everyone && !selected.some((entry) => entry.key === client._crewKey)) return;
+      client.send(payload);
+    });
+  }
+  pushCrewInbox();
+  return { ok: true, message: result.message, messages: crewInbox.list(), devices: crewDeviceList() };
+}
+
+/**
+ * Rewriting a message after it was sent.
+ *
+ * The inbox decides who owns what; this only carries the author and tells the
+ * other end. Phones get the edited message over the socket they already hold,
+ * the desk gets the whole inbox, and neither has to refetch to see it.
+ */
+function broadcastCrewEdit(message) {
+  if (!wss || !message) return;
+  const payload = JSON.stringify({ type: 'crew:edited', message });
+  wss.clients.forEach((client) => {
+    if (client.readyState !== 1 || !client._crewKey) return;
+    /* Another phone's note is not this phone's business, edited or not. */
+    if (message.direction === 'in' && client._crewKey !== message.fromKey) return;
+    client.send(payload);
+  });
+}
+
+function editCrewMessage(id, text, author) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  const result = crewInbox.edit(id, { text, ...author });
+  if (!result.ok) return result;
+  broadcastCrewEdit(result.message);
+  pushCrewInbox();
+  return result;
+}
+
+/** The phone correcting a note it sent. */
+function editCrewFromPhone(body) {
+  const key = String((body && body.key) || '').slice(0, 64);
+  const result = editCrewMessage(body && body.id, body && body.text, { key });
+  if (!result.ok) return result;
+  return { ok: true, message: result.message, messages: crewInbox.visibleTo(key) };
+}
+
+/** The desk correcting a reply it sent. */
+function editCrewFromDesk(body) {
+  const result = editCrewMessage(body && body.id, body && body.text, { desk: true });
+  if (!result.ok) return result;
+  return { ok: true, message: result.message, messages: crewInbox.list(), devices: crewDeviceList() };
+}
+
+/**
+ * A message taken out of the thread.
+ *
+ * Only its author may unsend it, which on a phone means the device that wrote
+ * it. Both ends learn about it: the desk gets the whole inbox, the phones get
+ * the id so a bubble that is already on screen goes away instead of waiting
+ * for the next reload.
+ */
+function broadcastCrewRemove(id) {
+  if (!wss) return;
+  const payload = JSON.stringify({ type: 'crew:removed', id });
+  wss.clients.forEach((client) => {
+    if (client.readyState !== 1 || !client._crewKey) return;
+    client.send(payload);
+  });
+}
+
+function removeCrewMessage(id) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  crewInbox.remove(id);
+  broadcastCrewRemove(id);
+  pushCrewInbox();
+  return { ok: true, messages: crewInbox.list() };
+}
+
+function removeCrewFromPhone(body) {
+  if (!crewInbox) return { ok: false, error: 'Messages are not available yet' };
+  const key = String((body && body.key) || '').slice(0, 64);
+  const id = String((body && body.id) || '').slice(0, 64);
+  const message = (crewInbox.list() || []).find((item) => item.id === id);
+  if (!message) return { ok: false, error: 'That message is no longer in the thread' };
+  if (message.direction !== 'in' || message.fromKey !== key) {
+    return { ok: false, error: 'Only your own message can be deleted' };
+  }
+  removeCrewMessage(id);
+  return { ok: true, messages: crewInbox.visibleTo(key) };
 }
 
 // ── API Handlers for REST / Mobile Remote ──
@@ -1330,16 +1852,69 @@ const apiHandlers = {
     session: sessionHistory?.getStatus() || { active: false },
     endArm: endArmState(),
     ai: transcriptionService?.status() || { ok: false },
+    /* The phone's own microphone is only there on the secure address, so the
+       remote needs to know which port that is. */
+    securePort: remoteSecurePort || null,
   }),
+  /* The phone's own thread: what it sent, and what the desk said back to it
+     or to everyone. Keyed by the device, so one media member's notes are not
+     another's to read. */
+  /* The one exchange a phone makes from the barcode: the invite in, a
+     credential of its own out. Everything after this — REST, the socket, the
+     page on a later load — answers to that credential instead. */
+  'POST /api/crew/pair': ({ body, token, setCookie }) => {
+    if (!crewDeviceStore) return { ok: false, error: 'Pairing is not ready yet' };
+    const invite = activeCrewInvite();
+    /* Either the invite in the barcode, or the desk's own key — a page holding
+       that one can already drive the projector, so refusing it here would only
+       make the operator's own tooling second-class. An expired invite is
+       neither, which is the point of it. */
+    const fromCode = Boolean(invite && tokensMatch(token, invite.token));
+    if (!fromCode && !tokensMatch(token, remoteToken)) {
+      return { ok: false, expired: true, error: 'That code has expired' };
+    }
+    const paired = crewDeviceStore.pair({
+      key: body && body.key,
+      name: body && body.name,
+    });
+    /* The phone keeps the key in its own storage; the cookie is what a later
+       page load has before the page's script can send anything. Cookie ports
+       are not compared, so the https twin a phone needs for its microphone
+       carries the same credential. */
+    setCookie(`${AUTH_COOKIE}=${encodeURIComponent(paired.token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`);
+    announceCrewPaired();
+    return { ok: true, token: paired.token, key: paired.key, name: paired.name, expiresAt: invite ? invite.expiresAt : null };
+  },
+  'GET /api/crew/messages': ({ query }) => ({
+    ok: true,
+    messages: crewInbox ? crewInbox.visibleTo(query && query.key) : [],
+  }),
+  'POST /api/crew/messages': ({ body }) => postCrewMessage(body),
+  'POST /api/crew/messages/edit': ({ body }) => editCrewFromPhone(body),
+  'POST /api/crew/messages/remove': ({ body }) => removeCrewFromPhone(body),
+  /* The phone drives the same service the desk does, so what it changes is
+     broadcast the same way — a History open on the desk used to keep the old
+     state when the phone started or ended the service. */
   'POST /api/session/start': ({ body }) => {
     setEndArm(false);
-    return sessionHistory?.startSession(body?.name);
+    const result = sessionHistory?.startSession(body?.name);
+    broadcastSessionChanged();
+    return result;
   },
-  'POST /api/session/end': () => { setEndArm(false); return sessionHistory?.endSession(); },
+  'POST /api/session/end': () => {
+    setEndArm(false);
+    const result = sessionHistory?.endSession();
+    broadcastSessionChanged();
+    return result;
+  },
   /* Arming is kept in main, not in either page, so one surface's first tap is
      visible on the other before the second tap lands. */
   'POST /api/session/end/arm': ({ body }) => ({ ok: true, ...setEndArm(body?.armed !== false) }),
-  'POST /api/session/rename': ({ body }) => sessionHistory?.renameSession(body?.name),
+  'POST /api/session/rename': ({ body }) => {
+    const result = sessionHistory?.renameSession(body?.name);
+    broadcastSessionChanged();
+    return result;
+  },
   'GET /api/session/list': () => ({ ok: true, sessions: sessionHistory?.listSessions() || [] }),
   'GET /api/session/export': ({ query }) => sessionHistory?.exportSession(query?.id, query?.format || 'json'),
   'POST /api/ndi/start': () => {
@@ -1357,6 +1932,85 @@ const apiHandlers = {
   },
   'POST /api/ndi/stop': () => ndiService?.stop() || { ok: true },
 };
+
+/* ── How much a request may carry ──────────────────────────────────────────
+ *
+ * Every REST call here is a handful of JSON — except a crew message, which may
+ * carry one phone file as base64. That is the one route where a client can
+ * hand the main process hundreds of megabytes, and reading the body first to
+ * reject it afterwards is exactly the freeze the limit exists to prevent.
+ * So the ceiling is checked twice: against Content-Length before a byte is
+ * read, and against the running total for chunked uploads that declare none.
+ * Base64 is 4/3 of the file; the envelope needs a little room on top.
+ * ────────────────────────────────────────────────────────────────────────── */
+const API_BODY_LIMIT = 2 * 1024 * 1024;
+const CREW_BODY_LIMIT = Math.ceil((MAX_CREW_ATTACHMENT_BYTES * 4) / 3) + 64 * 1024;
+
+/**
+ * The https address a phone needs before it will hand over its microphone.
+ *
+ * The certificate is made for the LAN addresses this machine has right now,
+ * so it is re-made when DHCP moves it. The listener forwards into the plain
+ * server on loopback, which is why the token check and every route are the
+ * same over both addresses.
+ */
+function startRemoteSecure(plainPort) {
+  const material = certificateFor({
+    dir: path.join(app.getPath('userData'), 'remote-tls'),
+    hosts: lanAddresses(),
+  });
+  if (!material || !material.cert) {
+    remoteSecureError = (material && material.error) || 'The secure link could not be created';
+    console.warn(`BSP Server: secure remote unavailable — ${remoteSecureError}`);
+    return;
+  }
+
+  const secure = createSecureProxy({ key: material.key, cert: material.cert, targetPort: plainPort });
+  listenWithFallback(secure, {
+    basePort: HTTPS_PORT_BASE,
+    attempts: HTTP_PORT_ATTEMPTS,
+    onListening: (securePort) => {
+      remoteSecurePort = securePort;
+      remoteSecureError = '';
+      console.log(`BSP Server: secure remote https://0.0.0.0:${securePort}/remote.html`);
+    },
+    onError: (message) => {
+      remoteSecurePort = 0;
+      remoteSecureError = message;
+      console.error(`BSP Server: secure remote unavailable — ${message}`);
+    },
+  });
+}
+
+/**
+ * The phone links, built from the addresses a phone can actually reach.
+ *
+ * `remoteUrl` is the http one, `secureRemoteUrl` the https twin, and
+ * `remoteUrls` every ranked address in the form a phone should open — so a
+ * laptop that is on two networks can be told to try the other one instead of
+ * being stuck with a barcode that does not work here. Empty `hosts` means this
+ * machine has no address a phone could reach at all, and then there is no URL
+ * rather than a loopback one that can only fail.
+ */
+function phoneRemoteLinks() {
+  const hosts = httpServerError ? [] : lanAddresses().slice(0, 4);
+  const secure = Boolean(remoteSecurePort) && !httpServerError;
+  /* The barcode carries the invite, not the app's launch token: scanning it
+     hands over a phone credential that expires, and pairing gives the phone a
+     key of its own that outlives a restart and can be revoked. */
+  const invite = httpServerError ? null : crewInviteForLink();
+  const key = invite ? invite.token : remoteToken;
+  const link = (host, isSecure) =>
+    `${isSecure ? 'https' : 'http'}://${host}:${isSecure ? remoteSecurePort : displayPort}/remote.html?token=${key}`;
+  return {
+    hosts,
+    remoteUrl: hosts.length ? link(hosts[0], false) : null,
+    secureRemoteUrl: secure && hosts.length ? link(hosts[0], true) : null,
+    remoteUrls: hosts.map((host) => link(host, secure)),
+    /* When the code above stops pairing, so the panel can count it down and
+       mint the next one rather than leaving a dead barcode on screen. */
+  };
+}
 
 function startHttpServer() {
   const server = http.createServer((req, res) => {
@@ -1386,6 +2040,8 @@ function startHttpServer() {
     // User-imported media from userData/media. Serves byte ranges so <video> can
     // seek and loop instead of refetching the whole file.
     if (pn.startsWith('/media/')) { serveMedia(req, res, decodeURIComponent(pn.slice('/media/'.length))); return; }
+    // Voice notes: the chat's own uploads, never the media library.
+    if (pn.startsWith('/crew-file/')) { serveCrewFile(req, res, pn.slice('/crew-file/'.length)); return; }
 
     // REST API
     if (pn.startsWith('/api/')) {
@@ -1400,9 +2056,39 @@ function startHttpServer() {
         return;
       }
       const method = req.method;
+      const limit = pn === '/api/crew/messages' ? CREW_BODY_LIMIT : API_BODY_LIMIT;
       let body = '';
-      req.on('data', (chunk) => body += chunk);
+      let received = 0;
+      let refused = false;
+      const refuse = () => {
+        refused = true;
+        body = '';
+        try {
+          res.writeHead(413, {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          });
+          res.end(JSON.stringify({
+            ok: false,
+            error: pn === '/api/crew/messages'
+              ? 'That upload is too large — 24 MB is the most a phone can send'
+              : 'That request is too large',
+          }));
+        } catch { /* socket already gone */ }
+        /* Stop reading the upload rather than draining it: the point of the
+           ceiling is not to receive the file and then say no. */
+        try { req.destroy(); } catch { /* already closed */ }
+      };
+      const declared = Number(req.headers['content-length']);
+      if (Number.isFinite(declared) && declared > limit) { refuse(); return; }
+      req.on('data', (chunk) => {
+        if (refused) return;
+        received += chunk.length;
+        if (received > limit) { refuse(); return; }
+        body += chunk;
+      });
       req.on('end', () => {
+        if (refused) return;
         const key = method + ' ' + pn;
         const handler = apiHandlers[key];
         if (!handler) { res.writeHead(404); res.end(JSON.stringify({ ok: false, error: 'Not found' })); return; }
@@ -1414,10 +2100,19 @@ function startHttpServer() {
           /* Awaited: some handlers answer through the renderer (the lexicon),
              and writing the response before the promise settles would send an
              empty body. */
-          Promise.resolve(handler({ body: parsed, query })).then((result) => {
+          /* A handler that pairs a phone answers with a cookie, so the
+             response's headers are built beside its body rather than above. */
+          const extraHeaders = {};
+          Promise.resolve(handler({
+            body: parsed,
+            query,
+            token: requestToken(req, url),
+            setCookie: (value) => { if (value) extraHeaders['Set-Cookie'] = value; },
+          })).then((result) => {
             res.writeHead(200, {
               'Content-Type': 'application/json',
               'Cache-Control': 'no-store, no-cache, must-revalidate',
+              ...extraHeaders,
             });
             res.end(JSON.stringify(result));
           }).catch((error) => {
@@ -1444,6 +2139,7 @@ function startHttpServer() {
       displayPort = port;
       httpServerError = null;
       console.log(`BSP Server: http://0.0.0.0:${port}/display.html | Remote: http://0.0.0.0:${port}/remote.html`);
+      startRemoteSecure(port);
     },
     onError: (message) => {
       httpServerError = message;
@@ -1468,20 +2164,40 @@ function startHttpServer() {
         done(false, 400, 'Bad Request');
         return;
       }
+      /* Which phone this socket belongs to, decided once, at the handshake:
+         crew traffic after it is attributed from the credential rather than
+         from what the page claims about itself. */
+      const device = crewDeviceForToken(requestToken(info.req, reqUrl));
+      if (device) info.req._bspCrewDevice = { key: device.key, name: device.name };
       if (isAuthorized(info.req, reqUrl)) { done(true); return; }
       done(false, 401, 'Unauthorized');
     },
   });
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    ws._bspDeviceKey = (req && req._bspCrewDevice && req._bspCrewDevice.key) || null;
     ws.send(JSON.stringify({ type: 'display:update', state: displayState }));
     // Relay must re-send as text: forwarding the raw Buffer produces a binary frame,
     // which browsers surface as a Blob and JSON.parse silently rejects.
     ws.on('message', (data) => {
       const text = typeof data === 'string' ? data : data.toString('utf8');
+      /* Crew traffic is not display traffic. A phone registering itself with
+         the desk must not be relayed to the projector and stage pages, which
+         share this socket and would have to ignore it. */
+      let message = null;
+      try { message = JSON.parse(text); } catch { /* not JSON: relayed as before */ }
+      if (message && message.type === 'crew:identify') { identifyCrewDevice(ws, message); return; }
       wss.clients.forEach((c) => { if (c !== ws && c.readyState === 1) c.send(text); });
     });
+    ws.on('close', () => forgetCrewDevice(ws));
   });
 }
+
+/* The splash goes up before bring-up rather than at the end of it: it has no
+   preload and no IPC with this process, so its own animation can run underneath
+   the initialization it exists to cover. splashArrival is the promise for that
+   animation finishing; bring-up waits on it once the console has loaded too. */
+let bootSplash = null;
+let splashArrival = null;
 
 function createSplashWindow() {
   const isMac = process.platform === 'darwin';
@@ -1495,11 +2211,14 @@ function createSplashWindow() {
     backgroundColor: '#0C0B0B',
     center: true,
     show: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true }
+    /* Focus moves to the console while this page is still fading, and a
+       background window that throttles its own frames would be the stutter in
+       the middle of the handover. */
+    webPreferences: { nodeIntegration: false, contextIsolation: true, backgroundThrottling: false }
   });
   /* The splash has no preload and no node access, so the version is passed in
      the URL. It is read from the running build, never hardcoded in the page. */
-  const v = `?v=${encodeURIComponent(app.getVersion())}`;
+  const v = `?v=${encodeURIComponent(APP_VERSION)}`;
   s.loadURL(isDev
     ? `http://localhost:5173/splash.html${v}`
     : `file://${path.join(__dirname, '../../dist/splash.html')}${v}`);
@@ -1511,7 +2230,7 @@ function createMainWindow({ autoShow = true } = {}) {
   /* backgroundThrottling off here too: the operator's own Program pane plays
      the same clip, and an operator who alt-tabs to their notes and back should
      not find their preview a minute behind the room. */
-  const win = new BrowserWindow({ width: 1400, height: 900, minWidth: 640, minHeight: 480, frame: true, resizable: true, maximizable: true, fullscreenable: true, thickFrame: true, backgroundColor: '#0c0e14', show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, webSecurity: true, backgroundThrottling: false } });
+  const win = new BrowserWindow({ width: 1400, height: 900, minWidth: 640, minHeight: 480, frame: true, resizable: true, maximizable: true, fullscreenable: true, thickFrame: true, backgroundColor: '#0C0B0B', show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, webSecurity: true, backgroundThrottling: false } });
   win.setResizable(true);
   win.setMinimumSize(640, 480);
   win.loadURL(isDev ? 'http://localhost:5173' : `file://${path.join(__dirname, '../../dist/index.html')}`);
@@ -1523,23 +2242,41 @@ function createMainWindow({ autoShow = true } = {}) {
 }
 
 /**
- * Monitor list for the output picker. Uses the OS-reported label ("DELL U2720Q") when
- * there is one, since "Display 2" tells an operator nothing about which screen is the
- * projector.
+ * The name the monitor picker gives a screen.
+ *
+ * The OS labels most monitors ("DELL U2720Q") and the label is used when it is
+ * there, since "Display 2" tells an operator nothing about which screen is the
+ * projector. This is the one place the nameless ones are named, so a notice
+ * about an output that lost its screen calls that screen exactly what the
+ * picker calls it.
+ */
+function pickerDisplayName(display, index, primary) {
+  if (!display.internal) return `External Display ${index + 1}`;
+  return display.id === primary.id ? 'Built-in Display' : `Internal Display ${index + 1}`;
+}
+
+/* What the picker last called each screen, by display id. A monitor that has
+   just been unplugged is no longer in getAllDisplays() and has no index to
+   derive a fallback name from, so its name has to be remembered from the list
+   that did contain it. */
+const displayPickerNames = new Map();
+
+/**
+ * Monitor list for the output picker, and the place every screen's picker name
+ * is recorded (see pickerDisplayName).
  */
 function getDisplayPayload() {
   const primary = screen.getPrimaryDisplay();
   return screen.getAllDisplays().map((display, index) => {
     const isPrimary = display.id === primary.id;
     const isInternal = Boolean(display.internal);
-    const fallback = isInternal
-      ? (isPrimary ? 'Built-in Display' : `Internal Display ${index + 1}`)
-      : `External Display ${index + 1}`;
+    const name = display.label || pickerDisplayName(display, index, primary);
+    displayPickerNames.set(String(display.id), name);
     return {
       id: String(display.id),
       index,
-      name: display.label || fallback,
-      label: display.label || fallback,
+      name,
+      label: name,
       isPrimary,
       isInternal,
       bounds: display.bounds,
@@ -1579,6 +2316,133 @@ function broadcastDisplayList() {
 }
 
 /**
+ * A monitor taken away under one of the outputs, and the output coming back
+ * with it, told to the operator window.
+ *
+ * Without this the operator finds out by looking at a dark projector — or, for
+ * the stage, because a worship leader mentions it. The main process has no
+ * wording of its own; the operator window turns the event into a notice.
+ */
+function announceOutput(target, state, display) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const id = display && display.id !== undefined && display.id !== null ? String(display.id) : '';
+  /* The picker's own name, looked up live for a screen that is still there and
+     from the remembered list for one that has just gone — the notice and the
+     monitor picker must never name the same screen two different things. */
+  const named = id ? getDisplayPayload().find((entry) => entry.id === id)?.name : '';
+  mainWindow.webContents.send('output:notice', {
+    target,
+    state,
+    display: String(named || displayPickerNames.get(id) || 'its monitor'),
+  });
+}
+
+/** Whether the audience output is on a screen right now — not merely wanted. */
+function audienceIsOpen() {
+  return Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible());
+}
+
+/**
+ * The audience output's state, pushed to the operator window.
+ *
+ * The top bar set its own flag from the button and from nothing else, so an
+ * output that closed underneath it — the monitor unplugged, the window closed
+ * with Cmd+W — left the button lit for a screen that was no longer there.
+ */
+function broadcastAudienceState() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('display:output', { isOpen: audienceIsOpen(), displayId: activeDisplayId });
+  }
+}
+
+/* ── Outputs that follow their cable ───────────────────────────────────────
+ * Both screens this app puts on a second monitor — the projector and the
+ * confidence monitor — want the same behaviour: the output goes when its
+ * monitor does, and comes back with it, without anyone cycling a button. It
+ * was written twice, once per output, and could have drifted apart; this is
+ * the one copy both use.
+ * ────────────────────────────────────────────────────────────────────────── */
+const DISPLAY_RESTORE_SETTLE_MS = 300;
+
+/**
+ * Where an output is, where it belongs when its monitor goes away, and how to
+ * put it back there.
+ *
+ * `isUp` says whether the output is on a screen right now, and `reopen(target)`
+ * puts it there again. Everything else — the remembered display, the settle
+ * before a returning monitor is believed, the refusal to fall back to the
+ * operator's own screen — is the same rule for every output.
+ */
+function createCableFollower({ label, isUp, reopen }) {
+  let displayId = null;
+  let wantedId = null;
+  let timer = null;
+
+  const restore = () => {
+    if (!wantedId || isUp()) return;
+    const target = chooseDisplay(wantedId);
+    if (!target) return;
+    /* chooseDisplay falls through to the operator's own screen, and neither
+       output belongs there: leaving it dark until the monitor really arrives
+       beats the projector's picture over the console. A platform that hands
+       out a new display id on every replug is still served by the external
+       match. */
+    if (String(target.id) !== wantedId && target.internal) return;
+    const id = String(target.id);
+    wantedId = null;
+    displayId = id;
+    console.info(`[${label}] Monitor back: returning the output to display ${id}`);
+    reopen(target);
+  };
+
+  return {
+    /** The output is on this display, and wanted there. */
+    placed(id) {
+      displayId = id === null || id === undefined ? null : String(id);
+      wantedId = null;
+    },
+    /** Deliberately closed: wanted nowhere, and not on any monitor's return. */
+    closed() {
+      displayId = null;
+      wantedId = null;
+      if (timer) { clearTimeout(timer); timer = null; }
+    },
+    /**
+     * This display has gone. True when the output was on it — the caller takes
+     * the output off the screens, and it returns with the cable.
+     */
+    displayGone(id) {
+      if (!displayId || id === null || id === undefined || displayId !== String(id)) return false;
+      displayId = null;
+      wantedId = String(id);
+      return true;
+    },
+    /**
+     * Look for the monitor again, after a settle: the display event arrives
+     * before the bounds are final, and a full-screen window placed on the
+     * stale ones lands half off the screen it was meant for. One timer, so a
+     * plug that reports itself twice reopens once.
+     */
+    schedule() {
+      if (!wantedId) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { timer = null; restore(); }, DISPLAY_RESTORE_SETTLE_MS);
+    },
+  };
+}
+
+const audienceFollow = createCableFollower({
+  label: 'DisplayWindow',
+  isUp: audienceIsOpen,
+  reopen: (target) => {
+    activeDisplayId = String(target.id);
+    createDisplayWindow(target, { show: true });
+    broadcastAudienceState();
+    announceOutput('audience', 'restored', target);
+  },
+});
+
+/**
  * Whether any stage screen is up, pushed to the operator window.
  *
  * The Stage panel used to read `isExternalDisplayActive` for this, which is
@@ -1596,6 +2460,31 @@ function broadcastStageWindows() {
   broadcastStageSummary();
 }
 
+/* ── The stage screen follows its cable too ────────────────────────────────
+ * The audience output learnt this first; the stage screen is the same kind of
+ * output on a different monitor. Unplugging the one it was sent to used to
+ * leave it to the operating system, which moves a stranded window onto
+ * whatever screen is left — a confidence monitor on the operator's own desk —
+ * and nothing put it back when the cable returned. Both now run on one
+ * createCableFollower; only the window they reopen differs.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/** Out of full screen first: a full-screen window is not hidden by hide(). */
+function hideStageOutput(win) {
+  if (!win || win.isDestroyed()) return;
+  if (win.isFullScreen()) win.setFullScreen(false);
+  win.hide();
+}
+
+const stageFollow = createCableFollower({
+  label: 'StageDisplay',
+  isUp: () => Boolean(stageDisplayWindow && !stageDisplayWindow.isDestroyed() && stageDisplayWindow.isVisible()),
+  reopen: (target) => {
+    createStageDisplayWindow(target, { show: true });
+    announceOutput('stage', 'restored', target);
+  },
+});
+
 function resizableOutputBounds(bounds) {
   const margin = 48;
   const width = Math.max(640, Math.min(1280, bounds.width - margin * 2));
@@ -1608,6 +2497,123 @@ function resizableOutputBounds(bounds) {
     height: Math.round(fittedHeight),
   };
 }
+
+/**
+ * Take an output window off the screens, out of full screen first.
+ *
+ * The audience page can be double-clicked into native full screen, and a
+ * full-screen window cannot be hidden in the same breath. Measured on a real
+ * window: `setFullScreen(false); hide()` is undone — macOS finishes the return
+ * from its full-screen space and puts the window back on screen with the
+ * projector black behind it. So the hide waits for `leave-full-screen`, the
+ * end of that transition, which lands about 1.2-1.5s after the click. The
+ * timer is only for a transition that never reports itself. Not full screen —
+ * the usual case, and all the stage's close ever is — hides at once.
+ */
+/*
+ * Hiding a full-screen window has to wait for macOS to leave full screen: a
+ * hide during that transition is undone when it lands. The wait is remembered
+ * on the window so that a reopen can take it back — an operator who closes and
+ * opens again has made one decision, not two, and the close they took back
+ * must not hide the window they just asked for.
+ */
+const OUTPUT_REVEAL_SETTLE_MS = 2000;
+
+function cancelOutputHide(win) {
+  if (!win) return;
+  win.__hideWanted = false;
+  if (win.__hideTimer) { clearTimeout(win.__hideTimer); win.__hideTimer = null; }
+  if (win.__hideAfterLeave) {
+    win.removeListener('leave-full-screen', win.__hideAfterLeave);
+    win.__hideAfterLeave = null;
+  }
+  /* A show that is still waiting for the window to leave full screen belongs
+     to the open that asked for it, and must not fire after a later close. */
+  if (win.__revealTimer) { clearTimeout(win.__revealTimer); win.__revealTimer = null; }
+  if (win.__revealAfterLeave) {
+    win.removeListener('leave-full-screen', win.__revealAfterLeave);
+    win.__revealAfterLeave = null;
+  }
+}
+
+function hideOutputWindow(win, broadcast = broadcastAudienceState) {
+  if (!win || win.isDestroyed()) return;
+  cancelOutputHide(win);
+  win.__hideWanted = true;
+  const hideNow = () => {
+    /* A reopen since this was armed has taken it back. */
+    if (!win.__hideWanted) return;
+    win.__hideWanted = false;
+    if (!win.isDestroyed()) win.hide();
+    /* After the hide, not before: a full-screen window is still on screen
+       until the transition lands, and the button should say what is true. */
+    broadcast();
+  };
+  if (!win.isFullScreen()) {
+    hideNow();
+    return;
+  }
+  win.__leavingFullScreen = true;
+  win.__hideAfterLeave = () => { win.__hideAfterLeave = null; hideNow(); };
+  win.once('leave-full-screen', win.__hideAfterLeave);
+  win.setFullScreen(false);
+  win.__hideTimer = setTimeout(() => { win.__hideTimer = null; hideNow(); }, 4000);
+}
+
+/**
+ * Put the output back on the screen, and make sure the show is the last word.
+ *
+ * A window that is still leaving full screen cannot be shown: macOS discards
+ * the show and finishes the transition, and then the close's deferred hide
+ * runs — which is how a second open came back with no picture and a button that
+ * said off. So the show waits for the transition to land (with a settle, since
+ * the event is not guaranteed on every platform), the pending hide is
+ * cancelled first, and the state is pushed once the window is really up.
+ */
+function revealWindowWhenReady(win, reveal) {
+  if (!win || win.isDestroyed()) return;
+  cancelOutputHide(win);
+  let shown = false;
+  const show = () => {
+    if (shown) return;
+    shown = true;
+    if (win.__revealTimer) { clearTimeout(win.__revealTimer); win.__revealTimer = null; }
+    if (win.__revealAfterLeave) {
+      win.removeListener('leave-full-screen', win.__revealAfterLeave);
+      win.__revealAfterLeave = null;
+    }
+    if (win.isDestroyed()) return;
+    /* Closed again since this was asked for: the close is the later word. */
+    if (win.__hideWanted) return;
+    reveal();
+  };
+  if (!win.__leavingFullScreen) {
+    show();
+    return;
+  }
+  win.__revealAfterLeave = show;
+  win.once('leave-full-screen', show);
+  win.__revealTimer = setTimeout(show, OUTPUT_REVEAL_SETTLE_MS);
+}
+
+function revealOutputWindow(win) {
+  revealWindowWhenReady(win, () => {
+    win.show();
+    broadcastDisplayState();
+    broadcastAudienceState();
+  });
+}
+
+/** The stage screen's copy: same rule, its own state and lamp. */
+function revealStageWindow(win) {
+  revealWindowWhenReady(win, () => {
+    win.show();
+    win.webContents.send('display:message', { type: 'display:update', state: displayState });
+    if (Object.keys(stageState).length > 0) win.webContents.send('stage:message', stageState);
+    broadcastStageWindows();
+  });
+}
+
 
 let stageDisplayWindow = null;
 
@@ -1644,10 +2650,9 @@ function createDisplayWindow(targetOrBounds, options = {}) {
         displayWindow.setBounds(explicitBounds || resizableOutputBounds(targetDisplay.bounds));
       }
       if (options.show !== false) {
-        displayWindow.show();
-        broadcastDisplayState();
+        revealOutputWindow(displayWindow);
       } else {
-        displayWindow.hide();
+        hideOutputWindow(displayWindow);
       }
       return displayWindow;
     }
@@ -1684,6 +2689,9 @@ function createDisplayWindow(targetOrBounds, options = {}) {
   });
 
   displayWindow.__isFrameless = isFullScreen;
+  displayWindow.__leavingFullScreen = false;
+  displayWindow.on('leave-full-screen', () => { displayWindow.__leavingFullScreen = false; });
+  displayWindow.on('enter-full-screen', () => { displayWindow.__leavingFullScreen = false; });
 
   if (isFullScreen) {
     displayWindow.setBounds(targetDisplay.bounds);
@@ -1703,7 +2711,10 @@ function createDisplayWindow(targetOrBounds, options = {}) {
     if (!app.isQuitting) {
       e.preventDefault();
       activeDisplayId = null;
-      displayWindow.hide();
+      /* Closed by the operator (Cmd+W, the window's own close), so the output
+         is no longer wanted and must not come back with a monitor. */
+      audienceFollow.closed();
+      hideOutputWindow(displayWindow);
       broadcastDisplayState();
     }
   });
@@ -1727,6 +2738,7 @@ function createDisplayWindow(targetOrBounds, options = {}) {
 
   displayWindow.webContents.on('did-finish-load', () => {
     broadcastDisplayState();
+    broadcastAudienceState();
     if (ndiService && ndiService.status().running) {
       ndiService.setDisplayWindow(displayWindow);
       ndiService.startCapture();
@@ -1755,15 +2767,13 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
         stageDisplayWindow.setBounds(bounds);
       }
       stageWindows.add(stageDisplayWindow);
+      /* Where it is now, and nothing left to restore: this window is on a
+         screen, whoever asked for it. */
+      stageFollow.placed(target.id);
       if (showWindow) {
-        stageDisplayWindow.show();
-        stageDisplayWindow.webContents.send('display:message', { type: 'display:update', state: displayState });
-        if (Object.keys(stageState).length > 0) stageDisplayWindow.webContents.send('stage:message', stageState);
+        revealStageWindow(stageDisplayWindow);
       } else {
-        if (stageDisplayWindow.isFullScreen()) {
-          stageDisplayWindow.setFullScreen(false);
-        }
-        stageDisplayWindow.hide();
+        hideOutputWindow(stageDisplayWindow, broadcastStageWindows);
       }
       broadcastStageWindows();
       return stageDisplayWindow;
@@ -1797,6 +2807,9 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
   });
 
   win.__isFrameless = isFullScreen;
+  win.__leavingFullScreen = false;
+  win.on('leave-full-screen', () => { win.__leavingFullScreen = false; });
+  win.on('enter-full-screen', () => { win.__leavingFullScreen = false; });
 
   if (isFullScreen) {
     win.setBounds(target.bounds);
@@ -1811,13 +2824,17 @@ function createStageDisplayWindow(targetDisplay, options = {}) {
   win.webContents.setAudioMuted(true);
 
   stageWindows.add(win);
+  stageFollow.placed(target.id);
   broadcastStageWindows();
 
   win.on('close', (e) => {
     if (!app.isQuitting) {
       e.preventDefault();
-      win.hide();
-      broadcastStageWindows();
+      /* Closed by the operator, so it is no longer wanted anywhere and must
+         not come back with a monitor. The hide waits for full screen to be
+         left, or the transition puts the window back on the screen. */
+      stageFollow.closed();
+      hideOutputWindow(win, broadcastStageWindows);
     }
   });
 
@@ -2045,7 +3062,7 @@ function broadcastDockPopouts() {
   const ids = Array.from(dockPopoutWindows.keys());
   buildAppMenu([...menuOpenIds, ...ids]);
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send('dock:popouts', ids);
+    if (!win.isDestroyed()) win.webContents.send('dock:popouts', ids, Array.from(dockPopoutDiscards));
   }
 }
 
@@ -2053,6 +3070,8 @@ function createDockPopoutWindow(dockId) {
   const id = String(dockId || '');
   const def = DOCK_DEFS.find((entry) => entry && entry.id === id);
   if (!def) return { ok: false, error: 'Unknown dock' };
+
+  dockPopoutDiscards.delete(id);
 
   const existing = dockPopoutWindows.get(id);
   if (existing && !existing.isDestroyed()) {
@@ -2124,6 +3143,28 @@ function createDockPopoutWindow(dockId) {
    the shipped build. */
 
 app.whenReady().then(async () => {
+  /* Up before anything else is initialized. The splash has nothing to say to
+     this process — no preload, no IPC, its version comes in the URL — so it can
+     start drawing and playing while the session handlers, the services and the
+     window bring-up below all run. Created at the end of bring-up it started
+     its 3.7s of animation only after the wait it was supposed to cover, which
+     put the whole splash on the far side of the launch instead of over it. */
+  const SPLASH_CEILING_MS = SPLASH_TIMING.handOverCeilingMs;
+
+  bootSplash = createSplashWindow();
+  splashArrival = new Promise((resolve) => {
+    const page = bootSplash.webContents;
+    page.once('did-finish-load', () => {
+      page
+        .executeJavaScript('window.__bspSettled ? window.__bspSettled() : 0', true)
+        .then(resolve, resolve);
+    });
+    /* A splash that never loads or never answers must not leave a waiter behind
+       and must not hold the launch: bring-up's own ceiling calls handOver, and
+       this only makes the promise itself finite. */
+    setTimeout(resolve, SPLASH_CEILING_MS);
+  });
+
   // Session permission request handler
   if (session && session.defaultSession) {
     /* Was `callback(true)` for everything. That handed camera, microphone,
@@ -2178,10 +3219,19 @@ app.whenReady().then(async () => {
   appStoreService = createAppStoreService({ app });
   stageLayoutsService = createStageLayoutsService({ app });
   mediaService = createMediaService({ app });
+  crewInbox = createCrewInbox({ app, mediaService });
+  crewDeviceStore = createCrewDeviceStore({ app });
   settingsService = createSettingsService({ app });
   deepgramService = createDeepgramService({
+    /* Every window, not just the operator's: the Live dock can be popped out
+       into a window of its own, and it subscribes to these from wherever it is.
+       It used to get nothing — no transcript, no state, no stall notice — while
+       the room was being transcribed. Only a Live panel listens, so the other
+       windows read and ignore. */
     emit: (event) => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('stt:event', event);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('stt:event', event);
+      }
     },
   });
   deepgramService.configure({
@@ -2195,6 +3245,24 @@ app.whenReady().then(async () => {
      build) is refused by setModel and simply leaves the default standing. */
   const savedLocalModel = settingsService.get('sttLocalModel');
   if (savedLocalModel) transcriptionService.setLocalModel(savedLocalModel);
+  /* Which runtime the operator picked. A Parakeet that has since been deleted
+     is refused here, which leaves the service on the catalogue default. */
+  const savedLocalEngine = settingsService.get('sttLocalEngine');
+  if (savedLocalEngine && savedLocalEngine !== 'onnx') {
+    const restored = transcriptionService.setActiveEngine(savedLocalEngine);
+    /* A saved Parakeet that is no longer on disk is kept as the operator's
+       choice and reported as a fallback; the log says which engine answered
+       instead, once, at launch. */
+    if (!restored.ok) console.warn(`[stt] could not restore ${savedLocalEngine}: ${restored.error}`);
+    else console.log(`[stt] restored the saved on-device engine: ${restored.activeEngine}`);
+  }
+  /* The embedding half of the matcher, opened off the critical path: it reads
+     a 48 MB vector file when one exists and does nothing when one does not. */
+  setTimeout(() => {
+    createHybridMatcher({ app })
+      .then((matcher) => { verseMatcher = matcher; })
+      .catch(() => { verseMatcher = null; });
+  }, 2500);
   obsService = createObsService({
     emit: (event) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('obs:event', event);
@@ -2244,6 +3312,23 @@ app.whenReady().then(async () => {
     }
     return { ok: true };
   });
+  /* Close Window in a popout: the window goes and the panel goes with it, the
+     same as Close Panel in a docked tab. Docking the panel back is the other
+     menu item and closes the window without naming it here. */
+  ipcMain.handle('dock:discardPopout', (_, p) => {
+    const id = String(p?.id || p || '');
+    const win = dockPopoutWindows.get(id);
+    if (!win || win.isDestroyed()) return { ok: false };
+    dockPopoutDiscards.add(id);
+    win.close();
+    return { ok: true };
+  });
+  /* A dock in a window of its own asked for another dock to be opened. The
+     operator window owns the layout, so it does the opening. */
+  ipcMain.on('dock:reveal', (_, id) => {
+    if (!id) return;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('dock:reveal-request', String(id));
+  });
   ipcMain.handle('dock:focusPopout', (_, p) => {
     const win = dockPopoutWindows.get(String(p?.id || ''));
     if (!win || win.isDestroyed()) return { ok: false };
@@ -2263,6 +3348,44 @@ app.whenReady().then(async () => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
         win.webContents.send('store:syncRequest');
+      }
+    }
+  });
+
+  /* bsp:sync-bible is a window event, so a Live or Queue dock popped out into
+     its own window could not move the Bible panel in another one — the click
+     went nowhere. The window that asked relays the same detail here and it is
+     handed to every other window, which dispatches the event locally; the
+     panel does not care which window asked. */
+  ipcMain.on('bible:sync', (event, detail) => {
+    if (!detail || typeof detail.book !== 'string' || !detail.chapter) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('bible:sync-remote', detail);
+      }
+    }
+  });
+
+  /* And the message hand-off, for the same reason: a Queue row or a crew
+     message loads text into Announce, which may be in a window of its own. */
+  ipcMain.on('message:sync', (event, detail) => {
+    if (!detail || (!detail.text && !detail.title)) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('message:sync-remote', detail);
+      }
+    }
+  });
+
+  /* bsp:sync-song is the same story: a Queue click takes the Songs panel with
+     it, and once either dock is in a window of its own the click stops at the
+     boundary. Relayed the way the Bible move is. */
+  ipcMain.on('song:sync', (event, detail) => {
+    if (!detail || typeof detail !== 'object') return;
+    if (!detail.songId && !detail.songTitle && !detail.text) return;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.id !== event.sender.id) {
+        win.webContents.send('song:sync-remote', detail);
       }
     }
   });
@@ -2291,8 +3414,15 @@ app.whenReady().then(async () => {
     else setDisplayState({ blackout: !displayState.blackout });
   });
   globalShortcut.register('CommandOrControl+Shift+N', () => { ndiService?.start(DEFAULT_NDI_NAME); });
-  globalShortcut.register('CommandOrControl+Shift+E', () => { setEndArm(false); sessionHistory?.endSession(); });
-  globalShortcut.register('CommandOrControl+Shift+P', () => { sessionHistory?.startSession(); });
+  globalShortcut.register('CommandOrControl+Shift+E', () => {
+    setEndArm(false);
+    sessionHistory?.endSession();
+    broadcastSessionChanged();
+  });
+  globalShortcut.register('CommandOrControl+Shift+P', () => {
+    sessionHistory?.startSession();
+    broadcastSessionChanged();
+  });
   globalShortcut.register('F5', () => { if (displayWindow && !displayWindow.isDestroyed()) displayWindow.reload(); });
 
   // ── IPC ──
@@ -2308,7 +3438,15 @@ app.whenReady().then(async () => {
     const target = chooseDisplay(displayId);
     if (!target) return { ok: false, error: 'No displays available' };
     activeDisplayId = String(target.id);
+    /* Wanted, and wanted here: if this monitor disappears the output waits for
+       it rather than for another button press. */
+    audienceFollow.placed(activeDisplayId);
     createDisplayWindow(target, { show: true });
+    /* A window that is still leaving full screen cannot be shown yet, and the
+       reveal broadcasts when it really is up. Broadcasting here would say off
+       for the window the operator has just asked for, and then be contradicted
+       a second later. */
+    if (audienceIsOpen()) broadcastAudienceState();
     return { ok: true, displayId: activeDisplayId, label: getDisplayPayload().find((d) => d.id === activeDisplayId)?.label || '' };
   });
   ipcMain.handle('display:toggleFullScreen', () => {
@@ -2319,20 +3457,36 @@ app.whenReady().then(async () => {
     }
     return false;
   });
+  /* Out of full screen before hiding, or the window comes back: see
+     hideOutputWindow. */
   ipcMain.handle('display:close', () => {
     activeDisplayId = null;
-    if (displayWindow && !displayWindow.isDestroyed()) {
-      displayWindow.hide();
-    }
+    /* Deliberately closed: a monitor plugged in later must not undo it. */
+    audienceFollow.closed();
+    hideOutputWindow(displayWindow);
+    broadcastAudienceState();
     return { ok: true };
   });
   ipcMain.handle('display:getDisplays', () => getDisplayPayload());
   ipcMain.handle('display:getActive', () => ({ ok: true, displayId: activeDisplayId, isOpen: Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()) }));
   ipcMain.handle('display:sendState', (_, s) => setDisplayState(s));
-  ipcMain.handle('display:getState', () => displayState);
+  ipcMain.handle('display:getState', (event) => {
+    /* A feed window is not the projector. Its retained copy has to be the
+       transformed one, or a feed opened mid-standby or mid-hold paints the raw
+       state (card, logo, hidden scene) until the next push — the exact thing
+       the clean-feed rule exists to keep off the wire. */
+    for (const [feedId, win] of ndiFeedWindows.entries()) {
+      if (win && !win.isDestroyed() && win.webContents.id === event.sender.id) {
+        return transformDisplayStateForFeed(displayState, feedConfigFor(feedId));
+      }
+    }
+    return displayState;
+  });
   ipcMain.handle('display:isOpen', () => Boolean(activeDisplayId && displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()));
   ipcMain.handle('display:getStatus', () => ({
-    isOpen: !!(displayWindow && !displayWindow.isDestroyed()),
+    /* A hidden window is kept for reuse, so its existence is not the answer
+       the panel asks for: after Close it must read as closed. */
+    isOpen: !!(displayWindow && !displayWindow.isDestroyed() && displayWindow.isVisible()),
     url: 'Electron IPC display',
     // Null rather than a plausible-looking URL when nothing is listening —
     // the projector is unaffected by this, but the remote genuinely is not
@@ -2342,7 +3496,13 @@ app.whenReady().then(async () => {
        this machine. remoteUrl is the network address, which is the whole point
        of a remote: 127.0.0.1 on a phone is the phone. */
     browserUrl: httpServerError ? null : `http://127.0.0.1:${displayPort}/display.html?token=${remoteToken}`,
-    remoteUrl: httpServerError ? null : `http://${lanAddress()}:${displayPort}/remote.html?token=${remoteToken}`,
+    /* remoteUrl is the network address — 127.0.0.1 on a phone is the phone —
+       and secureRemoteUrl is the same page over https, the only form a phone
+       will grant a microphone to. Both come from the ranked address list;
+       remoteUrls carries the whole list for the Settings panel. */
+    ...phoneRemoteLinks(),
+    securePort: remoteSecurePort || null,
+    secureError: remoteSecureError || null,
     port: httpServerError ? null : displayPort,
     serverError: httpServerError,
     clients: wss ? wss.clients.size : 0,
@@ -2378,22 +3538,24 @@ app.whenReady().then(async () => {
      lamp for "the stage is up", so the off state it promises has to be the
      whole of it. `close`, not `destroy` — the window's own teardown runs. */
   ipcMain.handle('stage-display:close', () => {
-    if (stageDisplayWindow && !stageDisplayWindow.isDestroyed()) {
-      if (stageDisplayWindow.isFullScreen()) {
-        stageDisplayWindow.setFullScreen(false);
-      }
-      stageDisplayWindow.hide();
+    /* Deliberately closed: a monitor plugged in later must not undo it. Every
+       stage screen is taken down, and each hide waits for full screen to be
+       left: hiding a full-screen window is undone when the transition lands,
+       which put a closed stage screen back on the wall. */
+    stageFollow.closed();
+    const windows = new Set();
+    if (stageDisplayWindow && !stageDisplayWindow.isDestroyed()) windows.add(stageDisplayWindow);
+    for (const win of liveStageWindows()) {
+      if (win && !win.isDestroyed()) windows.add(win);
     }
-    for (const win of [...liveStageWindows()]) {
-      if (win && !win.isDestroyed()) {
-        if (win.isFullScreen()) win.setFullScreen(false);
-        win.hide();
-      }
-    }
+    for (const win of windows) hideOutputWindow(win, () => {});
     broadcastStageWindows();
     return { ok: true, open: false };
   });
-  ipcMain.handle('stage-display:isOpen', () => liveStageWindows().size > 0);
+  /* On screen, not merely present: closing and unplugging both leave a hidden
+     window behind for reuse, and a lamp that reads them as open is a lamp the
+     operator cannot trust. */
+  ipcMain.handle('stage-display:isOpen', () => [...liveStageWindows()].some((win) => win.isVisible()));
   ipcMain.handle('stage-designer:open', () => { createStageDesignerWindow(); return true; });
   ipcMain.on('stage-designer:dirty', (event, dirty) => dirtyDesigners.set(event.sender.id, !!dirty));
 
@@ -2451,51 +3613,23 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('get:platform', () => process.platform);
   ipcMain.handle('get:userDataPath', () => app.getPath('userData'));
-  ipcMain.handle('get:version', () => app.getVersion());
+  ipcMain.handle('get:version', () => APP_VERSION);
   ipcMain.handle('get:displayUrl', () => `http://127.0.0.1:${displayPort}/display.html?token=${remoteToken}`);
 
+  /* Families, read from each font file's own `name` table. The file name is
+     not a family: "AdventPro-ExtraLight.ttf" is a file in the family "Advent
+     Pro", and offering the file name put a font in the picker that changed
+     nothing when it was chosen. See electron/system-fonts.cjs. */
   let cachedSystemFonts = null;
   ipcMain.handle('fonts:getSystemFonts', async () => {
     if (cachedSystemFonts && cachedSystemFonts.length > 0) {
       return cachedSystemFonts;
     }
     try {
-      const families = new Set();
-      const platform = process.platform;
-      const dirs = [];
-      if (platform === 'darwin') {
-        dirs.push('/System/Library/Fonts', '/Library/Fonts', path.join(os.homedir(), 'Library/Fonts'));
-      } else if (platform === 'win32') {
-        const winDir = process.env.WINDIR || 'C:\\Windows';
-        dirs.push(path.join(winDir, 'Fonts'));
-      } else {
-        dirs.push('/usr/share/fonts', '/usr/local/share/fonts', path.join(os.homedir(), '.fonts'), path.join(os.homedir(), '.local/share/fonts'));
-      }
-
-      function scan(dir) {
-        try {
-          if (!fs.existsSync(dir)) return;
-          const files = fs.readdirSync(dir, { withFileTypes: true });
-          for (const f of files) {
-            if (f.isDirectory()) {
-              scan(path.join(dir, f.name));
-            } else {
-              const ext = path.extname(f.name).toLowerCase();
-              if (['.ttf', '.otf', '.ttc', '.woff', '.woff2'].includes(ext)) {
-                let name = path.basename(f.name, ext);
-                name = name.replace(/[-_](Regular|Bold|Italic|Light|Medium|Black|SemiBold|ExtraBold|Thin|Heavy|Oblique)/gi, '');
-                name = name.replace(/([a-z])([A-Z])/g, '$1 $2').trim();
-                if (name && name.length > 1 && !name.startsWith('.')) {
-                  families.add(name);
-                }
-              }
-            }
-          }
-        } catch (_) {}
-      }
-
-      dirs.forEach(scan);
-      cachedSystemFonts = Array.from(families).sort((a, b) => a.localeCompare(b));
+      const { scanSystemFonts } = require('./system-fonts.cjs');
+      const started = Date.now();
+      cachedSystemFonts = scanSystemFonts();
+      console.log(`[fonts] ${cachedSystemFonts.length} families on disk in ${Date.now() - started} ms`);
       return cachedSystemFonts;
     } catch (err) {
       console.warn('[fonts:getSystemFonts] Error querying fonts:', err);
@@ -2534,12 +3668,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('bible:getBooks', (_, v) => bibleService.getBooks(v));
   ipcMain.handle('bible:getChapter', (_, p) => bibleService.getChapter(p?.versionId, p?.book, p?.chapter));
   ipcMain.handle('bible:search', (_, p) => bibleService.search(p?.versionId, p?.query, p?.limit, { book: p?.book || '' }));
+  /* One parser for the whole app: the panel asks the service what a typed
+     reference means rather than keeping its own copy of the grammar. */
+  ipcMain.handle('bible:parseReference', (_, p) => ({
+    normalized: bibleService.normalizeReferenceQuery(p?.query),
+    reference: bibleService.parseReference(p?.query, p?.versionId),
+  }));
   ipcMain.handle('bible:pick', async () => {
     const res = await dialog.showOpenDialog({
       title: 'Import Bible Translation',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Bible Files (*.xml, *.osis, *.usfx, *.xmm, *.usfm, *.sfm, *.json, *.csv, *.sqlite, *.db)', extensions: ['xml', 'osis', 'usfx', 'xmm', 'usfm', 'sfm', 'json', 'csv', 'sqlite', 'db', 'bible'] },
+        { name: 'Bible Files (*.bib, *.ewb, *.xml, *.osis, *.usfx, *.xmm, *.usfm, *.sfm, *.json, *.csv, *.sqlite, *.db)', extensions: ['bib', 'ewb', 'xml', 'osis', 'usfx', 'xmm', 'usfm', 'sfm', 'json', 'csv', 'sqlite', 'db', 'bible'] },
+        { name: 'EasyWorship Bible Plugins (*.ewb)', extensions: ['ewb'] },
+        { name: 'BibleShow Libraries (*.bib)', extensions: ['bib'] },
         { name: 'XML / OSIS / USFX / OpenSong (*.xml, *.osis, *.usfx, *.xmm)', extensions: ['xml', 'osis', 'usfx', 'xmm'] },
         { name: 'USFM Scripture Files (*.usfm, *.sfm)', extensions: ['usfm', 'sfm'] },
         { name: 'JSON & CSV Files (*.json, *.csv)', extensions: ['json', 'csv'] },
@@ -2554,10 +3696,45 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('bible:importFile', (_, p) => bibleService.importBibleFile(p || {}));
   ipcMain.handle('bible:deleteVersion', (_, p) => bibleService.deleteVersion(p?.versionId || p));
+  ipcMain.handle('bible:updateVersion', (_, p) => bibleService.updateVersionLabels(p || {}));
 
-  ipcMain.handle('verse:detect', (_, p) => verseDetectionService.detect(p?.text, p?.options || {}));
+  /*
+   * Detection, with the embedding half when its vector file is on disk.
+   *
+   * The embedder is asynchronous and capped below at 150 ms, so the answer a
+   * live service waits for is still one detection old. When it is not ready —
+   * no vectors yet, no model, a failed download — this is the BM25 call it
+   * always was. Nothing about detection depends on it having worked.
+   */
+  ipcMain.handle('verse:detect', async (_, p) => {
+    const options = p?.options || {};
+    const text = p?.text;
+    if (!verseMatcher || !verseMatcher.ready || typeof text !== 'string' || text.trim().length < 8) {
+      return verseDetectionService.detect(text, options);
+    }
+    let queryVector = null;
+    try {
+      /* A cap, not a wait: while the embedder is still loading its model this
+         call answers on BM25, and the next one has the vector. Live detection
+         must never be late because a matcher is waking up. */
+      queryVector = await Promise.race([
+        verseMatcher.embed(text),
+        new Promise((resolve) => setTimeout(() => resolve(null), 150)),
+      ]);
+    } catch (_) { /* BM25 only for this call */ }
+    return verseDetectionService.detect(text, queryVector
+      ? { ...options, queryVector, rerank: verseMatcher.rerank }
+      : options);
+  });
   ipcMain.handle('verse:warmIndex', (_, p) => verseDetectionService.warmIndex(p?.versionId || 'KJV'));
   ipcMain.handle('verse:indexStatus', () => verseDetectionService.indexStatus());
+  ipcMain.handle('verse:matcherStatus', async () => (verseMatcher ? verseMatcher.status() : { ok: true, ready: false, reason: 'not started' }));
+  /* One press, one build. The vectors are then a file in the app data folder
+     and every start after this reads them instead of computing them. */
+  ipcMain.handle('verse:buildEmbeddings', async () => {
+    if (!verseMatcher) verseMatcher = await createHybridMatcher({ app });
+    return verseMatcher.build();
+  });
 
   /* The renderer's own Strong's tagging, asked over IPC. The word table the
      desk tags with lives in the renderer, and a second copy up here is exactly
@@ -2575,7 +3752,16 @@ app.whenReady().then(async () => {
   ipcMain.handle('ai:warmup', (_, p) => transcriptionService.warmup(p));
   ipcMain.handle('ai:transcribe', (_, p) => transcriptionService.transcribe(p));
   ipcMain.handle('ai:dispose', (_, p) => transcriptionService.dispose(p));
-  ipcMain.handle('ai:setEngine', (_, e) => transcriptionService.setActiveEngine(e));
+  /* 'local' is what the dock's own buttons send (the cloud/local pair), and it
+     means the transformer catalogue — the same thing as 'onnx'. */
+  ipcMain.handle('ai:setEngine', (_, e) => {
+    const name = e === 'local' ? 'onnx' : e;
+    const result = transcriptionService.setActiveEngine(name);
+    if (result?.ok) settingsService?.set({ sttLocalEngine: name });
+    return result;
+  });
+  ipcMain.handle('ai:downloadParakeet', () => transcriptionService.downloadParakeet());
+  ipcMain.handle('ai:cancelParakeetDownload', () => transcriptionService.cancelParakeetDownload());
   /* Remember the pick. The weights are a download, so a choice that did not
      survive a restart would cost the operator the fetch again. */
   ipcMain.handle('ai:setLocalModel', (_, m) => {
@@ -2606,8 +3792,10 @@ app.whenReady().then(async () => {
     return r || { ok: false, error: 'NDI service unavailable' };
   });
 
-  ipcMain.handle('ndi:stop', () => {
-    const r = ndiService?.stopAll() || { ok: true };
+  ipcMain.handle('ndi:stop', async () => {
+    /* Awaited: stopping blanks the wire first (see ndi-service.stopFeed), and the
+       windows must not go away before that has had its beat. */
+    const r = (await ndiService?.stopAll()) || { ok: true };
     for (const win of ndiFeedWindows.values()) {
       if (win && !win.isDestroyed()) win.close();
     }
@@ -2625,7 +3813,7 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('ndi:stopFeed', async (_, feedId) => {
-    const r = ndiService?.stopFeed(feedId);
+    const r = (await ndiService?.stopFeed(feedId)) || { ok: true };
     const win = ndiFeedWindows.get(feedId);
     if (win && !win.isDestroyed()) {
       win.close();
@@ -2644,7 +3832,16 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('ndi:getFeeds', async () => {
     const feeds = settingsService?.get('ndiFeeds') || [];
-    return { ok: true, feeds };
+    return { ok: true, feeds, suppressBranding: settingsService?.get('ndiSuppressBranding') === true };
+  });
+
+  ipcMain.handle('ndi:setSuppressBranding', async (_, suppress) => {
+    settingsService?.set({ ndiSuppressBranding: Boolean(suppress) });
+    /* Feed windows repaint only when state is pushed, and this switch changes how
+       state is transformed rather than the state itself. Push once so an open
+       feed drops its standby card the moment the operator flips the switch. */
+    broadcastDisplayState();
+    return { ok: true, suppressBranding: Boolean(suppress) };
   });
 
   ipcMain.handle('desktop:get-sources', async (_e, opts = { types: ['window', 'screen'] }) => {
@@ -2676,10 +3873,71 @@ app.whenReady().then(async () => {
   });
 
   // Session history IPC
-  ipcMain.handle('session:start', (_, p) => sessionHistory?.startSession(p?.name));
-  ipcMain.handle('session:rename', (_, p) => sessionHistory?.renameSession(p?.name));
-  ipcMain.handle('session:armEnd', (_, p) => ({ ok: true, ...setEndArm(p?.armed !== false) }));
-  ipcMain.handle('session:end', () => { setEndArm(false); return sessionHistory?.endSession(); });
+  ipcMain.handle('crew:list', () => ({
+    ok: true,
+    messages: crewInbox?.list() || [],
+    devices: crewDeviceList(),
+  }));
+  ipcMain.handle('crew:send', (_, p) => sendCrewFromDesk(p || {}));
+  ipcMain.handle('crew:edit', (_, p) => editCrewFromDesk(p || {}));
+  ipcMain.handle('crew:remove', (_, p) => removeCrewMessage(p?.id));
+  /** Keeping a voice note: the clip lands wherever the operator picks. */
+  ipcMain.handle('crew:saveAttachment', async (_, p) => {
+    const source = crewInbox?.attachmentPath(p?.id);
+    if (!source) return { ok: false, error: 'That file is not in the chat any more' };
+    const extension = path.extname(source);
+    const suggested = String((p && p.name) || 'Voice note').replace(/[\\/:*?"<>|]/g, '-').slice(0, 60) || 'Voice note';
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Save from the chat',
+      defaultPath: path.join(app.getPath('downloads'), suggested + extension),
+      properties: ['createDirectory', 'showOverwriteConfirmation'],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    try {
+      fs.copyFileSync(source, result.filePath);
+      return { ok: true, path: result.filePath };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : 'Could not save that' };
+    }
+  });
+  ipcMain.handle('crew:clear', () => {
+    crewInbox?.clear();
+    pushCrewInbox();
+    return { ok: true, messages: [] };
+  });
+  /* The phones the desk has paired, and the invite behind the barcode. */
+  ipcMain.handle('crew:paired', () => ({ ok: true, ...crewPairedState() }));
+  ipcMain.handle('crew:newInvite', () => {
+    mintCrewInvite();
+    announceCrewPaired();
+    return { ok: true, ...crewPairedState() };
+  });
+  ipcMain.handle('crew:revokeDevice', (_, p) => {
+    dismissCrewDevice(p && p.key);
+    return { ok: true, ...crewPairedState() };
+  });
+  ipcMain.handle('crew:lock', () => ({ ok: true, removed: lockCrewLink(), ...crewPairedState() }));
+  ipcMain.handle('session:start', (_, p) => {
+    const result = sessionHistory?.startSession(p?.name);
+    broadcastSessionChanged();
+    return result;
+  });
+  ipcMain.handle('session:rename', (_, p) => {
+    const result = sessionHistory?.renameSession(p?.name);
+    broadcastSessionChanged();
+    return result;
+  });
+  ipcMain.handle('session:armEnd', (_, p) => {
+    const result = { ok: true, ...setEndArm(p?.armed !== false) };
+    broadcastSessionChanged();
+    return result;
+  });
+  ipcMain.handle('session:end', () => {
+    setEndArm(false);
+    const result = sessionHistory?.endSession();
+    broadcastSessionChanged();
+    return result;
+  });
   ipcMain.handle('session:addEntry', (_, p) => {
     const r = sessionHistory?.addEntry(p);
     if (p?.reference) setDisplayState({ scene: { content: { text: p.text, reference: p.reference, version: p.version || 'KJV' } }, type: 'verse' });
@@ -2704,7 +3962,9 @@ app.whenReady().then(async () => {
       const timer = setTimeout(() => controller.abort(), 10000);
       const res = await fetch(url, {
         headers: {
-          'User-Agent': 'BibleSongProStudio/3.4.0 (https://github.com/Johnbatey/bible-song-pro-studio)',
+          /* The running version, not a literal: a hardcoded one goes stale on
+             the next bump and then misreports itself to every request. */
+          'User-Agent': `BibleSongProStudio/${APP_VERSION} (https://github.com/Johnbatey/bible-song-pro-studio)`,
         },
         signal: controller.signal,
       });
@@ -2810,8 +4070,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('obs:refresh', () => obsService?.refreshState() || { ok: false });
 
   // Media library IPC
-  ipcMain.handle('media:list', () => mediaService?.list() || { ok: false, items: [] });
-  ipcMain.handle('media:import', (_, p) => mediaService?.importPaths(p?.paths) || { ok: false, items: [], errors: ['Media service unavailable'] });
+  ipcMain.handle('media:list', () => mediaService?.list() || { ok: false, items: [], folders: [] });
+  ipcMain.handle('media:import', (_, p) => mediaService?.importPaths(p?.paths, p?.folderId) || { ok: false, items: [], errors: ['Media service unavailable'] });
   ipcMain.handle('media:importOptimized', (_, p) => mediaService?.importOptimizedImage(p?.path) || { ok: false, error: 'Media service unavailable' });
   ipcMain.handle('media:remove', (_, p) => mediaService?.remove(p?.id) || { ok: false });
   ipcMain.handle('media:relink', (_, p) => mediaService?.relink(p?.id, p?.path) || { ok: false, error: 'Media service unavailable' });
@@ -2841,8 +4101,14 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
   ipcMain.handle('media:rename', (_, p) => mediaService?.rename(p?.id, p?.name) || { ok: false });
+  /* The library's bins: a folder is a label on entries, never a directory on
+     disk, so these four only touch the index and its folder list. */
+  ipcMain.handle('media:folders:create', (_, p) => mediaService?.createFolder(p?.name) || { ok: false, error: 'Media service unavailable' });
+  ipcMain.handle('media:folders:rename', (_, p) => mediaService?.renameFolder(p?.id, p?.name) || { ok: false, error: 'Media service unavailable' });
+  ipcMain.handle('media:folders:remove', (_, p) => mediaService?.deleteFolder(p?.id) || { ok: false, error: 'Media service unavailable' });
+  ipcMain.handle('media:move', (_, p) => mediaService?.moveItem(p?.id, p?.folderId) || { ok: false, error: 'Media service unavailable' });
   ipcMain.handle('media:baseUrl', () => `http://localhost:${displayPort}`);
-  ipcMain.handle('media:pick', async () => {
+  ipcMain.handle('media:pick', async (_, p) => {
     const result = await dialog.showOpenDialog(mainWindow, {
       title: 'Import Media',
       properties: ['openFile', 'multiSelections'],
@@ -2853,7 +4119,7 @@ app.whenReady().then(async () => {
       ],
     });
     if (result.canceled || result.filePaths.length === 0) return { ok: false, items: [], errors: [], canceled: true };
-    return mediaService?.importPaths(result.filePaths) || { ok: false, items: [], errors: [] };
+    return mediaService?.importPaths(result.filePaths, p?.folderId) || { ok: false, items: [], errors: [] };
   });
   ipcMain.handle('media:pickSingleFile', async (_, options) => {
     const isImageOnly = options?.type === 'image';
@@ -3139,7 +4405,7 @@ app.whenReady().then(async () => {
       const issueBody = `### ${typeLabel}\n\n` +
         `**Church / Community**: ${church}\n` +
         `**Blocking Issue**: ${isBlocking}\n` +
-        `**App Version**: ${app.getVersion()}\n` +
+        `**App Version**: ${APP_VERSION}\n` +
         `**OS**: ${process.platform} (${process.arch})\n\n` +
         `---\n` +
         `### Description\n\n${desc}\n`;
@@ -3155,7 +4421,7 @@ app.whenReady().then(async () => {
           body: issueBody,
           type: payload?.type,
           churchName: church,
-          version: app.getVersion(),
+          version: APP_VERSION,
         });
         const req = https.request(url, {
           method: 'POST',
@@ -3176,69 +4442,276 @@ app.whenReady().then(async () => {
     }
   });
 
-  // Automatic GitHub Releases update check handler
-  ipcMain.handle('app:checkForUpdates', async () => {
+  /* ── In-app updates ─────────────────────────────────────────────────────
+     The release notes and the version test come from the GitHub API, because
+     that is where the notes are written. The bytes come from electron-builder's
+     own metadata (latest.yml / latest-linux.yml) through electron-updater, so
+     the update lands where the app already lives. macOS is the exception: we
+     ship unsigned, and Squirrel.Mac refuses to apply an update it cannot
+     verify, so a Mac downloads the DMG and the operator drags it across. */
+  const httpsClient = require('https');
+  const UPDATE_REPO = 'Johnbatey/bible-song-pro-studio';
+  const UPDATE_USER_AGENT = 'Bible-Song-Pro-Studio-App';
+
+  /* Kept from the check: the installer URL is already in that payload, and
+     asking GitHub again when Download is clicked is a second chance to be
+     rate-limited on a Sunday morning. */
+  let lastRelease = null;
+  let downloadedInstallerPath = null;
+  let autoUpdaterRef = null;
+
+  const sendUpdateStatus = (payload) => {
     try {
-      const currentVersion = app.getVersion();
-      const https = require('https');
-      
-      const data = await new Promise((resolve, reject) => {
-        const req = https.get(
-          'https://api.github.com/repos/Johnbatey/bible-song-pro-studio/releases/latest',
-          {
-            headers: {
-              'User-Agent': 'Bible-Song-Pro-Studio-App',
-              'Accept': 'application/vnd.github.v3+json',
-            },
-            timeout: 6000,
-          },
-          (res) => {
-            if (res.statusCode < 200 || res.statusCode >= 300) {
-              return reject(new Error(`HTTP ${res.statusCode}`));
-            }
-            let body = '';
-            res.on('data', (chunk) => { body += chunk; });
-            res.on('end', () => {
-              try {
-                resolve(JSON.parse(body));
-              } catch (e) {
-                reject(e);
-              }
-            });
-          }
-        );
-        req.on('error', reject);
-        req.on('timeout', () => {
-          req.destroy();
-          reject(new Error('Request timeout'));
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app:updateStatus', payload);
+      }
+    } catch (_) { /* the window can go away mid-download; the file still lands */ }
+  };
+
+  /* electron-builder writes app-update.yml alongside the app only when it
+     builds an installer target. A build without it has no feed to read, so the
+     download step has to stay manual rather than fail after the click. */
+  const hasUpdateFeed = () => {
+    try {
+      return fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'));
+    } catch (_) {
+      return false;
+    }
+  };
+
+  /* Windows (NSIS) and a Linux AppImage can replace themselves in place. A
+     .deb install, a dev run and every Mac cannot, and the UI says which. */
+  const canSelfInstall = () =>
+    app.isPackaged &&
+    hasUpdateFeed() &&
+    (process.platform === 'win32' ||
+      (process.platform === 'linux' && Boolean(process.env.APPIMAGE)));
+
+  const pickInstallerAsset = (release) => {
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const patterns = process.platform === 'darwin'
+      ? [(n) => n.endsWith('.dmg') && n.includes(`-${arch}.`), (n) => n.endsWith('.dmg')]
+      : process.platform === 'linux'
+        ? [(n) => n.endsWith('.deb')]
+        : [(n) => n.endsWith('.exe')];
+    for (const matches of patterns) {
+      const asset = assets.find((a) => matches(String(a?.name || '').toLowerCase()));
+      if (asset?.browser_download_url) return asset;
+    }
+    return null;
+  };
+
+  /* GitHub answers an asset download with a redirect to its object store, so
+     the hop has to be followed rather than treated as an error. */
+  const downloadToFile = (url, destPath, redirectsLeft = 5) =>
+    new Promise((resolve, reject) => {
+      const req = httpsClient.get(url, {
+        headers: { 'User-Agent': UPDATE_USER_AGENT, Accept: 'application/octet-stream' },
+        timeout: 30000,
+      }, (res) => {
+        const status = res.statusCode || 0;
+        const location = res.headers?.location;
+        if (status >= 300 && status < 400 && location && redirectsLeft > 0) {
+          res.resume();
+          resolve(downloadToFile(new URL(location, url).toString(), destPath, redirectsLeft - 1));
+          return;
+        }
+        if (status !== 200) {
+          res.resume();
+          reject(new Error(`Download failed (HTTP ${status})`));
+          return;
+        }
+        const total = Number(res.headers['content-length']) || 0;
+        let received = 0;
+        const out = fs.createWriteStream(destPath);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          sendUpdateStatus({
+            state: 'downloading',
+            percent: total > 0 ? Math.min(100, (received / total) * 100) : null,
+          });
         });
+        res.on('error', (err) => { out.destroy(); reject(err); });
+        out.on('error', reject);
+        out.on('finish', () => out.close(() => resolve(destPath)));
+        res.pipe(out);
       });
+      req.on('timeout', () => { req.destroy(); reject(new Error('Download timed out')); });
+      req.on('error', reject);
+    });
 
-      const rawTag = (data?.tag_name || '').replace(/^v/, '').trim();
-      if (!rawTag) return { ok: true, updateAvailable: false, currentVersion };
+  /* Only reached after canSelfInstall() has said this build can update itself,
+     so electron-updater is never touched by a dev run or on a Mac. */
+  const getAutoUpdater = () => {
+    if (autoUpdaterRef) return autoUpdaterRef;
+    try {
+      const { autoUpdater } = require('electron-updater');
+      /* Never download on a check: the operator reads the notes first, and the
+         bytes only move when they ask for them. */
+      autoUpdater.autoDownload = false;
+      autoUpdater.autoInstallOnAppQuit = true;
+      autoUpdater.on('download-progress', (p) => sendUpdateStatus({
+        state: 'downloading',
+        percent: Math.max(0, Math.min(100, Number(p?.percent) || 0)),
+      }));
+      autoUpdater.on('update-downloaded', () => sendUpdateStatus({ state: 'downloaded' }));
+      autoUpdater.on('error', (err) => sendUpdateStatus({
+        state: 'error',
+        message: err?.message || String(err),
+      }));
+      autoUpdaterRef = autoUpdater;
+    } catch (err) {
+      console.warn('[update] electron-updater unavailable:', err?.message || err);
+    }
+    return autoUpdaterRef;
+  };
 
-      const parseSemver = (v) => v.split('.').map((n) => parseInt(n, 10) || 0);
-      const [curMaj, curMin, curPat] = parseSemver(currentVersion);
-      const [latestMaj, latestMin, latestPat] = parseSemver(rawTag);
+  const fetchLatestRelease = () => new Promise((resolve, reject) => {
+    const req = httpsClient.get(
+      `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`,
+      {
+        headers: {
+          'User-Agent': UPDATE_USER_AGENT,
+          'Accept': 'application/vnd.github.v3+json',
+        },
+        timeout: 6000,
+      },
+      (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { body += chunk; });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('Request timeout'));
+    });
+  });
 
-      let updateAvailable = false;
-      if (latestMaj > curMaj) updateAvailable = true;
-      else if (latestMaj === curMaj && latestMin > curMin) updateAvailable = true;
-      else if (latestMaj === curMaj && latestMin === curMin && latestPat > curPat) updateAvailable = true;
+  /** True when `candidate` (3.5.2) is a later release than `current` (3.4.2). */
+  const isNewerVersion = (candidate, current) => {
+    const a = String(candidate).split('.').map((n) => parseInt(n, 10) || 0);
+    const b = String(current).split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+      const diff = (a[i] || 0) - (b[i] || 0);
+      if (diff !== 0) return diff > 0;
+    }
+    return false;
+  };
 
+  /* The one check the banner, the Settings row and the background poll all
+     use. The notes are GitHub's, because that is where they are written. */
+  ipcMain.handle('app:checkForUpdates', async () => {
+    const currentVersion = APP_VERSION;
+    try {
+      const release = await fetchLatestRelease();
+      lastRelease = release;
+
+      const latestVersion = String(release?.tag_name || '').replace(/^v/, '').trim();
       return {
         ok: true,
-        updateAvailable,
+        updateAvailable: Boolean(latestVersion) && isNewerVersion(latestVersion, currentVersion),
         currentVersion,
-        latestVersion: rawTag,
-        releaseName: data?.name || `Version ${rawTag}`,
-        releaseNotes: data?.body || '',
-        releaseUrl: data?.html_url || 'https://github.com/Johnbatey/bible-song-pro-studio/releases/latest',
-        publishedAt: data?.published_at || null,
+        latestVersion,
+        releaseNotes: release?.body || '',
+        releaseUrl: release?.html_url || `https://github.com/${UPDATE_REPO}/releases/latest`,
+        publishedAt: release?.published_at || null,
+        /* 'auto' means this build can download and apply the update itself;
+           'manual' means the operator opens the installer we fetch for them. */
+        installMode: canSelfInstall() ? 'auto' : 'manual',
       };
     } catch (err) {
       console.warn('Update check failed:', err.message || err);
-      return { ok: false, updateAvailable: false, currentVersion: app.getVersion(), error: err.message };
+      return { ok: false, updateAvailable: false, currentVersion, error: err.message };
+    }
+  });
+
+  /* Downloads the update. Windows and an AppImage let electron-updater replace
+     the app in place; everything else fetches the installer asset from the
+     release we just checked, into Downloads, and hands the operator the file. */
+  ipcMain.handle('app:downloadUpdate', async () => {
+    try {
+      if (canSelfInstall()) {
+        const updater = getAutoUpdater();
+        if (!updater) return { ok: false, error: 'This build has no updater attached.' };
+        /* downloadUpdate() answers from the check it made itself, so the two
+           calls belong together even though the notes came from the API. */
+        await updater.checkForUpdates();
+        await updater.downloadUpdate();
+        return { ok: true };
+      }
+
+      if (!lastRelease) {
+        return { ok: false, error: 'Check for updates before downloading.' };
+      }
+      const asset = pickInstallerAsset(lastRelease);
+      if (!asset?.browser_download_url) {
+        return { ok: false, error: 'No installer is attached to this release.' };
+      }
+
+      const fileName = path.basename(String(asset.name || ''))
+        || `Bible-Song-Pro-Studio-${String(lastRelease?.tag_name || 'update').replace(/^v/, '')}`;
+      const destPath = path.join(app.getPath('downloads'), fileName);
+      await downloadToFile(asset.browser_download_url, destPath);
+      downloadedInstallerPath = destPath;
+      sendUpdateStatus({ state: 'downloaded' });
+      return { ok: true };
+    } catch (err) {
+      const message = err?.message || String(err);
+      console.warn('[update] download failed:', message);
+      sendUpdateStatus({ state: 'error', message });
+      return { ok: false, error: message };
+    }
+  });
+
+  ipcMain.handle('app:installUpdate', async () => {
+    try {
+      if (canSelfInstall()) {
+        const updater = getAutoUpdater();
+        if (!updater) return { ok: false, error: 'This build has no updater attached.' };
+        /* Set the flag first: this app's child windows answer close() with
+           hide() unless the quit is already known about, and quitAndInstall
+           is a quit that must not be negotiated with. */
+        app.isQuitting = true;
+        setImmediate(() => {
+          try {
+            updater.quitAndInstall(false, true);
+          } catch (err) {
+            /* The quit never started after all — clear the flag, or every
+               window closed from here on would be destroyed instead of
+               hidden. */
+            app.isQuitting = false;
+            console.error('[update] quitAndInstall failed:', err);
+          }
+        });
+        return { ok: true };
+      }
+
+      if (!downloadedInstallerPath || !fs.existsSync(downloadedInstallerPath)) {
+        /* Moved or deleted between the download and the click — say so, and the
+           Download button comes back. */
+        return { ok: false, error: 'The downloaded installer is no longer on disk.' };
+      }
+      const openError = await shell.openPath(downloadedInstallerPath);
+      return openError ? { ok: false, error: openError } : { ok: true };
+    } catch (err) {
+      const message = err?.message || String(err);
+      console.warn('[update] install failed:', message);
+      return { ok: false, error: message };
     }
   });
 
@@ -3251,7 +4724,12 @@ app.whenReady().then(async () => {
 
   // Keep the monitor picker in step with the hardware — projectors get plugged in
   // mid-service, and a stale list is worse than none.
-  screen.on('display-added', () => broadcastDisplayList());
+  screen.on('display-added', () => {
+    broadcastDisplayList();
+    /* The monitor came back. The outputs go back with it. */
+    audienceFollow.schedule();
+    stageFollow.schedule();
+  });
   screen.on('display-removed', (_e, removed) => {
     // If the output screen was unplugged, tear the window down rather than leaving it
     // stranded on coordinates that no longer exist.
@@ -3262,56 +4740,123 @@ app.whenReady().then(async () => {
          could reach — one per unplugged monitor. */
       if (displayWindow && !displayWindow.isDestroyed()) displayWindow.destroy();
       displayWindow = null;
+      /* Still wanted, just not placeable. Remembered so the output returns
+         with the cable, and told to the operator window so the Audience button
+         stops claiming an output that is no longer on any screen. */
+      audienceFollow.displayGone(removed?.id);
       activeDisplayId = null;
+      broadcastAudienceState();
+      announceOutput('audience', 'suspended', removed);
+    }
+    if (stageFollow.displayGone(removed?.id)) {
+      /* The confidence monitor is on the screen that just left. Take it off
+         rather than let the OS drop it on whatever is left, and remember
+         where it belongs. */
+      hideStageOutput(stageDisplayWindow);
+      broadcastStageWindows();
+      announceOutput('stage', 'suspended', removed);
     }
     broadcastDisplayList();
   });
-  screen.on('display-metrics-changed', () => broadcastDisplayList());
+  screen.on('display-metrics-changed', () => {
+    broadcastDisplayList();
+    /* A replug that only reports a resolution change still has to bring the
+       outputs back; each follower decides whether it can. */
+    audienceFollow.schedule();
+    stageFollow.schedule();
+  });
 
   /* ── Bring-up ───────────────────────────────────────────────────────────
      Last, so that every handler above is in place before a renderer can call
      one — the console starts loading immediately below, so its first IPC
      call can land at any time.
 
-     The splash gets a floor and a ceiling. The console loads *behind* it
-     rather than after it, so the floor costs nothing the boot was not
-     already spending — and the operator gets a screen that settles and can
-     be read instead of one that is pulled the moment the window is ready. */
-  const SPLASH_FLOOR_MS = 3000;
-  const SPLASH_CEILING_MS = 7000;
-  const splashUpAt = Date.now();
-
-  let splash = createSplashWindow();
+     The console loads *behind* the splash rather than after it, and the
+     hand-over waits for the splash to finish playing — mark set, tally on
+     Program, rail full — because a screen pulled halfway through its own
+     arrival is the jolt. The splash is already up and animating (see the top of
+     whenReady); the ceiling is the only clock here, and it is a safety net
+     rather than the schedule. */
+  let splash = bootSplash;
+  bootSplash = null;
   mainWindow = createMainWindow({ autoShow: false });
+
+  /* The handover, in the order the operator sees it. Nothing here is a cut:
+     the console arrives already at the size it keeps, its own boot screen
+     leaves while the splash is still opaque over it, and the splash then fades
+     away and is dropped once it is invisible. */
+  /* The splash waits before it starts to dissolve, because the window's first
+     paint at its new size lands a couple of hundred ms after show(): measured
+     as 96ms, 55ms and 74ms of stalled frames, the last of them right where the
+     dissolve began, and a dissolve over a stalled page is the stutter. The
+     console's own boot screen is not faded on this path at all — it is behind
+     the splash and dropped outright — so this is the only timing either side
+     has to know; the fade itself is not timed from here. */
+  const BOOT_VEIL_MS = 450;
 
   let handedOver = false;
   const handOver = () => {
     if (handedOver) return;
     handedOver = true;
 
-    // 1. Show and focus main application window first
+    /* 1. Maximize *before* show. Showing first painted the window at 1400x900
+       and then maximized it, and dockview laid the whole desk out twice with
+       the operator watching — the second layout landing mid-reveal, which is
+       the stutter. A hidden window paints nothing, so this costs one layout. */
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
       mainWindow.maximize();
+      mainWindow.show();
       mainWindow.focus();
     }
 
-    // 2. Safely remove splash window without blocking focus
-    if (splash && !splash.isDestroyed()) {
-      try {
-        splash.setAlwaysOnTop(false);
-        splash.destroy();
-      } catch (_) {}
-    }
+    /* 2. Take the console's boot screen down now, not on a timer of its own.
+       It is covered by the splash at this instant, so its short fade is never
+       seen; what the operator sees instead is the desk coming up through the
+       splash rather than two loading screens swapping places. */
+    try { mainWindow?.webContents.send('boot:hand-over'); } catch (_) {}
+
+    /* 3. And the splash dissolves rather than being pulled. Its page fades
+       itself on its own layer and answers when the fade is over; the window is
+       dropped then. Nobody here guesses how long a fade takes, and a page that
+       never answers cannot leave a splash on screen: the ceiling drops it.
+       On Windows and Linux the window keeps painting its Booth background
+       under the fading page, so the last card goes when the window goes — the
+       page is what is looked at, and it reads as the same dissolve. */
+    const going = splash;
     splash = null;
+    if (going && !going.isDestroyed()) {
+      const drop = () => {
+        try { if (!going.isDestroyed()) going.destroy(); } catch (_) {}
+      };
+      const ceiling = setTimeout(drop, 1200);
+      const dropWhenFaded = () => { clearTimeout(ceiling); drop(); };
+      setTimeout(() => {
+        try {
+          if (going.isDestroyed()) return dropWhenFaded();
+          going.webContents
+            .executeJavaScript('window.__bspSleep ? window.__bspSleep() : 0', true)
+            .then(dropWhenFaded, dropWhenFaded);
+        } catch (_) { dropWhenFaded(); }
+      }, BOOT_VEIL_MS);
+    }
     setTimeout(prewarmStageDesignerWindow, 1500);
   };
-  const handOverAfterFloor = () => {
-    setTimeout(handOver, Math.max(0, SPLASH_FLOOR_MS - (Date.now() - splashUpAt)));
+  /* Two things have to be true: the console loaded, and the splash finished its
+     own animation. Resolving that second one from the splash's page rather than
+     from a number in here is what stops the two timelines drifting apart when
+     the animation is retimed. */
+  let consoleLoaded = false;
+  let splashSettled = false;
+  const handOverWhenBoth = () => {
+    if (consoleLoaded && splashSettled) handOver();
+  };
+  const consoleIsLoaded = () => {
+    consoleLoaded = true;
+    handOverWhenBoth();
   };
 
-  mainWindow.once('ready-to-show', handOverAfterFloor);
-  mainWindow.webContents.on('did-finish-load', handOverAfterFloor);
+  mainWindow.once('ready-to-show', consoleIsLoaded);
+  mainWindow.webContents.on('did-finish-load', consoleIsLoaded);
   mainWindow.webContents.on('did-fail-load', (e, c, d) => {
     console.error('Load fail:', c, d);
     handOver();
@@ -3320,7 +4865,17 @@ app.whenReady().then(async () => {
     console.error('Renderer process gone:', details);
     handOver();
   });
-  /* A hung load must never leave the operator staring at a splash. */
+
+  /* Awaited from the instant the splash was created, so this is either still
+     running or already done — never a listener attached to an event that has
+     been and gone, which is what creating the window earlier would otherwise
+     turn this into. */
+  const arrival = splashArrival;
+  splashArrival = null;
+  arrival.then(() => { splashSettled = true; handOverWhenBoth(); });
+
+  /* A hung load, or a splash that never answers, must never leave the operator
+     staring at it. */
   setTimeout(handOver, SPLASH_CEILING_MS);
 
   mainWindow.on('closed', () => {
@@ -3369,6 +4924,19 @@ app.whenReady().then(async () => {
       if (app.isQuitting) {
         for (const win of BrowserWindow.getAllWindows()) {
           if (!win || win.isDestroyed()) continue;
+          try { win.destroy(); } catch (_) {}
+        }
+        allDesignerWindows.clear();
+      } else {
+        /* A hidden window is a cache, not something the operator is using. The
+           prewarmed designer is the one window that can be left behind with
+           nobody able to see it, and while it lives window-all-closed never
+           fires — so the app never reaches the no-window state it keeps its
+           servers for, and a quit then has a window to tear down that was
+           never on screen. Visible child windows (the stage screen, a designer
+           in use) are left alone. */
+        for (const win of liveAllDesignerWindows()) {
+          if (!win || win.isDestroyed() || win.isVisible()) continue;
           try { win.destroy(); } catch (_) {}
         }
         allDesignerWindows.clear();
@@ -3434,7 +5002,8 @@ app.on('window-all-closed', () => {
      will-quit. */
   if (process.platform === 'darwin') return;
   deepgramService?.destroy();
-  ndiService?.destroy();
+  /* NDI teardown is will-quit's, not this handler's: it has to blank the wire
+     before the sender dies, which takes longer than a quit may be held here. */
   for (const win of ndiFeedWindows.values()) {
     if (win && !win.isDestroyed()) win.close();
   }
@@ -3445,15 +5014,20 @@ app.on('window-all-closed', () => {
     httpServer?.close();
   } catch (_) {}
   app.quit();
+  /* Long enough for will-quit's NDI flush; a receiver that loses a sender keeps
+     the last frame, so cutting this short is what left a verse on OBS. */
   setTimeout(() => {
     try { process.exit(0); } catch (_) {}
-  }, 350).unref();
+  }, DEFAULT_BLANK_FLUSH_MS + 900).unref();
 });
-app.on('will-quit', () => {
+/* A sender that vanishes leaves its last frame on every receiver, so the NDI
+   teardown gets one short stay of execution: enough for the blank frames to
+   reach OBS, not enough to notice on quit. */
+let ndiQuitFlushed = false;
+app.on('will-quit', (event) => {
   appStoreService?.flush();
   deepgramService?.destroy();
   globalShortcut.unregisterAll();
-  ndiService?.destroy();
   for (const win of ndiFeedWindows.values()) {
     if (win && !win.isDestroyed()) win.close();
   }
@@ -3463,6 +5037,29 @@ app.on('will-quit', () => {
     wss?.close();
     httpServer?.close();
   } catch (_) {}
+
+  if (!ndiQuitFlushed && ndiService) {
+    ndiQuitFlushed = true;
+    event.preventDefault();
+    const cap = new Promise((resolve) => setTimeout(resolve, DEFAULT_BLANK_FLUSH_MS + 400));
+    Promise.race([Promise.resolve(ndiService.destroy()).catch(() => {}), cap])
+      .finally(() => {
+        /* On a later task, never in this one: the flush usually resolves in a
+           microtask, and a quit() issued while the prevented quit is still
+           unwinding is ignored — which left the process running with no window
+           on screen, the exact hang this check exists to catch. */
+        setTimeout(() => {
+          try { app.quit(); } catch (_) {}
+          /* If even that quit is swallowed, leave anyway: a quit that hangs is
+             worse for the operator than one that skips the last teardown. */
+          setTimeout(() => {
+            try { app.exit(0); } catch (_) {}
+          }, 1500).unref();
+        }, 0);
+      });
+    return;
+  }
+
   if (process.platform !== 'darwin') {
     setTimeout(() => {
       try { process.exit(0); } catch (_) {}

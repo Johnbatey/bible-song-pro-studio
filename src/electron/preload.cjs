@@ -1,9 +1,24 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+/* Recorded here, at load, rather than at subscribe time: the main process hands
+   over exactly once, and a renderer that attaches its listener a moment later
+   still has to learn that the splash is gone. */
+let bootHandedOver = false;
+ipcRenderer.on('boot:hand-over', () => { bootHandedOver = true; });
+
 contextBridge.exposeInMainWorld('BSP', {
   platform: () => ipcRenderer.invoke('get:platform'),
   userDataPath: () => ipcRenderer.invoke('get:userDataPath'),
   version: () => ipcRenderer.invoke('get:version'),
+
+  /* The console's window is on screen and the splash is dissolving over it, so
+     the boot screen inside the window can go. Returns an unsubscribe. */
+  onBootHandOver: (cb) => {
+    const handler = () => { bootHandedOver = true; cb(); };
+    ipcRenderer.on('boot:hand-over', handler);
+    if (bootHandedOver) queueMicrotask(cb);
+    return () => ipcRenderer.removeListener('boot:hand-over', handler);
+  },
 
   /* Opens a link in the operator's own browser. The main process refuses
      anything that is not https and on its allowlist. */
@@ -25,6 +40,14 @@ contextBridge.exposeInMainWorld('BSP', {
       const handler = (_, displays) => cb(displays);
       ipcRenderer.on('display:listChanged', handler);
       return () => ipcRenderer.removeListener('display:listChanged', handler);
+    },
+    /* The output opening and closing without the button: a monitor unplugged
+       under it, a window closed with Cmd+W, the output returning with the
+       cable. The main process is where that is known. */
+    onOutputChanged: (cb) => {
+      const handler = (_, state) => cb(state);
+      ipcRenderer.on('display:output', handler);
+      return () => ipcRenderer.removeListener('display:output', handler);
     },
     close: () => ipcRenderer.invoke('display:close'),
     toggleFullScreen: () => ipcRenderer.invoke('display:toggleFullScreen'),
@@ -96,13 +119,28 @@ contextBridge.exposeInMainWorld('BSP', {
     getBooks: (versionId) => ipcRenderer.invoke('bible:getBooks', versionId),
     getChapter: (payload) => ipcRenderer.invoke('bible:getChapter', payload),
     search: (payload) => ipcRenderer.invoke('bible:search', payload),
+    parseReference: (payload) => ipcRenderer.invoke('bible:parseReference', payload),
     pick: () => ipcRenderer.invoke('bible:pick'),
     importFile: (payload) => ipcRenderer.invoke('bible:importFile', payload),
     deleteVersion: (payload) => ipcRenderer.invoke('bible:deleteVersion', payload),
+    updateVersion: (payload) => ipcRenderer.invoke('bible:updateVersion', payload),
+    /* The dock move is a window event, so it stops at the window that asked.
+       These two are the hop that carries it to the windows showing another
+       dock — see utils/bible-sync.ts and hooks/useBibleSyncBridge.ts. */
+    relaySync: (detail) => {
+      if (detail && detail.book && detail.chapter) ipcRenderer.send('bible:sync', detail);
+    },
+    onSync: (cb) => {
+      const handler = (_event, detail) => cb(detail);
+      ipcRenderer.on('bible:sync-remote', handler);
+      return () => ipcRenderer.removeListener('bible:sync-remote', handler);
+    },
   },
 
   verse: {
     detect: (payload) => ipcRenderer.invoke('verse:detect', payload),
+    matcherStatus: () => ipcRenderer.invoke('verse:matcherStatus'),
+    buildEmbeddings: () => ipcRenderer.invoke('verse:buildEmbeddings'),
   },
 
   /* No `audio` bridge — see main.cjs. Microphones are enumerated in the
@@ -115,10 +153,12 @@ contextBridge.exposeInMainWorld('BSP', {
     dispose: (payload) => ipcRenderer.invoke('ai:dispose', payload),
     setEngine: (engine) => ipcRenderer.invoke('ai:setEngine', engine),
     setLocalModel: (model) => ipcRenderer.invoke('ai:setLocalModel', model),
-    getMlxWhisperStatus: () => ipcRenderer.invoke('ai:getMlxWhisperStatus'),
-    warmupMlxWhisper: (payload) => ipcRenderer.invoke('ai:warmupMlxWhisper', payload),
-    transcribeMlxWhisper: (payload) => ipcRenderer.invoke('ai:transcribeMlxWhisper', payload),
-    disposeMlxWhisper: () => ipcRenderer.invoke('ai:disposeMlxWhisper'),
+    /* Parakeet is 640 MB of its own, so downloading it is a button, not a
+       side effect of choosing it. Progress is read from ai.status(). */
+    downloadParakeet: () => ipcRenderer.invoke('ai:downloadParakeet'),
+    /** Stops a 640 MB fetch (or its unpack) where it is, and leaves nothing
+        half unpacked for the recogniser to open. */
+    cancelParakeetDownload: () => ipcRenderer.invoke('ai:cancelParakeetDownload'),
   },
 
   ndi: {
@@ -129,6 +169,7 @@ contextBridge.exposeInMainWorld('BSP', {
     stopFeed: (feedId) => ipcRenderer.invoke('ndi:stopFeed', feedId),
     saveFeeds: (feeds) => ipcRenderer.invoke('ndi:saveFeeds', feeds),
     getFeeds: () => ipcRenderer.invoke('ndi:getFeeds'),
+    setSuppressBranding: (suppress) => ipcRenderer.invoke('ndi:setSuppressBranding', suppress),
   },
 
   session: {
@@ -146,6 +187,13 @@ contextBridge.exposeInMainWorld('BSP', {
     get: (id) => ipcRenderer.invoke('session:get', id),
     export: (payload) => ipcRenderer.invoke('session:export', payload),
     status: () => ipcRenderer.invoke('session:status'),
+    /* A service started, ended, was renamed, or the end-arm changed — in
+       another window, from the phone, or from a popped-out History. */
+    onChanged: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on('session:changed', handler);
+      return () => ipcRenderer.removeListener('session:changed', handler);
+    },
   },
 
   song: {
@@ -212,11 +260,59 @@ contextBridge.exposeInMainWorld('BSP', {
     },
   },
 
+  /* Notes from the media team's phones, and the desk's answers. Nothing here
+     projects anything: a message becomes a slide only when the operator says
+     so. */
+  crew: {
+    list: () => ipcRenderer.invoke('crew:list'),
+    send: (payload) => ipcRenderer.invoke('crew:send', payload),
+    edit: (id, text) => ipcRenderer.invoke('crew:edit', { id, text }),
+    remove: (id) => ipcRenderer.invoke('crew:remove', { id }),
+    /** Keep a voice note on disk, wherever the operator picks. */
+    saveAttachment: (id, name) => ipcRenderer.invoke('crew:saveAttachment', { id, name }),
+    clear: () => ipcRenderer.invoke('crew:clear'),
+    /** The phones the desk has paired, connected or not, and when the code
+        on screen stops pairing. */
+    paired: () => ipcRenderer.invoke('crew:paired'),
+    /** A fresh barcode, and with it a fresh invite; the phones already paired
+        keep the credentials they hold. */
+    newInvite: () => ipcRenderer.invoke('crew:newInvite'),
+    revokeDevice: (key) => ipcRenderer.invoke('crew:revokeDevice', { key }),
+    /** Every phone at once, and a barcode that pairs nothing until a new
+        invite is asked for. */
+    lock: () => ipcRenderer.invoke('crew:lock'),
+    /** The whole inbox and the connected devices, whenever either changes. */
+    onChanged: (cb) => {
+      const handler = (_, payload) => cb(payload);
+      ipcRenderer.on('crew:changed', handler);
+      return () => ipcRenderer.removeListener('crew:changed', handler);
+    },
+    /** The paired list, whenever a phone pairs, connects, drops or is
+        revoked — so the dock counts what is actually there. */
+    onPairedChanged: (cb) => {
+      const handler = (_, payload) => cb(payload);
+      ipcRenderer.on('crew:paired-changed', handler);
+      return () => ipcRenderer.removeListener('crew:paired-changed', handler);
+    },
+    /** One message from a phone, for the desk's notice. */
+    onMessage: (cb) => {
+      const handler = (_, message) => cb(message);
+      ipcRenderer.on('crew:message', handler);
+      return () => ipcRenderer.removeListener('crew:message', handler);
+    },
+  },
+
   media: {
     list: () => ipcRenderer.invoke('media:list'),
-    pick: () => ipcRenderer.invoke('media:pick'),
+    pick: (folderId) => ipcRenderer.invoke('media:pick', { folderId }),
     pickSingleFile: (options) => ipcRenderer.invoke('media:pickSingleFile', options),
-    import: (paths) => ipcRenderer.invoke('media:import', { paths }),
+    import: (paths, folderId) => ipcRenderer.invoke('media:import', { paths, folderId }),
+    /* The library's bins. A folder is a label on entries, not a directory: the
+       library never moves the operator's files. */
+    createFolder: (name) => ipcRenderer.invoke('media:folders:create', { name }),
+    renameFolder: (id, name) => ipcRenderer.invoke('media:folders:rename', { id, name }),
+    removeFolder: (id) => ipcRenderer.invoke('media:folders:remove', { id }),
+    move: (id, folderId) => ipcRenderer.invoke('media:move', { id, folderId }),
     importOptimized: (filePath) => ipcRenderer.invoke('media:importOptimized', { path: filePath }),
     remove: (id) => ipcRenderer.invoke('media:remove', { id }),
     rename: (id, name) => ipcRenderer.invoke('media:rename', { id, name }),
@@ -277,10 +373,48 @@ contextBridge.exposeInMainWorld('BSP', {
     },
     popOut: (id) => ipcRenderer.invoke('dock:popOut', { id }),
     closePopout: (id) => ipcRenderer.invoke('dock:closePopout', { id }),
+    /** Close the popout and close the panel too, instead of docking it back. */
+    discardPopout: (id) => ipcRenderer.invoke('dock:discardPopout', { id }),
+    /* A panel in a window of its own has no dockview of its own, so a button
+       in it that opens another dock (Crew's "To Announce", Transcript's "Open
+       Live Scripture") has to ask the operator window to do it. */
+    reveal: (id) => {
+      if (id) ipcRenderer.send('dock:reveal', String(id));
+    },
+    onReveal: (cb) => {
+      const handler = (_, id) => cb(id);
+      ipcRenderer.on('dock:reveal-request', handler);
+      return () => ipcRenderer.removeListener('dock:reveal-request', handler);
+    },
     focusPopout: (id) => ipcRenderer.invoke('dock:focusPopout', { id }),
     listPopouts: () => ipcRenderer.invoke('dock:listPopouts'),
+    /* bsp:sync-song is a window event as well, so a Queue or Songs dock in a
+       window of its own could not move the panel in another. Same hop as the
+       Bible's — see utils/song-sync.ts and hooks/useSongSyncBridge.ts. */
+    relaySongSync: (detail) => {
+      if (detail && (detail.songId || detail.songTitle || detail.text)) {
+        ipcRenderer.send('song:sync', detail);
+      }
+    },
+    onSongSync: (cb) => {
+      const handler = (_event, detail) => cb(detail);
+      ipcRenderer.on('song:sync-remote', handler);
+      return () => ipcRenderer.removeListener('song:sync-remote', handler);
+    },
+    /* bsp:sync-message has the same boundary: a Queue row or a crew message
+       loads text into Announce, which can be in a window of its own. */
+    relayMessageSync: (detail) => {
+      if (detail && (detail.text || detail.title)) {
+        ipcRenderer.send('message:sync', detail);
+      }
+    },
+    onMessageSync: (cb) => {
+      const handler = (_event, detail) => cb(detail);
+      ipcRenderer.on('message:sync-remote', handler);
+      return () => ipcRenderer.removeListener('message:sync-remote', handler);
+    },
     onPopoutsChanged: (cb) => {
-      const handler = (_, ids) => cb(ids);
+      const handler = (_, ids, closed) => cb(ids, closed);
       ipcRenderer.on('dock:popouts', handler);
       return () => ipcRenderer.removeListener('dock:popouts', handler);
     },
@@ -305,6 +439,17 @@ contextBridge.exposeInMainWorld('BSP', {
     },
     exportFile: (payload) => ipcRenderer.invoke('workspace:export', payload),
     importFile: () => ipcRenderer.invoke('workspace:import'),
+  },
+
+  /* A monitor unplugged under the projector or the stage screen, and the output
+     returning with it. Reported so the desk hears about it as a notice rather
+     than from a dark projector. */
+  outputs: {
+    onNotice: (cb) => {
+      const handler = (_, notice) => cb(notice);
+      ipcRenderer.on('output:notice', handler);
+      return () => ipcRenderer.removeListener('output:notice', handler);
+    },
   },
 
   openStageDisplay: (target) => ipcRenderer.invoke('stage-display:open', target),
@@ -362,6 +507,15 @@ contextBridge.exposeInMainWorld('BSP', {
   },
   updates: {
     check: () => ipcRenderer.invoke('app:checkForUpdates'),
+    download: () => ipcRenderer.invoke('app:downloadUpdate'),
+    install: () => ipcRenderer.invoke('app:installUpdate'),
+    /* Progress arrives as events rather than one long promise, so the dialog
+       can move while the bytes do. */
+    onStatus: (cb) => {
+      const handler = (_, status) => cb(status);
+      ipcRenderer.on('app:updateStatus', handler);
+      return () => ipcRenderer.removeListener('app:updateStatus', handler);
+    },
   },
   recordings: {
     getDir: () => ipcRenderer.invoke('recordings:get-dir'),

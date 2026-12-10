@@ -176,13 +176,53 @@ export function carryHostFields(fromSlide: ParsedSlide | null, toSlide: ParsedSl
   return toSlide;
 }
 
+/* One parse per slide at a time. The background queue, a hover's warm-up and a
+   take that needs the same slide can all ask at once; without this the deck
+   parsed that slide two or three times over, which on the icon slides meant
+   seconds of duplicate work on the main thread.
+
+   A shared parse is only ever shared for the package entry it started from.
+   Restoring a saved edit and undoing an edit both rewrite the slide's part in
+   the package before re-parsing it, and JSZip replaces the file object when a
+   part is rewritten — so an entry that no longer matches is a parse of content
+   the caller is not asking for. Joining it would hand back the slide as it was
+   before the operator's edit, and publish it over the restored record. */
+type InFlightParse = {
+  source: unknown;
+  slide: ParsedSlide;
+  promise: Promise<ParsedSlide | undefined>;
+};
+
+const parsesInFlight = new Map<number, InFlightParse>();
+
 export async function ensureModifierSlideParsed(idx: number): Promise<ParsedSlide | undefined> {
   const slide = state.slides[idx];
   if (!slide || slide.parsed) return slide;
-  if (!state.loadedPptxZip) throw new Error('No PPTX package loaded.');
+  const zip = state.loadedPptxZip as { file: (name: string) => unknown } | null;
+  if (!zip) throw new Error('No PPTX package loaded.');
 
-  const parsed = await parseModifierSlide(state.loadedPptxZip, slide.filename as string, slide.id);
-  carryHostFields(slide, parsed);
-  state.slides[idx] = parsed;
-  return parsed;
+  const filename = slide.filename as string;
+  const source = zip.file(filename);
+
+  const running = parsesInFlight.get(idx);
+  if (running && running.source === source && running.slide === slide) return running.promise;
+
+  const job = (async (): Promise<ParsedSlide | undefined> => {
+    const parsed = await parseModifierSlide(zip, filename, slide.id);
+    carryHostFields(slide, parsed);
+    /* Publish only if both the record and the part it was parsed from are still
+       the ones this parse read. */
+    if (state.slides[idx] === slide && zip.file(filename) === source) {
+      state.slides[idx] = parsed;
+    }
+    return parsed;
+  })();
+
+  const entry: InFlightParse = { source, slide, promise: job };
+  parsesInFlight.set(idx, entry);
+  try {
+    return await job;
+  } finally {
+    if (parsesInFlight.get(idx) === entry) parsesInFlight.delete(idx);
+  }
 }

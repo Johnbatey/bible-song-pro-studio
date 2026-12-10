@@ -10,6 +10,8 @@ import { createDefaultTheme } from '../utils/defaultTheme';
 import { parseBackgroundInfo } from '../utils/background';
 import { sanitizeForIpc } from '../utils/sanitize-ipc';
 import { mediaGenlock } from '../utils/mediaGenlock';
+import { SHIPPED_FADE_DURATIONS, SHIPPED_FX_TYPE, shippedSlideFx, shippedVerseFx } from '../utils/fxDefaults';
+import { UNMEASURED_PASS_SECONDS } from '../utils/alert-ticker';
 import { setUiLocale as applyUiLocale, isUiLocale, detectUiLocale, type UiLocale } from '../../i18n';
 import { applyTypingFont } from '../utils/system-fonts';
 
@@ -18,6 +20,25 @@ import { applyTypingFont } from '../utils/system-fonts';
  * falling back to localStorage when running in a plain browser (`npm run dev`).
  */
 let _alertTimer: any = null;
+let _alertExpiryMs = 0;
+
+/** The one expiry clock for the alert on air. Broadcast arms it, a surface's
+    measurement rearms it, Take Down clears it, so it can never be armed twice
+    or left on a stale length. */
+function armAlertExpiry(ms: number) {
+  if (_alertTimer) clearTimeout(_alertTimer);
+  _alertTimer = null;
+  _alertExpiryMs = ms;
+  if (!(ms > 0) || ms >= 86400000) return;
+  _alertTimer = setTimeout(() => {
+    useAppStore.setState({ activeAlert: null });
+    try {
+      if (window.BSP?.display?.sendState) {
+        window.BSP.display.sendState({ activeAlert: null });
+      }
+    } catch (_) {}
+  }, ms);
+}
 
 const bspStorage: StateStorage = {
   getItem: async (name) => {
@@ -148,6 +169,15 @@ interface AppState {
   transitionToScene: (scene: Scene, transitionType?: string) => void;
   /** Clear Program (and matching Preview) so the output returns to standby. */
   clearProgram: () => void;
+  /**
+   * The logo screen is holding the audience output. Content keeps being sent
+   * and stays in the store, but it is not painted until the logo comes down.
+   */
+  logoActive: boolean;
+  setLogoActive: (active: boolean) => void;
+  toggleLogo: () => void;
+  /** Clear everything on the audience output — scene, alert, blackout and logo. */
+  clearDisplay: () => void;
 
   // Scenes
   scenes: Scene[];
@@ -245,6 +275,8 @@ interface AppState {
   alerts: Alert[];
   activeAlert: Alert | null;
   triggerAlert: (alert: Alert) => void;
+  /** How long one measured pass takes, so a loop count times the real pass. */
+  setAlertPassSeconds: (id: string, seconds: number) => void;
   dismissAlert: () => void;
   notices: Alert[];
   /** Post an operator notice. Never leaves this window. */
@@ -253,9 +285,13 @@ interface AppState {
 
   // UI State
   openDockIds: string[];
+  /** The docks whose panel is the active tab of its group — the ones on screen,
+      as opposed to open as a tab behind another one. */
+  visibleDockIds: string[];
   poppedOutDockIds: string[];
   setPoppedOutDockIds: (ids: string[]) => void;
   setOpenDockIds: (ids: string[]) => void;
+  setVisibleDockIds: (ids: string[]) => void;
 
   workspaces: Workspace[];
   activeWorkspaceId: string | null;
@@ -566,13 +602,41 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     });
   },
 
+  logoActive: false,
+  setLogoActive: (logoActive) => set({ logoActive }),
+  toggleLogo: () => set((s) => ({ logoActive: !s.logoActive })),
+
+  clearDisplay: () => {
+    /* Everything that can be on the audience screens at once: a live scene, an
+       alert banner, blackout and the logo hold. The queue and the preview are
+       not on screen, so they stay — the preview only follows the scene down
+       when it is a copy of it, as clearProgram does. */
+    get().dismissAlert();
+    set((s) => {
+      const curId = s.display.currentScene?.id;
+      const previewMatches = Boolean(curId && s.display.previewScene?.id === curId);
+      return {
+        logoActive: false,
+        display: {
+          ...s.display,
+          currentScene: null,
+          previewScene: previewMatches ? null : s.display.previewScene,
+          isTransitioning: false,
+          blackout: false,
+        },
+      };
+    });
+  },
+
   projectScene: (scene, opts = {}) => {
     const { display, fxSettings } = get();
     const effectiveScene = scene.transition ? scene : {
       ...scene,
       transition: {
-        type: fxSettings?.transitionType || 'fade',
-        duration: fxSettings?.duration || 0.4,
+        /* A scene pushed without a transition takes the shipped look — the
+           settings themselves already default to one. */
+        type: fxSettings?.transitionType || SHIPPED_FX_TYPE,
+        duration: fxSettings?.duration || SHIPPED_FADE_DURATIONS.verse,
         easing: 'ease',
         animateBackground: fxSettings?.animateBackground ?? false,
       },
@@ -862,23 +926,24 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   openThemeStudio: (options) => set({ isThemeStudioOpen: true, themeStudioInitialOptions: options || null }),
   closeThemeStudio: () => set({ isThemeStudioOpen: false, themeStudioInitialOptions: null }),
 
-  fxSettings: {
-    transitionType: 'fade',
-    duration: 0.8,
-    animateBackground: false,
-    stageDisplayFxEnabled: true,
-  },
+  /* A verse take cuts by default. Fading it in is a look an operator can ask
+     for, but as a default it meant the screen stayed empty for most of a
+     second after the text was already in the DOM — measured at 853 ms from the
+     click to something readably on the display, against 42 ms as a cut, with
+     the push costing 3 ms either way. The duration is kept for when a fade is
+     chosen. */
+  fxSettings: shippedVerseFx(),
   setFxSettings: (settings) =>
     set((s) => ({
       fxSettings: typeof settings === 'function' ? { ...s.fxSettings, ...settings(s.fxSettings) } : { ...s.fxSettings, ...settings },
     })),
 
-  slideFxSettings: {
-    transitionType: 'fade',
-    duration: 0.5,
-    animateBackground: false,
-    stageDisplayFxEnabled: true,
-  },
+  /* A slide advance cuts too, and for the same measured reason: at the old
+     0.5 s dissolve the next slide was fully visible 544 ms after the
+     projection and 43 ms as a cut. A dissolve is still a look to choose; it is
+     no longer the one every deck starts on. The duration is kept for when it
+     is chosen. */
+  slideFxSettings: shippedSlideFx(),
   setSlideFxSettings: (settings) =>
     set((s) => ({
       slideFxSettings: typeof settings === 'function' ? { ...s.slideFxSettings, ...settings(s.slideFxSettings) } : { ...s.slideFxSettings, ...settings },
@@ -1044,10 +1109,12 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     transcript: '',
     bestHit: null,
     suggestions: [],
+    detections: [],
+    detectionsAreFinal: false,
     autoProject: true,
     autoVersionSwitch: true,
     autoProjectQuoted: false,
-    syncBibleOnDetection: true,
+    bibleFollowsDetection: false,
     allowParaphrase: true,
     requestedVersion: null,
     meter: {
@@ -1079,28 +1146,27 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         window.BSP.display.sendState({ activeAlert: alert });
       }
     } catch (_) {}
-    let durationMs = 0;
-    const speed = alert.speed || 1;
-    const singleLoopSec = 16 / speed;
-    if (alert.cycles && alert.cycles > 0) {
-      durationMs = alert.cycles * singleLoopSec * 1000;
-    } else if (alert.duration) {
-      const sec = alert.duration;
-      durationMs = sec > 100 ? sec : sec * 1000;
-    }
-    if (durationMs > 0 && durationMs < 86400000) {
-      _alertTimer = setTimeout(() => {
-        set({ activeAlert: null });
-        try {
-          if (window.BSP?.display?.sendState) {
-            window.BSP.display.sendState({ activeAlert: null });
-          }
-        } catch (_) {}
-      }, durationMs);
-    }
+    /* A cycle count is a claim about whole passes, and the last pass has to
+       finish. Zero is continuous: the ticker stays up until it is taken down.
+       A pass is a measured distance, so this is only the starting clock:
+       setAlertPassSeconds rearms it once a surface has measured the text.
+       `duration` is the fallback for alerts that carry no cycles. */
+    const seconds = alert.cycles && alert.cycles > 0
+      ? alert.cycles * UNMEASURED_PASS_SECONDS
+      : (alert.duration > 100 ? alert.duration / 1000 : alert.duration || 0);
+    armAlertExpiry(seconds * 1000);
+  },
+  setAlertPassSeconds: (id, seconds) => {
+    const { activeAlert } = get();
+    if (!activeAlert || activeAlert.id !== id) return;
+    const loops = activeAlert.cycles || 0;
+    if (loops <= 0 || !(seconds > 0)) return;
+    const ms = Math.round(loops * seconds * 1000);
+    if (ms === _alertExpiryMs) return;
+    armAlertExpiry(ms);
   },
   dismissAlert: () => {
-    if (_alertTimer) clearTimeout(_alertTimer);
+    armAlertExpiry(0);
     set({ activeAlert: null });
     try {
       if (window.BSP?.display?.sendState) {
@@ -1116,6 +1182,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   dismissNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
 
   openDockIds: [],
+  visibleDockIds: [],
   poppedOutDockIds: [],
   setPoppedOutDockIds: (ids) => set((s) => (
     s.poppedOutDockIds.length === ids.length && ids.every((id, i) => s.poppedOutDockIds[i] === id)
@@ -1126,6 +1193,11 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
     s.openDockIds.length === ids.length && ids.every((id, i) => s.openDockIds[i] === id)
       ? s
       : { openDockIds: ids }
+  )),
+  setVisibleDockIds: (ids) => set((s) => (
+    s.visibleDockIds.length === ids.length && ids.every((id, i) => s.visibleDockIds[i] === id)
+      ? s
+      : { visibleDockIds: ids }
   )),
   workspaces: [],
   activeWorkspaceId: null,
@@ -1238,8 +1310,46 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
   },
 }), {
   name: 'bsp-app-state',
-  version: 1,
+  version: 3,
   storage: createJSONStorage(() => bspStorage),
+
+  /* v2 and v3 moved the shipped takes from a fade to a cut: v2 the verse
+     (0.8 s, `fxSettings`), v3 the slide advance (0.5 s, `slideFxSettings`).
+
+     Neither old default stayed in the code: the store persists both settings
+     objects whole, so the first write of any session stamped `fade 0.8` and
+     `fade 0.5` into the profile whether or not anyone had opened the Animation
+     FX panel. New defaults reach fresh installs only, which would have left
+     every existing church waiting out exactly the delays these changes were
+     made to remove — 853 ms for a verse, 544 ms for a slide advance.
+
+     So a value that equals an old default is treated as the default it was.
+     Anything else — another transition, another duration, a fade with
+     `animateBackground` on — was a choice, and is left exactly as saved.
+
+     The two are versioned apart so a profile that ran an unreleased v2 keeps
+     its verse cut and still gets the slide moved here. verify:fx-migration
+     drives this on real app-state files. */
+  migrate: (persisted, version) => {
+    const saved = persisted as Partial<PersistedState> | null;
+    const isOldDefault = (fx: FxAnimationSettings | undefined | null, duration: number) =>
+      Boolean(fx) &&
+      fx!.transitionType === 'fade' &&
+      Number(fx!.duration) === duration &&
+      fx!.animateBackground !== true;
+
+    if (version < 2 && saved?.fxSettings && typeof saved.fxSettings === 'object') {
+      if (isOldDefault(saved.fxSettings, SHIPPED_FADE_DURATIONS.verse)) {
+        saved.fxSettings = { ...saved.fxSettings, transitionType: SHIPPED_FX_TYPE };
+      }
+    }
+    if (version < 3 && saved?.slideFxSettings && typeof saved.slideFxSettings === 'object') {
+      if (isOldDefault(saved.slideFxSettings, SHIPPED_FADE_DURATIONS.slide)) {
+        saved.slideFxSettings = { ...saved.slideFxSettings, transitionType: SHIPPED_FX_TYPE };
+      }
+    }
+    return persisted;
+  },
 
   partialize: (state) => ({
     scenes: state.scenes.map(sceneWithoutSlide),
@@ -1269,7 +1379,7 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
       autoProject: state.liveScripture.autoProject,
       autoVersionSwitch: state.liveScripture.autoVersionSwitch,
       autoProjectQuoted: state.liveScripture.autoProjectQuoted,
-      syncBibleOnDetection: state.liveScripture.syncBibleOnDetection ?? true,
+      bibleFollowsDetection: state.liveScripture.bibleFollowsDetection === true,
     },
     uiLocale: state.uiLocale,
     typingFont: state.typingFont,
@@ -1351,13 +1461,18 @@ export const useAppStore = create<AppState>()(persist((set, get) => ({
         },
         liveScripture: {
           ...current.liveScripture,
-          ...(saved.liveScripturePrefs && typeof saved.liveScripturePrefs === 'object' ? saved.liveScripturePrefs : {})
+          ...(saved.liveScripturePrefs && typeof saved.liveScripturePrefs === 'object' ? saved.liveScripturePrefs : {}),
+          /* Runtime results are never restored from disk: the last service's
+             Best Match belongs to the last session, not to this launch. */
+          bestHit: null,
+          suggestions: [],
+          detections: [],
+          detectionsAreFinal: false,
         },
         uiLocale: isUiLocale(saved.uiLocale) ? saved.uiLocale : current.uiLocale,
         fxSettings: saved.fxSettings && typeof saved.fxSettings === 'object'
           ? { ...current.fxSettings, ...saved.fxSettings }
-          : current.fxSettings,
-        slideFxSettings: saved.slideFxSettings && typeof saved.slideFxSettings === 'object'
+          : current.fxSettings,        slideFxSettings: saved.slideFxSettings && typeof saved.slideFxSettings === 'object'
           ? { ...current.slideFxSettings, ...saved.slideFxSettings }
           : current.slideFxSettings,
       };
@@ -1391,7 +1506,7 @@ interface PersistedState {
   syncTranscriptWithLive?: boolean;
   liveScripturePrefs: Pick<
     LiveScriptureState,
-    'detectionMode' | 'provider' | 'selectedInputId' | 'autoProject' | 'autoVersionSwitch' | 'autoProjectQuoted' | 'syncBibleOnDetection'
+    'detectionMode' | 'provider' | 'selectedInputId' | 'autoProject' | 'autoVersionSwitch' | 'autoProjectQuoted' | 'bibleFollowsDetection'
   >;
   uiLocale?: UiLocale;
   typingFont?: string;

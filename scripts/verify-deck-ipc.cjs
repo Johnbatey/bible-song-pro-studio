@@ -9,6 +9,10 @@
    editor makes when reopening a deck.
 
    Run: npm run verify:deck-ipc   (needs a build in dist/)
+
+   The read runs against the parity deck when one is staged, and otherwise
+   against scripts/fixtures/deck-sample.pptx — a committed one-slide package, so
+   the read happens on a fresh clone and in CI instead of being skipped.
    ========================================================================= */
 const path = require('path');
 const fs = require('fs');
@@ -52,9 +56,15 @@ async function main() {
   const win = await windowReady();
   await wait(1200);
 
-  const deck = path.join(__dirname, '..', 'public', '__parity', 'feature-test.pptx');
+  /* The parity decks are staged locally and gitignored, so the committed sample
+     is what a fresh clone and CI read: the seam is what this checks, not the
+     deck's contents. */
+  const parityDeck = path.join(__dirname, '..', 'public', '__parity', 'feature-test.pptx');
+  const sampleDeck = path.join(__dirname, 'fixtures', 'deck-sample.pptx');
+  const deck = fs.existsSync(parityDeck) ? parityDeck : sampleDeck;
   const hasFixture = fs.existsSync(deck);
   const expectedSize = hasFixture ? fs.statSync(deck).size : 0;
+  const expectedName = path.basename(deck);
 
   const result = await win.webContents.executeJavaScript(`(async () => {
     if (!window.BSP) return { error: 'no BSP bridge on window' };
@@ -94,9 +104,9 @@ async function main() {
         result.read.byteLength === expectedSize && result.read.magic === 'PK',
         `byteLength=${result.read.byteLength} expected=${expectedSize} magic=${result.read.magic}`);
       check('data arrives as a typed array the renderer can slice', result.read.isView === true);
-      check('reported name is the basename', result.read.name === 'feature-test.pptx', result.read.name);
+      check('reported name is the basename', result.read.name === expectedName, result.read.name);
     } else {
-      console.log('  (skipped package read — public/__parity/feature-test.pptx not staged)');
+      check('a deck fixture is staged', false, `${sampleDeck} is missing from the repository`);
     }
 
     check('a non-.pptx path is refused across the bridge',
@@ -107,15 +117,21 @@ async function main() {
       JSON.stringify(result.missing));
   }
 
-  console.log(failures.length === 0
-    ? 'deck-ipc: all checks passed'
-    : `deck-ipc: ${failures.length} failed`);
-  process.exitCode = failures.length === 0 ? 0 : 1;
-  app.exit(process.exitCode);
+  if (failures.length > 0) {
+    console.log(`deck-ipc: ${failures.length} failed`);
+    app.exit(1);
+    return;
+  }
+
+  /* Every check above ran, including the read: the fixture is either the staged
+     parity deck or the committed sample, and a missing sample is a failure. */
+  console.log(`deck-ipc: all checks passed (read ${path.relative(path.join(__dirname, '..'), deck)})`);
+  app.exit(0);
 }
 
 main().catch((err) => {
-  console.error(err && err.stack || err);
-  process.exitCode = 1;
+  console.error(err && err.stack ? err.stack : err);
+  /* app.exit, not process.exit/exitCode: quit can tear the process down before a
+     deferrable exit runs, which is how a failed check once reported success. */
   app.exit(1);
 });

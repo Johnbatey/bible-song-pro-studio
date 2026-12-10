@@ -3,6 +3,7 @@ import {
   getAudioOutputDevices,
   isAudioOutputDeviceAvailable,
   resolveValidAudioDeviceId,
+  pickChatAudioDevice,
   attachAudioOutputSink,
   routeAudioContextSink,
   subscribeAudioDeviceChanges,
@@ -75,6 +76,72 @@ describe('Cross-Platform Audio Device Routing & Fallback System', () => {
       expect(resolveValidAudioDeviceId('stale-device-99', activeDevices)).toBe('default');
       expect(resolveValidAudioDeviceId(undefined, activeDevices)).toBe('default');
       expect(resolveValidAudioDeviceId('', activeDevices)).toBe('default');
+    });
+  });
+
+  describe('pickChatAudioDevice', () => {
+    /* A desk with the hall on a USB interface, that interface also being what
+       Windows calls the default, and one headphone jack that is a different
+       thing to listen on. */
+    const desk = [
+      { deviceId: 'default', label: 'System default', groupId: 'hall-interface' },
+      { deviceId: 'hall-lr', label: 'Hall L/R', groupId: 'hall-interface' },
+      { deviceId: 'cue-jack', label: 'Cue headphones', groupId: 'headphone-jack' },
+    ];
+
+    it('plays a voice note on the cue pair the operator configured', () => {
+      expect(pickChatAudioDevice({ programId: 'hall-lr', cueId: 'cue-jack', devices: desk })).toEqual({
+        deviceId: 'cue-jack',
+        label: 'Cue headphones',
+      });
+    });
+
+    it('never returns the program output, even when it is the cue device as well', () => {
+      expect(pickChatAudioDevice({ programId: 'hall-lr', cueId: 'hall-lr', devices: desk })).toBeNull();
+    });
+
+    it('treats the system default as the hall when the program output is the default', () => {
+      expect(pickChatAudioDevice({ programId: 'default', devices: desk })).toBeNull();
+      /* An unset program device means the hall is whatever the system plays to. */
+      expect(pickChatAudioDevice({ devices: desk })).toBeNull();
+    });
+
+    it('falls back to the system default only when the program device is a named one', () => {
+      const splitDesk = [
+        { deviceId: 'hall-lr', label: 'Hall L/R', groupId: 'hall-interface' },
+        { deviceId: 'default', label: 'System default', groupId: 'builtin' },
+      ];
+      expect(pickChatAudioDevice({ programId: 'hall-lr', devices: splitDesk })).toEqual({
+        deviceId: 'default',
+        label: 'System default',
+      });
+    });
+
+    it('refuses two ids that name the same hardware', () => {
+      /* `default` and the interface it names have different ids and the same
+         speakers, so the cue device here would still be heard in the hall. */
+      expect(pickChatAudioDevice({ programId: 'hall-lr', cueId: 'default', devices: desk })).toBeNull();
+    });
+
+    it('tries only the cue pair and the system default, never another output', () => {
+      /* The projector is a third output on this desk. Walking the device list
+         would eventually choose it — the same mistake under another name. */
+      const withProjector = desk.concat({ deviceId: 'projector', label: 'Projector speakers', groupId: 'projector' });
+      expect(pickChatAudioDevice({ programId: 'cue-jack', devices: withProjector })).toEqual({
+        deviceId: 'default',
+        label: 'System default',
+      });
+
+      /* And with the default on the hall's own hardware there is nowhere safe
+         left, so it refuses rather than reaching for the projector. */
+      expect(pickChatAudioDevice({ programId: 'hall-lr', devices: withProjector })).toBeNull();
+    });
+
+    it('names a chosen device it could not enumerate by its id', () => {
+      expect(pickChatAudioDevice({ programId: 'hall-lr', cueId: 'usb-cue', devices: [] })).toEqual({
+        deviceId: 'usb-cue',
+        label: 'usb-cue',
+      });
     });
   });
 

@@ -6,6 +6,28 @@ import { toggleDock } from './dock/dockController';
 import { resetDockLayout } from './dock/DockHost';
 import { useI18n } from '../../i18n/useI18n';
 
+/**
+ * Toggle the logo hold, with the notice that tells the operator a scene is now
+ * waiting behind it. Exported because Ctrl/Cmd+L runs the same command: two
+ * copies of this wording is how the button and the shortcut drift apart.
+ */
+export function toggleLogoHold() {
+  const state = useAppStore.getState();
+  const next = !state.logoActive;
+  state.toggleLogo();
+  state.notify({
+    id: `logo-${Date.now()}`,
+    text: next
+      ? state.standbyMedia
+        ? 'Logo Screen On — display output held behind it'
+        : 'Standby Hold On — display output held behind it'
+      : 'Logo Removed — display output restored',
+    type: 'info',
+    duration: 3,
+    animation: 'slideDown',
+  });
+}
+
 export function TitleBar() {
   const { t } = useI18n();
   const currentScene = useAppStore((s) => s.display.currentScene);
@@ -28,8 +50,10 @@ export function TitleBar() {
   const workspaceBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const setCurrentScene = useAppStore((s) => s.setCurrentScene);
-  const clearProgram = useAppStore((s) => s.clearProgram);
   const standbyMedia = useAppStore((s) => s.standbyMedia);
+  const logoActive = useAppStore((s) => s.logoActive);
+  const setLogoActive = useAppStore((s) => s.setLogoActive);
+  const clearDisplay = useAppStore((s) => s.clearDisplay);
   const isWorkspaceLocked = useAppStore((s) => s.isWorkspaceLocked);
   const toggleWorkspaceLocked = useAppStore((s) => s.toggleWorkspaceLocked);
   const isBlackout = useAppStore((s) => s.display.blackout);
@@ -46,6 +70,17 @@ export function TitleBar() {
     const off = window.BSP?.onStageDisplayState?.((open) => setStageOpen(open));
     return () => { alive = false; off?.(); };
   }, []);
+
+  /* The output can close without this button, and reopen without it too: the
+     projector's cable comes out under the audience window, and the output
+     returns with the monitor. The main process owns that truth, so the button
+     follows it rather than holding a flag of its own. */
+  useEffect(() => {
+    const off = window.BSP?.display?.onOutputChanged?.((output) => {
+      setExternalDisplay(Boolean(output?.isOpen));
+    });
+    return () => off?.();
+  }, [setExternalDisplay]);
 
   const toggleStageDisplay = useCallback(async () => {
     if (stageBusy) return;
@@ -78,29 +113,6 @@ export function TitleBar() {
     };
   }, []);
 
-  // Global Logo Hotkey (Ctrl+L / Cmd+L)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) {
-          return;
-        }
-        e.preventDefault();
-        clearProgram();
-        notify({
-          id: `logo-${Date.now()}`,
-          text: standbyMedia ? 'Logo Standby Screen Active' : 'Standby Screen Active',
-          type: 'info',
-          duration: 3,
-          animation: 'slideDown',
-        });
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [clearProgram, standbyMedia, notify]);
-
   // Close workspace dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -120,6 +132,21 @@ export function TitleBar() {
 
   const toggleBlackout = () => {
     setBlackout(!isBlackout);
+  };
+
+  /* Logo is a hold, not a one-shot clear: it stays up over whatever is sent to
+     the display until it is pressed again. */
+  const handleLogoClick = toggleLogoHold;
+
+  const handleClearDisplay = () => {
+    clearDisplay();
+    notify({
+      id: `clear-${Date.now()}`,
+      text: 'Display Cleared',
+      type: 'info',
+      duration: 2.5,
+      animation: 'slideDown',
+    });
   };
 
   const toggleNdi = async () => {
@@ -236,8 +263,8 @@ export function TitleBar() {
                 width: 220,
                 maxHeight: 'calc(100vh - 48px)',
                 overflowY: 'auto',
-                background: '#18181b',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
+                background: 'var(--bg-elevated, #18181b)',
+                border: '1px solid var(--border-primary, rgba(255, 255, 255, 0.12))',
                 borderRadius: 8,
                 boxShadow: '0 16px 36px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.4)',
                 padding: '6px 0',
@@ -248,7 +275,7 @@ export function TitleBar() {
               {DOCK_SECTIONS.map((section, sectionIdx) => (
                 <div key={section.id}>
                   {sectionIdx > 0 && (
-                    <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.08)', margin: '6px 0' }} />
+                    <div style={{ height: 1, background: 'var(--border-primary, rgba(255, 255, 255, 0.08))', margin: '6px 0' }} />
                   )}
                   {section.docks.map((dock) => {
                     const isPopped = poppedOutDockIds.includes(dock.id);
@@ -268,7 +295,7 @@ export function TitleBar() {
                           padding: '6px 12px',
                           background: 'transparent',
                           border: 'none',
-                          color: isOpen ? '#ffffff' : 'var(--text-secondary, #a1a1aa)',
+                          color: isOpen ? 'var(--text-primary, #ffffff)' : 'var(--text-secondary, #a1a1aa)',
                           fontSize: 12,
                           fontWeight: isOpen ? 600 : 400,
                           cursor: 'pointer',
@@ -276,12 +303,12 @@ export function TitleBar() {
                           transition: 'background 0.1s',
                         }}
                         onMouseEnter={(e) => {
-                          e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-                          e.currentTarget.style.color = '#ffffff';
+                          e.currentTarget.style.background = 'var(--bg-hover, rgba(255, 255, 255, 0.08))';
+                          e.currentTarget.style.color = 'var(--text-primary, #ffffff)';
                         }}
                         onMouseLeave={(e) => {
                           e.currentTarget.style.background = 'transparent';
-                          e.currentTarget.style.color = isOpen ? '#ffffff' : 'var(--text-secondary, #a1a1aa)';
+                          e.currentTarget.style.color = isOpen ? 'var(--text-primary, #ffffff)' : 'var(--text-secondary, #a1a1aa)';
                         }}
                       >
                         <span>{getDockTitle(dock.id)}</span>
@@ -296,7 +323,7 @@ export function TitleBar() {
                 </div>
               ))}
 
-              <div style={{ height: 1, background: 'rgba(255, 255, 255, 0.08)', margin: '6px 0' }} />
+              <div style={{ height: 1, background: 'var(--border-primary, rgba(255, 255, 255, 0.08))', margin: '6px 0' }} />
               <button
                 type="button"
                 onClick={() => {
@@ -318,8 +345,8 @@ export function TitleBar() {
                   transition: 'background 0.1s',
                 }}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-                  e.currentTarget.style.color = '#ffffff';
+                  e.currentTarget.style.background = 'var(--bg-hover, rgba(255, 255, 255, 0.08))';
+                  e.currentTarget.style.color = 'var(--text-primary, #ffffff)';
                 }}
                 onMouseLeave={(e) => {
                   e.currentTarget.style.background = 'transparent';
@@ -457,16 +484,22 @@ export function TitleBar() {
             cursor: 'pointer',
             background: isBlackout
               ? 'rgba(239, 68, 68, 0.15)'
+              : logoActive
+              ? 'rgba(99, 102, 241, 0.16)'
               : currentScene
               ? 'var(--bsp-signal-wash)'
               : 'transparent',
             borderColor: isBlackout
               ? 'rgba(239, 68, 68, 0.4)'
+              : logoActive
+              ? 'rgba(99, 102, 241, 0.4)'
               : currentScene
               ? 'var(--bsp-signal-glow)'
               : 'transparent',
             color: isBlackout
               ? '#EF4444'
+              : logoActive
+              ? 'var(--accent, #6366F1)'
               : currentScene
               ? 'var(--bsp-signal)'
               : 'var(--text-secondary)',
@@ -475,6 +508,8 @@ export function TitleBar() {
           onClick={() => {
             if (isBlackout) {
               setBlackout(false);
+            } else if (logoActive) {
+              setLogoActive(false);
             } else if (currentScene) {
               setCurrentScene(null);
             }
@@ -482,6 +517,8 @@ export function TitleBar() {
           title={
             isBlackout
               ? 'Blackout is ACTIVE — click to restore live presentation'
+              : logoActive
+              ? 'Logo screen is holding the display — click to remove it'
               : currentScene
               ? 'Content is LIVE on air — click to clear program slide'
               : 'STANDBY — no slide is currently projected'
@@ -490,37 +527,43 @@ export function TitleBar() {
           <span
             style={{
               ...styles.liveDot,
-              background: isBlackout ? '#EF4444' : currentScene ? 'var(--bsp-signal)' : 'var(--bsp-tally-hold)',
+              background: isBlackout
+                ? '#EF4444'
+                : logoActive
+                ? 'var(--accent, #6366F1)'
+                : currentScene
+                ? 'var(--bsp-signal)'
+                : 'var(--bsp-tally-hold)',
               boxShadow: isBlackout
                 ? '0 0 8px rgba(239, 68, 68, 0.8)'
+                : logoActive
+                ? '0 0 8px rgba(99, 102, 241, 0.7)'
                 : currentScene
                 ? '0 0 8px var(--bsp-signal-glow)'
                 : 'none',
             }}
           />
-          {isBlackout ? 'BLACKOUT' : currentScene ? 'LIVE' : 'STANDBY'}
+          {isBlackout ? 'BLACKOUT' : logoActive ? 'LOGO' : currentScene ? 'LIVE' : 'STANDBY'}
         </button>
 
-        {/* Logo / Standby Mode Button */}
+        {/* Logo / Standby Hold Button */}
         <button
           className="titlebar-logo-btn"
           style={{
             ...styles.blackBtn,
-            background: !currentScene && standbyMedia ? 'rgba(99, 102, 241, 0.2)' : 'transparent',
-            borderColor: !currentScene && standbyMedia ? 'var(--accent)' : 'transparent',
-            color: !currentScene && standbyMedia ? 'var(--accent)' : 'var(--text-dim)',
+            background: logoActive ? 'rgba(99, 102, 241, 0.2)' : 'transparent',
+            borderColor: logoActive ? 'var(--accent)' : 'transparent',
+            color: logoActive ? 'var(--accent)' : 'var(--text-dim)',
           }}
-          onClick={() => {
-            clearProgram();
-            notify({
-              id: `logo-${Date.now()}`,
-              text: standbyMedia ? 'Logo Standby Screen Active' : 'Standby Screen Active',
-              type: 'info',
-              duration: 3,
-              animation: 'slideDown',
-            });
-          }}
-          title={standbyMedia ? 'Display Church Logo / Standby Screen (Ctrl+L)' : 'Clear program to default standby (Ctrl+L)'}
+          onClick={handleLogoClick}
+          title={
+            logoActive
+              ? 'Logo screen is ON — anything sent to the display waits behind it. Click to remove the logo (Ctrl+L)'
+              : standbyMedia
+              ? 'Display Church Logo / Standby Screen (Ctrl+L)'
+              : 'Hold the standby screen over the display (Ctrl+L)'
+          }
+          aria-pressed={logoActive}
         >
           LOGO
         </button>
@@ -539,6 +582,17 @@ export function TitleBar() {
           aria-pressed={isBlackout}
         >
           BLACK
+        </button>
+
+        {/* Clear Everywhere Button */}
+        <button
+          className="titlebar-clear-btn"
+          style={styles.blackBtn}
+          onClick={handleClearDisplay}
+          title="Clear the display — removes the program, alert, blackout and logo from every screen"
+          aria-label="Clear display"
+        >
+          CLEAR
         </button>
 
         <div style={styles.divider} />
@@ -980,7 +1034,7 @@ const styles: Record<string, React.CSSProperties> = {
   divider: {
     width: 1,
     height: 16,
-    background: 'rgba(255, 255, 255, 0.12)',
+    background: 'var(--border-primary)',
     margin: '0 4px',
     flexShrink: 0,
   },

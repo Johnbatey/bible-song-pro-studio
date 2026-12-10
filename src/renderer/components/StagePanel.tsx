@@ -415,12 +415,18 @@ export function StagePanel() {
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  /* A wrapping row rather than three fixed columns: at the smallest popout
+     (340px) the three groups need more width than the dock has, and the
+     right-hand controls used to sit past the edge. Now they move to a second
+     line instead. */
   footerGrid: {
-    display: 'grid',
-    gridTemplateColumns: 'auto 1fr auto',
+    display: 'flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
-    minWidth: '100%',
+    width: '100%',
+    minWidth: 0,
   },
   footerLeft: { display: 'flex', alignItems: 'center', gap: 6 },
   footerCentre: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 },

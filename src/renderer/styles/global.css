@@ -1801,6 +1801,48 @@ body.light-theme {
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.10);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.12);
+
+  /* #22C55E is a screen colour, not a paper one: as text on white it reads at
+     2.3:1 and under a white label it washes out. Same green, one step down. */
+  --tally-preview: #15803D;
+
+  /* Switch tracks are drawn light-on-dark in the base sheet, which on paper is
+     a white knob on a white track. */
+  --toggle-off: rgba(12, 11, 11, 0.16);
+  --toggle-edge: rgba(12, 11, 11, 0.22);
+
+  /* The empty half of a filled slider: white-on-white is no track at all. */
+  --track-rest: rgba(12, 11, 11, 0.14);
+}
+
+/* Native form controls and scrollbars come from the dark-first base sheet, so
+   they need the same flip the panels get — a white caret on #F4F2EF is a
+   blank-looking field, and a white-painted scrollbar is no scrollbar at all. */
+[data-ui-theme="light"] select,
+body.light-theme select {
+  color: var(--text-primary);
+}
+
+[data-ui-theme="light"] ::-webkit-scrollbar-thumb,
+body.light-theme ::-webkit-scrollbar-thumb {
+  background: rgba(12, 11, 11, 0.18);
+}
+
+[data-ui-theme="light"] ::-webkit-scrollbar-thumb:hover,
+body.light-theme ::-webkit-scrollbar-thumb:hover {
+  background: rgba(12, 11, 11, 0.30);
+}
+
+[data-ui-theme="light"] .theme-slider,
+body.light-theme .theme-slider {
+  background: rgba(12, 11, 11, 0.18);
+}
+
+[data-ui-theme="light"] input[type='range'].slider-standard::-webkit-slider-runnable-track,
+[data-ui-theme="light"] .chrome-zoom-slider::-webkit-slider-runnable-track,
+body.light-theme input[type='range'].slider-standard::-webkit-slider-runnable-track,
+body.light-theme .chrome-zoom-slider::-webkit-slider-runnable-track {
+  background: rgba(12, 11, 11, 0.18);
 }
 
 [data-ui-theme="light"] .titlebar,
@@ -2108,12 +2150,14 @@ body.light-theme .zoombar-fit[data-active] {
 /* Quick toolbar icon buttons in TitleBar */
 .titlebar-icon-btn,
 .titlebar-black-btn,
+.titlebar-clear-btn,
 .titlebar-live-btn {
   user-select: none;
 }
 
 .titlebar-icon-btn:hover,
-.titlebar-black-btn:hover:not([aria-pressed="true"]) {
+.titlebar-black-btn:hover:not([aria-pressed="true"]),
+.titlebar-clear-btn:hover {
   background: var(--chrome-control-hover, rgba(255, 255, 255, 0.08)) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-secondary, rgba(255, 255, 255, 0.16)) !important;
@@ -2121,14 +2165,17 @@ body.light-theme .zoombar-fit[data-active] {
 
 .titlebar-icon-btn:active,
 .titlebar-black-btn:active,
+.titlebar-clear-btn:active,
 .titlebar-live-btn:active {
   transform: scale(0.96);
 }
 
 [data-ui-theme="light"] .titlebar-icon-btn:hover,
 [data-ui-theme="light"] .titlebar-black-btn:hover:not([aria-pressed="true"]),
+[data-ui-theme="light"] .titlebar-clear-btn:hover,
 body.light-theme .titlebar-icon-btn:hover,
-body.light-theme .titlebar-black-btn:hover:not([aria-pressed="true"]) {
+body.light-theme .titlebar-black-btn:hover:not([aria-pressed="true"]),
+body.light-theme .titlebar-clear-btn:hover {
   background: rgba(0, 0, 0, 0.06) !important;
   color: var(--text-primary) !important;
   border-color: var(--border-secondary, rgba(0, 0, 0, 0.15)) !important;
@@ -2342,6 +2389,47 @@ body.light-theme .pv-hud-pill-live {
   font-weight: 750 !important;
 }
 
+/* The verse fits the frame, but not the room: either the theme's Font Size is
+   already under the size anyone at the back can read, or auto-fit had to take a
+   long passage below it. Amber rather than the tally set — nothing is wrong
+   with the output itself. */
+.pv-hud-pill-warn {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.15);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 4px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+
+[data-ui-theme="light"] .pv-hud-pill-warn,
+body.light-theme .pv-hud-pill-warn {
+  color: #b45309 !important;
+  background: rgba(217, 119, 6, 0.12) !important;
+  border-color: rgba(217, 119, 6, 0.35) !important;
+  font-weight: 750 !important;
+}
+
+/* The pill's explanation, kept out of the layout: it is the same sentence the
+   tooltip shows, but a tooltip is mouse-only, so it also has to be read. */
+.pv-hud-pill-warn-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: normal;
+}
+
 .pv-hud-pill-next {
   font-size: 10px;
   font-weight: 700;
@@ -2393,6 +2481,25 @@ body.light-theme .pv-hud-pill-next {
   background: rgba(255, 85, 0, 0.15) !important;
   color: #FF5500 !important;
   font-weight: 750 !important;
+}
+
+/* The five-slot editor sits at the end of the same row, as quiet as the pills
+   until it is pointed at, so the bar keeps the width and the look it had. */
+.bible-fast-version-pill--edit {
+  width: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.72;
+}
+
+.bible-fast-version-pill--edit:hover:not([data-active="true"]) {
+  opacity: 1;
+}
+
+.bible-fast-version-pill--edit[data-active="true"] {
+  opacity: 1;
 }
 
 [data-ui-theme="light"] .bible-fast-version-pill,
