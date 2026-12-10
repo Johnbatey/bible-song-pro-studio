@@ -872,7 +872,8 @@ let sawOperatorWindow = false;
       8000,
       'the logo on the audience output',
     );
-    await wait(500);
+    /* The logo's arrival is already the event; the 700 ms below is the window
+       the audio must keep decoding in, and is kept as the measurement. */
     const soundHeldStart = await audioReading(display);
     await wait(700);
     const soundHeld = await audioReading(display);
@@ -965,7 +966,8 @@ let sawOperatorWindow = false;
       8000,
       'the logo over the YouTube scene',
     );
-    await wait(500);
+    /* The logo is on screen already; the read is of the player behind it, so
+       there is nothing left to wait for. */
     const youtubeHeld = onYouTube(await iframeReading(display));
     const youtubeHeldPicture = await surfaceReading(display, '.program-surface');
     const heldEmbed = youtubeHeld.length === 1 ? youtubeHeld[0] : null;
@@ -1004,7 +1006,6 @@ let sawOperatorWindow = false;
       8000,
       'the logo over the muted YouTube scene',
     );
-    await wait(500);
     const mutedHeld = onYouTube(await iframeReading(display));
     check(
       'a muted YouTube scene stays muted behind the logo',
