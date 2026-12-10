@@ -20,6 +20,20 @@ export default defineConfig({
       name: 'splash-timing',
       transformIndexHtml: (html) => withSplashTiming(html),
     },
+    /* A rule both sides need lives once, in a CommonJS file the main process
+       can require. The dev server serves a .cjs as plain text — no exports —
+       which left the app a blank page that only `vite build` did not show.
+       Turn it into an ES module here so dev and the build agree. */
+    {
+      name: 'shared-cjs-as-esm',
+      enforce: 'pre' as const,
+      async transform(code: string, id: string) {
+        if (!id.endsWith('.cjs')) return null;
+        const { transform } = await import('esbuild');
+        const out = await transform(code, { loader: 'js', format: 'esm' });
+        return { code: out.code, map: null };
+      },
+    },
     {
       name: 'copy-html-assets',
       closeBundle() {
