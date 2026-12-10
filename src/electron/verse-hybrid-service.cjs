@@ -279,8 +279,10 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
   if (!ready) reason = 'no vector file yet';
 
   /* Loading MiniLM takes about a second the first time. Do it now so the first
-     sentence of the service is not the one that pays for it. Nothing waits. */
-  if (ready) embed('warm the embedder').catch(() => {});
+     sentence of the service is not the one that pays for it. Nothing in the
+     app waits for it, but dispose() does: leaving the runtime mid-load while
+     the process ends is what aborted it natively. */
+  const warmup = ready ? embed('warm the embedder').catch(() => {}) : Promise.resolve();
 
   return {
     versionId,
@@ -312,7 +314,10 @@ async function createHybridMatcher({ app, versionId = 'KJV', weights = DEFAULT_W
         weights,
       };
     },
-    dispose() { /* nothing held open: the pipeline is per process */ },
+    /** Nothing is held open, but the warm embed may still be running: the
+        pipeline's native threads must not outlive the process that owns them,
+        or the runtime aborts on the way out. */
+    async dispose() { await warmup.catch(() => {}); },
   };
 }
 
