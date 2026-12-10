@@ -269,18 +269,39 @@ ${chapter('約翰福音第三章')}
 /* Pick a translation the way an operator does: the toolbar dropdown. */
 async function selectTranslation(win, name) {
   return win.webContents.executeJavaScript(`(async () => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
+    const began = Date.now();
     const trigger = document.querySelector('button[title="Select Translation"]');
     if (!trigger) return { ok: false, reason: 'no translation dropdown' };
     trigger.click();
-    await sleep(400);
-    /* The menu is portalled to the body, so it is every button outside a dock. */
-    const items = [...document.querySelectorAll('button')].filter((b) => !b.closest('.dock-panel'));
-    const matches = items.filter((b) => (b.innerText || '').includes(${JSON.stringify(name)}));
-    if (!matches.length) return { ok: false, reason: 'no menu entry for ' + ${JSON.stringify(name)} };
-    matches[matches.length - 1].click();
-    await sleep(1000);
-    return { ok: true };
+    /* The menu is portalled to the body, so it is every button outside a dock.
+       It is rendered by a state change, so wait for its entry instead of
+       sleeping 400 ms: a click that never opened it is a dropped action and is
+       reported as one. */
+    const openDeadline = Date.now() + 4000;
+    while (Date.now() < openDeadline) {
+      const items = [...document.querySelectorAll('button')].filter((b) => !b.closest('.dock-panel'));
+      const matches = items.filter((b) => (b.innerText || '').includes(${JSON.stringify(name)}));
+      if (matches.length) {
+        matches[matches.length - 1].click();
+        /* Wait for the menu to close or the trigger to take the name: one of
+           the two is what the pick did, and a second of sleep only guesses. */
+        const settleDeadline = Date.now() + 4000;
+        while (Date.now() < settleDeadline) {
+          const currentTrigger = document.querySelector('button[title="Select Translation"]');
+          const label = currentTrigger ? currentTrigger.innerText : '';
+          const stillOpen = [...document.querySelectorAll('button')]
+            .some((b) => !b.closest('.dock-panel') && (b.innerText || '').includes(${JSON.stringify(name)}));
+          if (!stillOpen || label.includes(${JSON.stringify(name)})) {
+            return { ok: true, waitedMs: Date.now() - began };
+          }
+          await frame();
+        }
+        return { ok: false, reason: 'the entry for ' + ${JSON.stringify(name)} + ' was clicked but the menu stayed open' };
+      }
+      await frame();
+    }
+    return { ok: false, reason: 'the menu never listed ' + ${JSON.stringify(name)} + ' — the dropdown click did not open it' };
   })()`);
 }
 
