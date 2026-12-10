@@ -237,6 +237,26 @@ function chipsState(win) {
   })()`);
 }
 
+/* Two paints, so a row that was just filled has reached the screen. */
+const twoPaints = (win) => pageEval(win, `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+
+/* A reading once the box holds what was typed, or the last reading when the
+   limit passes. A completion may have made the value longer, so the test is
+   that it still starts with the typed letters. */
+async function untilTyped(win, text, timeoutMs = 8000) {
+  const wanted = text.trim().toLowerCase();
+  const deadline = Date.now() + timeoutMs;
+  let state = await chipsState(win);
+  while (Date.now() < deadline) {
+    if (state && typeof state.value === 'string' && state.value.toLowerCase().startsWith(wanted)) {
+      return { ok: true, value: state };
+    }
+    await wait(50);
+    state = await chipsState(win);
+  }
+  return { ok: false, value: state };
+}
+
 async function clearAndType(win, text) {
   await pageEval(win, `(() => { const q = document.getElementById('q'); q.focus(); q.select(); return true; })()`);
   for (const ch of text) {
@@ -246,11 +266,16 @@ async function clearAndType(win, text) {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
     await wait(20);
   }
-  await wait(220);
+  /* The keys are sent one at a time and land one at a time, so the pause was a
+     guess at how long the page takes to hold them all. Wait for the box to
+     carry what was typed, then for two paints of the row it drives. */
+  await untilTyped(win, text);
+  await twoPaints(win);
 }
 
 /** Real pointer press and release on a chip, as the panel sends it. */
 async function tapChip(win, name) {
+  const before = await chipsState(win);
   const box = await pageEval(win, `(() => {
     const chip = [...document.querySelectorAll('.booksug__chip')]
       .find((candidate) => candidate.dataset.book === ${JSON.stringify(name)});
@@ -262,7 +287,16 @@ async function tapChip(win, name) {
   win.webContents.sendInputEvent({ type: 'mouseMove', x: box.x, y: box.y });
   win.webContents.sendInputEvent({ type: 'mouseDown', x: box.x, y: box.y, button: 'left', clickCount: 1 });
   win.webContents.sendInputEvent({ type: 'mouseUp', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-  await wait(260);
+  /* The press has an effect on the box and on the row, so wait for the effect
+     and not for 260 ms: the value the tap fills in, or the row stepping aside. */
+  const deadline = Date.now() + 8000;
+  const moved = (now) => !now || !before || now.value !== before.value || now.hidden !== before.hidden;
+  let state = await chipsState(win);
+  while (Date.now() < deadline && !moved(state)) {
+    await wait(50);
+    state = await chipsState(win);
+  }
+  await twoPaints(win);
   return true;
 }
 
@@ -293,13 +327,16 @@ async function waitForChips(win, expected, timeoutMs = 4000) {
 
 /** Leave the box and come back to it, the way a thumb does. */
 async function refocusSearch(win) {
-  const info = await pageEval(win, `(() => {
+  const info =   await pageEval(win, `(() => {
     const q = document.getElementById('q');
     q.blur();
     const blurred = document.activeElement !== q;
     q.focus();
     return { blurred, focused: document.activeElement === q, value: q.value };
   })()`);
+  /* Kept as a window, not a wait for a render: the rule under test is that
+     refocusing offers no row, so time must pass in which it could have
+     appeared. Nothing else here is being drawn. */
   await wait(400);
   return info;
 }
