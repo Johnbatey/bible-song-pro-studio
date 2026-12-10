@@ -7,6 +7,10 @@ nativeTheme.themeSource = 'dark';
    timeline it is meant to sit past. The page cannot import it (no module
    script), so the build fills its copy in from the same file. */
 const SPLASH_TIMING = require('../shared/splash-timing.json');
+/* The second column's number comes from the row that was fetched, never from
+   the primary verse. Shared with the Bible panel so both surfaces read it the
+   same way. */
+const { secondaryForProjection } = require('../shared/dual-verse.cjs');
 
 // Guarantee single-instance execution across all operating systems.
 // If another instance is launched, focus the existing window rather than creating an invisible ghost process.
@@ -1381,10 +1385,17 @@ function remoteProjection(verse, body) {
   const secondaryVersion = body?.secondaryVersionId;
   if (secondaryVersion) {
     const chapter = bibleService.getChapter(secondaryVersion, verse.book, verse.chapter) || [];
-    const match = chapter.find((entry) => entry.verse === Number(verse.verse));
-    if (match) {
-      projection.secondary = { text: match.text, reference: match.reference, version: match.version };
+    /* A phone or the queue can name the verse as `verse` or as `verseStart`;
+       both are the same place in the reading. The number that goes to the
+       display is the fetched row's own, through the shared rule. */
+    const wanted = Number(verse.verse ?? verse.verseStart);
+    const match = Number.isFinite(wanted) ? chapter.find((entry) => entry.verse === wanted) : null;
+    const secondary = secondaryForProjection(match, verse.reference, secondaryVersion);
+    if (secondary) {
+      projection.secondary = secondary;
       projection.dualLayout = body?.dualLayout === 'horizontal' ? 'horizontal' : 'vertical';
+    } else {
+      projection.secondaryMissing = true;
     }
   }
 

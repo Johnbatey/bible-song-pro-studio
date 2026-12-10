@@ -14,6 +14,7 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
+import { secondaryVerseNumber, secondaryMissing, SECONDARY_MISSING_NOTICE } from '../../shared/dual-verse.cjs';
 
 /** The service owns the reference grammar, so the panel asks it what the box
     holds rather than carrying a second one; a missing bridge or a failed call
@@ -485,6 +486,8 @@ export function BiblePanel() {
   );
   const [secondaryVersion, setSecondaryVersion] = useState('ASV');
   const [dualVersion, setDualVersion] = useState(false);
+  /* True when the second translation has no verse for the one on show. */
+  const [secondaryNotice, setSecondaryNotice] = useState(false);
   const [dualLayout, setDualLayout] = useState<'vertical' | 'horizontal'>(activeTheme?.bibleOptions?.dualLayout || 'vertical');
   const [showManageTranslations, setShowManageTranslations] = useState(false);
   /** Which of the five fast-version slots the operator wants, in their order. */
@@ -1003,7 +1006,10 @@ export function BiblePanel() {
     const secondary = await window.BSP?.bible?.search({ versionId: verToFetch, query: verse.reference, limit: 1 }).catch(() => []);
     const second = secondary?.[0];
     if (!second) return undefined;
-    return { text: second.text, reference: second.reference, version: verToFetch };
+    /* The number is the one the fetched row carries, not the primary's: the two
+       translations can number the same passage differently, and the second
+       column must print its own verse's number. See shared/dual-verse.cjs. */
+    return { text: second.text, reference: second.reference, version: verToFetch, verse: secondaryVerseNumber(second) };
   }
 
   const visibleVerses = results.length ? results : chapterVerses;
@@ -1209,6 +1215,9 @@ export function BiblePanel() {
     const layoutToUse = overrideLayout !== undefined ? overrideLayout : dualLayout;
     const secVerToUse = customSecondaryVer || secondaryVersion;
     const secondaryVerse = isDualActive ? await fetchSecondary(verse, secVerToUse, isDualActive) : undefined;
+    /* A passage the other translation does not have is said so, quietly, rather
+       than left as a gap where a second column should be. */
+    setSecondaryNotice(isDualActive && secondaryMissing(secondaryVerse));
     const sceneId = bibleSceneId(verse, isDualActive, secVerToUse, layoutToUse);
     const goesLive = opts.direct || operatingMode === 'basic';
     const activeScene = goesLive ? currentScene : previewScene;
@@ -1238,7 +1247,7 @@ export function BiblePanel() {
         secondaryVerse: secondaryVerse
           ? {
               ...secondaryVerse,
-              text: `${toSuperscript(verse.verse)}\u00A0${secondaryVerse.text}`,
+              text: `${toSuperscript(secondaryVerseNumber(secondaryVerse) ?? verse.verse)}\u00A0${secondaryVerse.text}`,
               reference: `${secondaryVerse.reference || verse.reference} (${versionLabelFor(secondaryVer, versions)})`,
               version: secondaryVer,
             }
@@ -1867,6 +1876,12 @@ export function BiblePanel() {
             <rect x="13" y="3" width="8" height="18" rx="1.5" />
           </svg>
         </button>
+
+        {secondaryNotice && (
+          <span style={{ fontSize: 11, color: 'var(--text-dim)', padding: '0 2px' }} data-secondary-missing>
+            {SECONDARY_MISSING_NOTICE}
+          </span>
+        )}
 
         {dualVersion && (
           <button
