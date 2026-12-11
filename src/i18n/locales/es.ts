@@ -616,6 +616,7 @@ export const es: MessageCatalog = {
   'workspace.saveConfirm': 'Guardar disposición',
   'workspace.renameTitle': 'Renombrar disposición',
   'workspace.renameConfirm': 'Renombrar',
+  'workspace.fieldLabel': 'Nombre de la disposición',
   'workspace.placeholder': 'Domingo por la mañana',
   'workspace.nothingToSave': 'No hay nada que guardar — abre un panel primero.',
   'workspace.saved': 'Guardado “{name}”',

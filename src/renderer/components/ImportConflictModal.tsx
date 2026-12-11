@@ -37,7 +37,6 @@ export function ImportConflictModal({ freshCount, conflicts, onResolve }: Import
       size="md"
       title={t('import.dupTitle')}
       onClose={() => onResolve('cancel')}
-      footerNote={freshCount > 0 ? t('import.freshNote', { count: freshCount }) : undefined}
       footer={
         <>
           <button type="button" className="bsp-modal__btn bsp-modal__btn--quiet" onClick={() => onResolve('cancel')}>
@@ -85,6 +84,10 @@ export function ImportConflictModal({ freshCount, conflicts, onResolve }: Import
           </div>
         ))}
       </div>
+
+      {freshCount > 0 && (
+        <p style={styles.freshNote}>{t('import.freshNote', { count: freshCount })}</p>
+      )}
     </ModalShell>
   );
 }
@@ -139,5 +142,11 @@ const styles: Record<string, React.CSSProperties> = {
   conflictArtist: {
     ...type.caption,
     color: 'var(--text-dim, rgba(255,255,255,0.4))',
+  },
+  freshNote: {
+    ...type.caption,
+    margin: '12px 0 0',
+    color: 'var(--text-dim)',
+    lineHeight: 1.5,
   },
 };

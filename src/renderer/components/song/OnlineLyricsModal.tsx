@@ -290,13 +290,18 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
       subtitle="Search public lyrics, preview the slides, then import the song to your library"
       onClose={onClose}
       bodyStyle={{ padding: 0, display: 'flex', flexDirection: 'column' }}
+      footer={
+        <button type="button" className="bsp-modal__btn bsp-modal__btn--secondary" onClick={onClose}>
+          Close
+        </button>
+      }
     >
-        {/* Modal Search Bar */}
+        {/* Search bar: the dialog's own field, in the dialog's own colours. */}
         <div
           style={{
-            padding: '12px 16px',
-            borderBottom: '1px solid var(--settings-line, rgba(255, 255, 255, 0.08))',
-            backgroundColor: 'var(--settings-card, #141416)',
+            padding: '16px 24px',
+            borderBottom: '1px solid var(--bsp-edge)',
+            backgroundColor: 'var(--bsp-surface)',
             display: 'flex',
             alignItems: 'center',
             gap: 10,
@@ -305,7 +310,7 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
         >
           <form onSubmit={handleSearch} style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
             <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
-              <span style={{ position: 'absolute', left: 10, color: 'var(--text-dim, #666)', pointerEvents: 'none', display: 'flex' }}>
+              <span style={{ position: 'absolute', left: 14, color: 'var(--text-dim)', pointerEvents: 'none', display: 'flex' }}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
@@ -313,21 +318,17 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
               </span>
               <input
                 ref={searchInputRef}
+                className="bsp-modal__input"
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search song title, hymn, artist (e.g. 10,000 Reasons, Reckless Love, How Great Thou Art)..."
                 style={{
                   width: '100%',
-                  height: 36,
-                  paddingLeft: 34,
-                  paddingRight: 32,
-                  backgroundColor: 'var(--settings-panel, #1f1f23)',
-                  border: '1px solid var(--settings-line, rgba(255, 255, 255, 0.12))',
-                  borderRadius: 6,
-                  color: 'var(--text-primary, #ffffff)',
+                  height: 42,
+                  paddingLeft: 40,
+                  paddingRight: 34,
                   fontSize: 13,
-                  outline: 'none',
                 }}
               />
               {query && (
@@ -352,23 +353,9 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
 
             <button
               type="submit"
+              className="bsp-modal__btn bsp-modal__btn--primary"
               disabled={isSearching || !query.trim()}
-              style={{
-                height: 36,
-                padding: '0 18px',
-                backgroundColor: isSearching ? 'var(--chrome-control, #333)' : 'var(--accent, #FF5500)',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: 6,
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: isSearching || !query.trim() ? 'default' : 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                flexShrink: 0,
-                opacity: isSearching || !query.trim() ? 0.6 : 1,
-              }}
+              style={{ flexShrink: 0 }}
             >
               {isSearching ? (
                 <>
@@ -396,10 +383,10 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
           <div
             style={{
               width: 320,
-              borderRight: '1px solid var(--settings-line, rgba(255, 255, 255, 0.08))',
+              borderRight: '1px solid var(--bsp-edge)',
               display: 'flex',
               flexDirection: 'column',
-              backgroundColor: 'var(--settings-sidebar, #111113)',
+              backgroundColor: 'var(--bsp-ground)',
             }}
           >
             <div
@@ -605,9 +592,9 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
                 {/* Import Bottom Action Footer */}
                 <div
                   style={{
-                    padding: '10px 16px',
-                    borderTop: '1px solid var(--settings-line, rgba(255, 255, 255, 0.08))',
-                    backgroundColor: 'var(--settings-sidebar, #17171a)',
+                    padding: '16px 24px',
+                    borderTop: '1px solid var(--bsp-edge)',
+                    backgroundColor: 'var(--bsp-surface)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
@@ -633,25 +620,8 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                     <button
                       type="button"
+                      className="bsp-modal__btn bsp-modal__btn--secondary"
                       onClick={handleImportAndQueue}
-                      style={{
-                        height: 34,
-                        padding: '0 14px',
-                        backgroundColor: 'var(--chrome-control, #27272a)',
-                        border: '1px solid var(--settings-line, rgba(255, 255, 255, 0.14))',
-                        borderRadius: 6,
-                        color: 'var(--text-primary, #fff)',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        whiteSpace: 'nowrap',
-                        transition: 'background 0.15s ease, border-color 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = 'var(--chrome-control-active, #323238)'; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = 'var(--chrome-control, #27272a)'; }}
                       title="Import to song library and add to active queue"
                     >
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -663,26 +633,8 @@ export function OnlineLyricsModal({ isOpen, onClose, onSongImported }: OnlineLyr
 
                     <button
                       type="button"
+                      className="bsp-modal__btn bsp-modal__btn--primary"
                       onClick={handleImportOnly}
-                      style={{
-                        height: 34,
-                        padding: '0 16px',
-                        backgroundColor: 'var(--accent, #FF5500)',
-                        border: '1px solid transparent',
-                        borderRadius: 6,
-                        color: '#fff',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        whiteSpace: 'nowrap',
-                        boxShadow: '0 2px 6px rgba(255, 85, 0, 0.3)',
-                        transition: 'opacity 0.15s ease, transform 0.1s ease',
-                      }}
-                      onMouseEnter={(e) => { e.currentTarget.style.opacity = '0.92'; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.opacity = '1'; }}
                       title="Save to Song Library"
                     >
                       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

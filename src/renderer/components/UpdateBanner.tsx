@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useI18n } from '../../i18n/useI18n';
 import { ReleaseNotes, UpdateActions, UpdateProgress, useUpdateFlow } from './UpdatePrompt';
+import { ModalShell } from './modal/ModalShell';
 
 /* This console runs for a whole service, and sometimes a whole conference, so
    one check at startup would miss a release published while it is open. Two
@@ -59,22 +60,16 @@ export function UpdateBanner() {
       </div>
 
       {open && (
-        <div style={styles.overlay} role="dialog" aria-modal="true">
-          <div style={styles.dialog}>
-            <div style={styles.dialogHead}>
-              <div style={styles.dialogTitle}>
-                {t('update.notesTitle', { version: info.latestVersion || '' })}
-              </div>
-              <button style={styles.dialogClose} onClick={() => setOpen(false)} title={t('update.later')}>
-                ✕
-              </button>
-            </div>
-
-            <ReleaseNotes notes={info.releaseNotes} style={styles.dialogNotes} />
-            <UpdateProgress flow={flow} />
-            <UpdateActions flow={flow} onClose={() => setOpen(false)} />
-          </div>
-        </div>
+        <ModalShell
+          size="md"
+          title={t('update.notesTitle', { version: info.latestVersion || '' })}
+          onClose={() => setOpen(false)}
+          autoFocus={false}
+          footer={<UpdateActions flow={flow} onClose={() => setOpen(false)} />}
+        >
+          <ReleaseNotes notes={info.releaseNotes} style={styles.dialogNotes} />
+          <UpdateProgress flow={flow} />
+        </ModalShell>
       )}
     </>
   );
@@ -139,49 +134,6 @@ const styles: Record<string, React.CSSProperties> = {
     border: 'none',
     cursor: 'pointer',
     fontSize: 14,
-    padding: '2px 6px',
-  },
-  overlay: {
-    position: 'fixed',
-    inset: 0,
-    background: 'rgba(2, 6, 23, 0.72)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 10000,
-  },
-  dialog: {
-    width: 560,
-    maxWidth: 'calc(100vw - 48px)',
-    maxHeight: 'calc(100vh - 80px)',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 14,
-    padding: 20,
-    borderRadius: 12,
-    background: 'var(--panel-bg, #14161b)',
-    border: '1px solid var(--settings-line, rgba(255,255,255,0.12))',
-    boxShadow: '0 24px 60px rgba(0, 0, 0, 0.55)',
-    color: 'var(--text-primary, #e2e8f0)',
-    fontFamily: 'var(--font-ui)',
-  },
-  dialogHead: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  dialogTitle: {
-    fontSize: 15,
-    fontWeight: 800,
-    letterSpacing: '-0.01em',
-  },
-  dialogClose: {
-    background: 'transparent',
-    color: 'var(--text-dim, #64748b)',
-    border: 'none',
-    cursor: 'pointer',
-    fontSize: 15,
     padding: '2px 6px',
   },
   dialogNotes: {

@@ -621,6 +621,7 @@ export type MessageKey =
   | 'workspace.saveConfirm'
   | 'workspace.renameTitle'
   | 'workspace.renameConfirm'
+  | 'workspace.fieldLabel'
   | 'workspace.placeholder'
   | 'workspace.nothingToSave'
   | 'workspace.saved'

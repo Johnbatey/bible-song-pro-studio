@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../../../i18n/useI18n';
 import { ModalShell } from '../modal/ModalShell';
 
@@ -29,6 +29,7 @@ export function WorkspaceNameDialog({ request, onClose }: WorkspaceNameDialogPro
   const { t } = useI18n();
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const inputId = useId();
 
   useEffect(() => {
     if (!request) return;
@@ -76,20 +77,23 @@ export function WorkspaceNameDialog({ request, onClose }: WorkspaceNameDialogPro
         </>
       }
     >
-      <input
-        ref={inputRef}
-        className="bsp-modal__input"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') { e.preventDefault(); confirm(); }
-          if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-        }}
-        placeholder={t('workspace.placeholder')}
-        maxLength={60}
-        spellCheck={false}
-        aria-label={request.title}
-      />
+      <div className="bsp-modal__field">
+        <label className="bsp-modal__label" htmlFor={inputId}>{t('workspace.fieldLabel')}</label>
+        <input
+          ref={inputRef}
+          id={inputId}
+          className="bsp-modal__input"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); confirm(); }
+            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+          }}
+          placeholder={t('workspace.placeholder')}
+          maxLength={60}
+          spellCheck={false}
+        />
+      </div>
     </ModalShell>
   );
 }

@@ -616,6 +616,7 @@ export const pt: MessageCatalog = {
   'workspace.saveConfirm': 'Guardar disposição',
   'workspace.renameTitle': 'Mudar nome da disposição',
   'workspace.renameConfirm': 'Mudar nome',
+  'workspace.fieldLabel': 'Nome da disposição',
   'workspace.placeholder': 'Culto de domingo',
   'workspace.nothingToSave': 'Nada a guardar — abra primeiro um painel.',
   'workspace.saved': 'Guardado “{name}”',

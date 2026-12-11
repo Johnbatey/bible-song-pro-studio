@@ -1433,8 +1433,8 @@ export function LiveScripturePanel() {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0, 0, 0, 0.65)',
-            backdropFilter: 'blur(6px)',
+            background: 'rgba(0, 0, 0, 0.62)',
+            backdropFilter: 'blur(8px)',
             zIndex: 99999,
             display: 'flex',
             alignItems: 'center',
@@ -1445,12 +1445,12 @@ export function LiveScripturePanel() {
         >
           <div
             style={{
-              background: 'var(--bg-secondary)',
-              border: '1px solid var(--border-primary)',
-              borderRadius: 12,
+              background: 'var(--bsp-surface)',
+              border: '1px solid var(--bsp-edge)',
+              borderRadius: 'var(--bsp-r-modal, 16px)',
               width: '100%',
-              maxWidth: 580,
-              boxShadow: 'var(--shadow-lg)',
+              maxWidth: 560,
+              boxShadow: 'var(--bsp-e3)',
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
@@ -1814,24 +1814,12 @@ export function LiveScripturePanel() {
               </div>
             </div>
 
-            {/* Modal Footer */}
-            <div style={{ padding: '14px 20px', borderTop: '1px solid var(--border-primary)', background: 'var(--bg-primary)', display: 'flex', justifyContent: 'flex-end' }}>
+            {/* Footer: same rule, padding and pill as every other dialog. */}
+            <div className="bsp-modal__foot" style={{ padding: '16px 20px' }}>
               <button
+                type="button"
+                className="bsp-modal__btn bsp-modal__btn--primary"
                 onClick={() => setIsConfigOpen(false)}
-                style={{
-                  padding: '7px 20px',
-                  background: '#FF5500',
-                  border: 'none',
-                  borderRadius: 6,
-                  color: '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  transition: 'all 0.15s ease',
-                  boxShadow: '0 2px 8px rgba(255, 85, 0, 0.3)',
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = '#FF7728'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = '#FF5500'; }}
               >
                 Done
               </button>

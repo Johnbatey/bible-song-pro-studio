@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ModalShell } from './modal/ModalShell';
 import { useAppStore } from '../stores/appStore';
 import { SHIPPED_SLIDE_FX } from '../utils/fxDefaults';
 import { SlideCanvas } from './SlideCanvas';
@@ -1466,217 +1467,64 @@ export function PresentationPanel() {
 
       {/* Project Creation Modal */}
       {isCreateModalOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 99999,
-            background: 'rgba(0, 0, 0, 0.75)',
-            backdropFilter: 'blur(12px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-          onClick={() => setIsCreateModalOpen(false)}
-        >
-          <div
-            style={{
-              width: 420,
-              maxWidth: '90vw',
-              background: '#161414',
-              border: '1px solid var(--block-line, #262628)',
-              borderRadius: 6,
-              padding: 24,
-              boxShadow: '0 20px 50px rgba(0,0,0,0.8)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-              color: '#ffffff',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>{t('pres.createModalTitle')}</div>
-              <button
-                type="button"
-                onClick={() => setIsCreateModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: 18 }}
-              >
-                ✕
+        <ModalShell
+          size="sm"
+          title={t('pres.createModalTitle')}
+          subtitle={t('pres.createModalDesc')}
+          onClose={() => setIsCreateModalOpen(false)}
+          footer={
+            <>
+              <button type="button" className="bsp-modal__btn bsp-modal__btn--secondary" onClick={() => setIsCreateModalOpen(false)}>
+                {t('common.cancel')}
               </button>
-            </div>
-
-            <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-              {t('pres.createModalDesc')}
-            </div>
-
+              <button type="button" className="bsp-modal__btn bsp-modal__btn--primary" onClick={handleConfirmCreateProject}>
+                {t('pres.createProject')}
+              </button>
+            </>
+          }
+        >
+          <div className="bsp-modal__field">
             <input
+              className="bsp-modal__input"
               type="text"
               value={newProjectTitle}
               onChange={(e) => setNewProjectTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleConfirmCreateProject();
-              }}
-              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter') handleConfirmCreateProject(); }}
               placeholder={t('pres.createModalPlaceholder')}
-              style={{
-                width: '100%',
-                padding: '10px 14px',
-                background: '#111010',
-                border: '1px solid var(--block-line, #262628)',
-                borderRadius: 6,
-                color: '#ffffff',
-                fontSize: 14,
-                outline: 'none',
-                boxSizing: 'border-box',
-              }}
             />
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
-              <button
-                type="button"
-                onClick={() => setIsCreateModalOpen(false)}
-                style={{
-                  padding: '8px 16px',
-                  background: 'transparent',
-                  border: '1px solid var(--block-line, #262628)',
-                  borderRadius: 6,
-                  color: '#ffffff',
-                  fontSize: 13,
-                  cursor: 'pointer',
-                }}
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmCreateProject}
-                style={{
-                  padding: '8px 18px',
-                  background: 'var(--accent, #FF5500)',
-                  border: 'none',
-                  borderRadius: 6,
-                  color: '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  boxShadow: '0 2px 10px rgba(244, 98, 31, 0.4)',
-                }}
-              >
-                {t('pres.createProject')}
-              </button>
-            </div>
           </div>
-        </div>
+        </ModalShell>
       )}
 
       {/* Project Rename Modal */}
       {renameDeckTarget && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 99999,
-            background: 'rgba(0, 0, 0, 0.75)',
-            backdropFilter: 'blur(12px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-          onClick={() => setRenameDeckTarget(null)}
-        >
-          <div
-            style={{
-              width: 420,
-              maxWidth: '90vw',
-              background: '#161414',
-              border: '1px solid var(--block-line, #262628)',
-              borderRadius: 6,
-              padding: 24,
-              boxShadow: '0 20px 50px rgba(0,0,0,0.8)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-              color: '#ffffff',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ fontSize: 16, fontWeight: 700 }}>{t('pres.renameModalTitle')}</div>
-              <button
-                type="button"
-                onClick={() => setRenameDeckTarget(null)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', fontSize: 18 }}
-              >
-                ✕
+        <ModalShell
+          size="sm"
+          title={t('pres.renameModalTitle')}
+          subtitle={t('pres.renameModalDesc')}
+          onClose={() => setRenameDeckTarget(null)}
+          footer={
+            <>
+              <button type="button" className="bsp-modal__btn bsp-modal__btn--secondary" onClick={() => setRenameDeckTarget(null)}>
+                {t('common.cancel')}
               </button>
-            </div>
-
-            <div style={{ fontSize: 13, color: 'var(--text-dim)' }}>
-              {t('pres.renameModalDesc')}
-            </div>
-
+              <button type="button" className="bsp-modal__btn bsp-modal__btn--primary" onClick={handleConfirmRenameProject}>
+                {t('pres.saveName')}
+              </button>
+            </>
+          }
+        >
+          <div className="bsp-modal__field">
             <input
+              className="bsp-modal__input"
               type="text"
               value={renameTitleInput}
               onChange={(e) => setRenameTitleInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleConfirmRenameProject();
-                if (e.key === 'Escape') setRenameDeckTarget(null);
-              }}
-              autoFocus
+              onKeyDown={(e) => { if (e.key === 'Enter') handleConfirmRenameProject(); }}
               placeholder={t('pres.renameModalPlaceholder')}
-              style={{
-                width: '100%',
-                padding: '10px 14px',
-                background: '#111010',
-                border: '1px solid var(--block-line, #262628)',
-                borderRadius: 6,
-                color: '#ffffff',
-                fontSize: 14,
-                outline: 'none',
-                boxSizing: 'border-box',
-              }}
             />
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
-              <button
-                type="button"
-                onClick={() => setRenameDeckTarget(null)}
-                style={{
-                  padding: '8px 16px',
-                  background: 'transparent',
-                  border: '1px solid var(--block-line, #262628)',
-                  borderRadius: 6,
-                  color: '#ffffff',
-                  fontSize: 13,
-                  cursor: 'pointer',
-                }}
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmRenameProject}
-                style={{
-                  padding: '8px 18px',
-                  background: 'var(--accent, #FF5500)',
-                  border: 'none',
-                  borderRadius: 6,
-                  color: '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  boxShadow: '0 2px 10px rgba(244, 98, 31, 0.4)',
-                }}
-              >
-                {t('pres.saveName')}
-              </button>
-            </div>
           </div>
-        </div>
+        </ModalShell>
       )}
 
       {/* Floating Project Context Menu (Portalled to document.body to prevent clipping under chrome bar) */}

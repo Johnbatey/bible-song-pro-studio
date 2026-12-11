@@ -616,6 +616,7 @@ export const en: MessageCatalog = {
   'workspace.saveConfirm': 'Save layout',
   'workspace.renameTitle': 'Rename layout',
   'workspace.renameConfirm': 'Rename',
+  'workspace.fieldLabel': 'Layout name',
   'workspace.placeholder': 'Sunday morning',
   'workspace.nothingToSave': 'There is nothing to save — open a panel first.',
   'workspace.saved': 'Saved “{name}”',
