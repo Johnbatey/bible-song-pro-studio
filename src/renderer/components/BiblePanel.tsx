@@ -14,6 +14,7 @@ import { BackgroundPicker, BackgroundPopover, getBackgroundFromTheme } from './B
 import { resolveEffectiveTheme } from './display/ProgramSurface';
 import { FxAnimationPopover } from './FxAnimationPopover';
 import { BibleGridPicker } from './BibleGridPicker';
+import { ModalShell } from './modal/ModalShell';
 /* Default import, then read the names off it: the dev server serves this
    CommonJS file with a default export only, so a named import boots a blank
    page. */
@@ -2735,184 +2736,64 @@ export function BiblePanel() {
 
       {/* Overwrite Confirmation Modal Dialog */}
       {pendingOverwrite && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0, 0, 0, 0.62)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: 20,
-          }}
-          onClick={() => setPendingOverwrite(null)}
-        >
-          <div
-            style={{
-              background: 'var(--bsp-surface)',
-              border: '1px solid var(--bsp-edge)',
-              borderRadius: 'var(--bsp-r-modal, 16px)',
-              padding: 24,
-              maxWidth: 440,
-              width: '100%',
-              boxShadow: 'var(--bsp-e3)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: '50%',
-                  background: 'rgba(255, 85, 0, 0.15)',
-                  border: '1px solid rgba(255, 85, 0, 0.4)',
-                  color: '#FF5500',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                  <line x1="12" y1="9" x2="12" y2="13" />
-                  <line x1="12" y1="17" x2="12.01" y2="17" />
-                </svg>
-              </div>
-              <div>
-                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Bible Translation Already Exists
-                </h3>
-                <p style={{ margin: '4px 0 0 0', fontSize: 13, color: 'var(--text-secondary)' }}>
-                  <strong>{pendingOverwrite.versionName} ({pendingOverwrite.versionId})</strong> is already installed in your library.
-                </p>
-              </div>
-            </div>
-
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-dim)', lineHeight: 1.5 }}>
-              Would you like to overwrite the existing translation file with your newly imported version, or cancel?
-            </p>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
+        <ModalShell
+          size="sm"
+          title="Bible Translation Already Exists"
+          subtitle={
+            <>
+              <strong>{pendingOverwrite.versionName} ({pendingOverwrite.versionId})</strong> is already installed in your library.
+            </>
+          }
+          onClose={() => setPendingOverwrite(null)}
+          footer={
+            <>
               <button
-                className="btn btn-secondary"
+                type="button"
+                className="bsp-modal__btn bsp-modal__btn--secondary"
                 onClick={() => setPendingOverwrite(null)}
-                style={{ padding: '8px 16px', fontSize: 13, borderRadius: 6, cursor: 'pointer' }}
               >
                 Cancel
               </button>
               <button
-                className="btn"
+                type="button"
+                className="bsp-modal__btn bsp-modal__btn--primary"
                 onClick={() => { void handleConfirmOverwrite(); }}
-                style={{
-                  padding: '8px 16px',
-                  fontSize: 13,
-                  borderRadius: 6,
-                  background: '#FF5500',
-                  color: '#FFF',
-                  fontWeight: 700,
-                  border: 'none',
-                  cursor: 'pointer',
-                }}
               >
                 Overwrite Translation
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p style={styles.dialogText}>
+            Would you like to overwrite the existing translation file with your newly imported version, or cancel?
+          </p>
+        </ModalShell>
       )}
 
       {/* Manage Bible Translations Modal */}
       {showManageTranslations && (
-        <div
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0, 0, 0, 0.62)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: 20,
-          }}
-          onClick={closeManageTranslations}
+        <ModalShell
+          size="md"
+          cardProps={{ 'data-manage-versions-modal': '' }}
+          title="Manage Bible Translations"
+          subtitle="Rename what a translation is called, and remove any custom Bibles you have imported into the app."
+          onClose={closeManageTranslations}
+          footer={
+            <button
+              type="button"
+              className="bsp-modal__btn bsp-modal__btn--secondary"
+              onClick={closeManageTranslations}
+            >
+              Close
+            </button>
+          }
         >
-          <div
-            data-manage-versions-modal
-            style={{
-              background: 'var(--bsp-surface)',
-              border: '1px solid var(--bsp-edge)',
-              borderRadius: 'var(--bsp-r-modal, 16px)',
-              padding: 24,
-              maxWidth: 520,
-              width: '100%',
-              maxHeight: '80vh',
-              boxShadow: 'var(--bsp-e3)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-primary)', paddingBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF5500" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-                </svg>
-                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  Manage Bible Translations
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={closeManageTranslations}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--text-dim)',
-                  fontSize: 18,
-                  cursor: 'pointer',
-                  padding: 4,
-                  lineHeight: 1,
-                }}
-              >
-                ✕
-              </button>
-            </div>
-
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
-              Rename what a translation is called, and remove any custom Bibles you have imported into the app:
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', maxHeight: 360, paddingRight: 4 }}>
+            <div style={styles.versionList}>
               {versions.map((ver) => (
                 <div
                   key={ver.id}
                   data-version-row={ver.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '10px 12px',
-                    background: 'var(--chrome-control)',
-                    border: '1px solid var(--border-primary)',
-                    borderRadius: 8,
-                    gap: 12,
-                  }}
+                  style={styles.versionRow}
                 >
                   {editingVersionId === ver.id ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 0 }}>
@@ -3030,18 +2911,7 @@ export function BiblePanel() {
                               void handleDeleteVersion(ver.id);
                             }
                           }}
-                          style={{
-                            padding: '5px 12px',
-                            fontSize: 12,
-                            fontWeight: 600,
-                            color: '#ff4d4f',
-                            background: 'rgba(255, 77, 79, 0.1)',
-                            border: '1px solid rgba(255, 77, 79, 0.3)',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                            whiteSpace: 'nowrap',
-                            transition: 'all 0.15s ease',
-                          }}
+                          style={styles.versionRowDelete}
                         >
                           {ver.isUser ? 'Delete' : 'Remove copy'}
                         </button>
@@ -3056,17 +2926,7 @@ export function BiblePanel() {
               ))}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--border-primary)' }}>
-              <button
-                className="btn btn-secondary"
-                onClick={closeManageTranslations}
-                style={{ padding: '8px 18px', fontSize: 13, borderRadius: 6, cursor: 'pointer' }}
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        </ModalShell>
       )}
     </div>
   );
@@ -3292,27 +3152,59 @@ function VersionPinsPopover({
 
 const styles: Record<string, React.CSSProperties> = {
   panel: { height: '100%', minHeight: 0 },
+  /* Body copy for the dialog that asks a question: the shell draws the rest. */
+  dialogText: {
+    margin: 0,
+    fontSize: 13,
+    color: 'var(--text-secondary)',
+    lineHeight: 1.5,
+  },
+  versionList: { display: 'flex', flexDirection: 'column', gap: 8 },
+  versionRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '10px 12px',
+    background: 'var(--bg-elevated)',
+    border: '1px solid var(--bsp-edge)',
+    borderRadius: 'var(--bsp-r-field, 10px)',
+    gap: 12,
+  },
   versionLabelInput: {
     flex: 1,
     minWidth: 0,
     height: 30,
     padding: '0 9px',
-    background: 'var(--bg-elevated)',
-    border: '1px solid var(--border-primary)',
-    borderRadius: 6,
+    background: 'var(--bsp-ground)',
+    border: '1px solid var(--bsp-edge)',
+    borderRadius: 'var(--bsp-r-field, 10px)',
     color: 'var(--text-primary)',
     fontFamily: 'var(--font-ui)',
     fontSize: 12.5,
     outline: 'none',
   },
   versionRowButton: {
-    padding: '5px 11px',
+    height: 28,
+    padding: '0 12px',
     fontSize: 12,
     fontWeight: 600,
     color: 'var(--text-secondary)',
-    background: 'var(--chrome-control)',
-    border: '1px solid var(--border-primary)',
-    borderRadius: 6,
+    background: 'var(--bsp-raised)',
+    border: '1px solid var(--bsp-edge)',
+    borderRadius: 'var(--bsp-r-pill, 999px)',
+    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+    transition: 'all 0.15s ease',
+  },
+  versionRowDelete: {
+    height: 28,
+    padding: '0 12px',
+    fontSize: 12,
+    fontWeight: 600,
+    color: '#ff4d4f',
+    background: 'rgba(255, 77, 79, 0.1)',
+    border: '1px solid rgba(255, 77, 79, 0.3)',
+    borderRadius: 'var(--bsp-r-pill, 999px)',
     cursor: 'pointer',
     whiteSpace: 'nowrap',
     transition: 'all 0.15s ease',

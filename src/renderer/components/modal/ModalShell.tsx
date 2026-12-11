@@ -48,6 +48,8 @@ interface ModalShellProps {
   scrimClassName?: string;
   /** Fixed card height, in px. Leave unset to size from the content. */
   height?: number;
+  /** Extra attributes on the card, for a script that has to find this dialog. */
+  cardProps?: React.HTMLAttributes<HTMLDivElement> & Record<`data-${string}`, string | undefined>;
 }
 
 export function ModalShell({
@@ -65,6 +67,7 @@ export function ModalShell({
   bodyStyle,
   scrimClassName,
   height,
+  cardProps,
 }: ModalShellProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -103,6 +106,7 @@ export function ModalShell({
     >
       <div
         ref={cardRef}
+        {...cardProps}
         className={`bsp-modal bsp-modal--${size} ${className ?? ''}`.trim()}
         style={height ? { height } : undefined}
         role="dialog"
