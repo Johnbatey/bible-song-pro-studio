@@ -183,6 +183,13 @@ async function main() {
      checks were reading a refused write as a button that never said "Copied".
      Take the focus the real window has, and fail on not getting it. */
   const focusForCopy = async () => {
+    /* A window owns the document's focus only while its application is the
+       active one. Focusing the contents alone is refused when another app is
+       in front — the operator's browser, or a dev instance left running — so
+       this asks the app for the front first, then the contents, and judges the
+       state the clipboard actually reads. */
+    app.focus({ steal: true });
+    win.focus();
     win.webContents.focus();
     return until(win, 'document.hasFocus()', 5000);
   };
